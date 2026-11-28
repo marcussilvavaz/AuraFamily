@@ -20,11 +20,44 @@ import java.io.File
 import java.time.LocalDate
 import java.util.UUID
 
+object MuralImportanceLevel {
+    const val NORMAL = "NORMAL"
+    const val IMPORTANTE = "IMPORTANTE"
+    const val MUITO_IMPORTANTE = "MUITO_IMPORTANTE"
+
+    val all: List<Pair<String, String>> = listOf(
+        NORMAL to "Normal",
+        IMPORTANTE to "Importante",
+        MUITO_IMPORTANTE to "Muito Importante"
+    )
+
+    fun rank(level: String): Int = when (level.uppercase()) {
+        MUITO_IMPORTANTE -> 3
+        IMPORTANTE -> 2
+        else -> 1
+    }
+
+    fun weight(level: String): Int = rank(level)
+
+    fun sortWeight(level: String): Int = rank(level)
+
+    fun labelPt(level: String): String = when (level.uppercase()) {
+        MUITO_IMPORTANTE -> "Muito Importante"
+        IMPORTANTE -> "Importante"
+        else -> "Normal"
+    }
+}
+
 data class FamilyMuralItem(
     val id: String = "mural_" + UUID.randomUUID().toString().take(8),
     val title: String = "",
     val notes: String = "",
-    val category: String = "Compras", // "Compras", "Mural", "Casa", "Lembretes"
+    val category: String = "Mercado", // "Mercado", "Farmácia", "Casa", "Bebê", "Pet", "Mural"
+    val quantity: String = "1 un",
+    val importanceLevel: String = MuralImportanceLevel.NORMAL, // "NORMAL", "IMPORTANTE", "MUITO_IMPORTANTE"
+    val dueDateBr: String = "", // DD/MM/AAAA opcional para Recados
+    val dueTimeHHmm: String = "", // HH:mm opcional para Recados
+    val alarmEnabled: Boolean = false,
     val addedBy: String = "Família",
     val addedByColorHex: Long = 0xFF0E7C5B,
     val checkedBy: String = "",
@@ -32,7 +65,9 @@ data class FamilyMuralItem(
     val completed: Boolean = false,
     val pinned: Boolean = false,
     val isNote: Boolean = false,
-    val createdAtEpochMs: Long = System.currentTimeMillis()
+    val createdAtEpochMs: Long = System.currentTimeMillis(),
+    val updatedAtEpochMs: Long = System.currentTimeMillis(),
+    val updatedBy: String = ""
 ) {
     val done: Boolean
         get() = completed
@@ -95,6 +130,15 @@ object OmniBackupAndMigrationManager {
         return next
     }
 
+    private fun sortMuralItems(items: List<FamilyMuralItem>): List<FamilyMuralItem> {
+        return items.sortedWith(
+            compareBy<FamilyMuralItem> { it.completed }
+                .thenByDescending { it.pinned }
+                .thenByDescending { MuralImportanceLevel.rank(it.importanceLevel) }
+                .thenByDescending { it.updatedAtEpochMs.coerceAtLeast(it.createdAtEpochMs) }
+        )
+    }
+
     fun loadFamilyMuralItems(context: Context): List<FamilyMuralItem> = getFamilyMuralItems(context)
 
     fun getFamilyMuralItems(context: Context): List<FamilyMuralItem> {
@@ -118,31 +162,49 @@ object OmniBackupAndMigrationManager {
                     }
                     val title = obj.optString("title", "").trim()
                     if (title.isNotEmpty()) {
+                        val createdMs = obj.optLong("createdAtEpochMs", System.currentTimeMillis())
+                        val rawCat = obj.optString("category", "Mercado").trim()
+                        val isNoteFlag = obj.optBoolean("isNote", false) ||
+                            rawCat.equals("Recados", ignoreCase = true) ||
+                            rawCat.equals("Mural", ignoreCase = true)
                         add(
                             FamilyMuralItem(
                                 id = id,
                                 title = title,
                                 notes = obj.optString("notes", ""),
-                                category = obj.optString("category", "Compras"),
+                                category = when {
+                                    isNoteFlag -> "Recados"
+                                    rawCat.isBlank() || rawCat.equals("Compras", ignoreCase = true) -> "Mercado"
+                                    else -> rawCat
+                                },
+                                quantity = obj.optString("quantity", "1 un").ifBlank { "1 un" },
+                                importanceLevel = obj.optString("importanceLevel", MuralImportanceLevel.NORMAL)
+                                    .ifBlank { MuralImportanceLevel.NORMAL },
+                                dueDateBr = obj.optString("dueDateBr", ""),
+                                dueTimeHHmm = obj.optString("dueTimeHHmm", ""),
+                                alarmEnabled = obj.optBoolean("alarmEnabled", false),
                                 addedBy = obj.optString("addedBy", "Família"),
                                 addedByColorHex = obj.optLong("addedByColorHex", 0xFF0E7C5B),
                                 checkedBy = obj.optString("checkedBy", ""),
                                 checkedByColorHex = obj.optLong("checkedByColorHex", 0L),
                                 completed = obj.optBoolean("completed", false),
                                 pinned = obj.optBoolean("pinned", false),
-                                isNote = obj.optBoolean("isNote", false),
-                                createdAtEpochMs = obj.optLong("createdAtEpochMs", System.currentTimeMillis())
+                                isNote = isNoteFlag,
+                                createdAtEpochMs = createdMs,
+                                updatedAtEpochMs = obj.optLong("updatedAtEpochMs", createdMs),
+                                updatedBy = obj.optString("updatedBy", obj.optString("addedBy", "Família"))
                             )
                         )
                     }
                 }
             }
         }.getOrElse { emptyList() }
+        val sorted = sortMuralItems(parsed)
         if (hadSeedItems) {
-            saveFamilyMuralItems(appContext, parsed, notifyWidgets = false)
+            saveFamilyMuralItems(appContext, sorted, notifyWidgets = false)
         }
-        _muralItemsFlow.value = parsed
-        return parsed
+        _muralItemsFlow.value = sorted
+        return sorted
     }
 
     private fun defaultFamilyMuralItems(): List<FamilyMuralItem> = emptyList()
@@ -154,14 +216,20 @@ object OmniBackupAndMigrationManager {
     ) {
         val appContext = context.applicationContext
         val prefs = appContext.getSharedPreferences(PREFS_MIGRATION, Context.MODE_PRIVATE)
+        val sorted = sortMuralItems(items)
         val arr = JSONArray()
-        items.forEach { item ->
+        sorted.forEach { item ->
             arr.put(
                 JSONObject().apply {
                     put("id", item.id)
                     put("title", item.title)
                     put("notes", item.notes)
                     put("category", item.category)
+                    put("quantity", item.quantity)
+                    put("importanceLevel", item.importanceLevel)
+                    put("dueDateBr", item.dueDateBr)
+                    put("dueTimeHHmm", item.dueTimeHHmm)
+                    put("alarmEnabled", item.alarmEnabled)
                     put("addedBy", item.addedBy)
                     put("addedByColorHex", item.addedByColorHex)
                     put("checkedBy", item.checkedBy)
@@ -170,11 +238,13 @@ object OmniBackupAndMigrationManager {
                     put("pinned", item.pinned)
                     put("isNote", item.isNote)
                     put("createdAtEpochMs", item.createdAtEpochMs)
+                    put("updatedAtEpochMs", item.updatedAtEpochMs)
+                    put("updatedBy", item.updatedBy)
                 }
             )
         }
         prefs.edit().putString(KEY_FAMILY_MURAL_JSON, arr.toString()).apply()
-        _muralItemsFlow.value = items
+        _muralItemsFlow.value = sorted
         if (notifyWidgets) {
             OmniHomeWidgetProvider.requestUpdate(appContext)
         }
@@ -188,31 +258,70 @@ object OmniBackupAndMigrationManager {
     fun addFamilyMuralItem(
         context: Context,
         title: String,
-        category: String = "Compras",
+        category: String = "Mercado",
         addedBy: String = "Família",
         addedByColorHex: Long = 0xFF0E7C5B,
         notes: String = "",
         pinned: Boolean = false,
-        isNote: Boolean = false
+        isNote: Boolean = false,
+        quantity: String = "1 un",
+        importanceLevel: String = MuralImportanceLevel.NORMAL,
+        dueDateBr: String = "",
+        dueTimeHHmm: String = "",
+        alarmEnabled: Boolean = false
     ): FamilyMuralItem? {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) return null
+        val now = System.currentTimeMillis()
+        val resolvedCategory = when {
+            isNote -> "Recados"
+            category.isBlank() || category.equals("Compras", ignoreCase = true) -> "Mercado"
+            else -> category.trim()
+        }
         val current = getFamilyMuralItems(context).toMutableList()
         val newItem = FamilyMuralItem(
             id = "mural_" + UUID.randomUUID().toString().take(8),
             title = cleanTitle,
             notes = notes.trim(),
-            category = category.ifBlank { "Compras" },
+            category = resolvedCategory,
+            quantity = quantity.trim().ifBlank { "1 un" },
+            importanceLevel = importanceLevel.uppercase().ifBlank { MuralImportanceLevel.NORMAL },
+            dueDateBr = dueDateBr.trim(),
+            dueTimeHHmm = dueTimeHHmm.trim(),
+            alarmEnabled = alarmEnabled,
             addedBy = addedBy.ifBlank { "Família" },
             addedByColorHex = if (addedByColorHex != 0L) addedByColorHex else 0xFF0E7C5B,
             pinned = pinned,
             isNote = isNote,
-            completed = false
+            completed = false,
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now,
+            updatedBy = addedBy.ifBlank { "Família" }
         )
         current.add(0, newItem)
-        val sorted = current.sortedWith(compareByDescending<FamilyMuralItem> { it.pinned }.thenBy { it.completed })
+        val sorted = sortMuralItems(current)
         saveFamilyMuralItems(context, sorted, notifyWidgets = true)
         return newItem
+    }
+
+    fun updateFamilyMuralItem(
+        context: Context,
+        itemId: String,
+        updatedBy: String = "Família",
+        transform: (FamilyMuralItem) -> FamilyMuralItem
+    ): List<FamilyMuralItem> {
+        val now = System.currentTimeMillis()
+        val current = getFamilyMuralItems(context).map { item ->
+            if (item.id == itemId) {
+                transform(item).copy(
+                    updatedAtEpochMs = now,
+                    updatedBy = updatedBy.ifBlank { item.addedBy }
+                )
+            } else item
+        }
+        val sorted = sortMuralItems(current)
+        saveFamilyMuralItems(context, sorted, notifyWidgets = true)
+        return sorted
     }
 
     fun toggleFamilyMuralItem(
@@ -221,31 +330,52 @@ object OmniBackupAndMigrationManager {
         checkedByName: String = "Família",
         checkedByColorHex: Long = 0xFF0E7C5B
     ): List<FamilyMuralItem> {
+        val now = System.currentTimeMillis()
         val current = getFamilyMuralItems(context).map { item ->
             if (item.id == itemId) {
                 val nextDone = !item.completed
                 item.copy(
                     completed = nextDone,
                     checkedBy = if (nextDone) checkedByName else "",
-                    checkedByColorHex = if (nextDone) checkedByColorHex else 0L
+                    checkedByColorHex = if (nextDone) checkedByColorHex else 0L,
+                    updatedAtEpochMs = now,
+                    updatedBy = checkedByName.ifBlank { item.addedBy }
                 )
             } else item
-        }.sortedWith(compareByDescending<FamilyMuralItem> { it.pinned }.thenBy { it.completed })
-        saveFamilyMuralItems(context, current, notifyWidgets = true)
-        return current
+        }
+        val sorted = sortMuralItems(current)
+        saveFamilyMuralItems(context, sorted, notifyWidgets = true)
+        return sorted
     }
 
-    fun togglePinMuralItem(context: Context, itemId: String): List<FamilyMuralItem> {
+    fun togglePinMuralItem(
+        context: Context,
+        itemId: String,
+        updatedByName: String = "Família"
+    ): List<FamilyMuralItem> {
+        val now = System.currentTimeMillis()
         val current = getFamilyMuralItems(context).map { item ->
-            if (item.id == itemId) item.copy(pinned = !item.pinned) else item
-        }.sortedWith(compareByDescending<FamilyMuralItem> { it.pinned }.thenBy { it.completed })
-        saveFamilyMuralItems(context, current, notifyWidgets = true)
-        return current
+            if (item.id == itemId) {
+                item.copy(
+                    pinned = !item.pinned,
+                    updatedAtEpochMs = now,
+                    updatedBy = updatedByName.ifBlank { item.addedBy }
+                )
+            } else item
+        }
+        val sorted = sortMuralItems(current)
+        saveFamilyMuralItems(context, sorted, notifyWidgets = true)
+        return sorted
     }
 
     fun clearCompletedMuralItems(context: Context, categoryFilter: String? = null): List<FamilyMuralItem> {
         val current = getFamilyMuralItems(context).filterNot { item ->
-            item.completed && !item.isNote && (categoryFilter.isNullOrBlank() || categoryFilter == "ALL" || item.category.equals(categoryFilter, ignoreCase = true))
+            item.completed && !item.isNote && (
+                categoryFilter.isNullOrBlank() ||
+                    categoryFilter == "ALL" ||
+                    categoryFilter == "Todos" ||
+                    item.category.equals(categoryFilter, ignoreCase = true)
+                )
         }
         saveFamilyMuralItems(context, current, notifyWidgets = true)
         return current

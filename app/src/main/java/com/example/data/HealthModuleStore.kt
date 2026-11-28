@@ -226,6 +226,21 @@ data class PostMealTimerState(
 }
 
 /**
+ * 7. Dúvida ou Sintoma para levar ao Médico / Consulta (com opção de marcar como "Tirada na consulta")
+ */
+data class DoctorQuestionItem(
+    val id: String,
+    val questionText: String,
+    val specialtyOrDoctor: String = "",
+    val memberId: String = "",
+    val memberName: String = "",
+    val dateIso: String = "",
+    val answeredInConsultation: Boolean = false,
+    val answerNotes: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+/**
  * Estado consolidado do Módulo de Saúde
  */
 data class HealthModuleState(
@@ -238,6 +253,7 @@ data class HealthModuleState(
     val insulinConfigs: List<InsulinScheduleConfig> = emptyList(),
     val pregnancyChecklist: List<PregnancyChecklistItem> = emptyList(),
     val pregnancyNotesLog: List<String> = emptyList(),
+    val doctorQuestions: List<DoctorQuestionItem> = emptyList(),
     val postMealTimer: PostMealTimerState = PostMealTimerState(),
     val lastGeneratedPdfPath: String = "",
     val lastGeneratedPdfSummary: String = ""
@@ -499,6 +515,7 @@ class HealthRepository(context: Context) {
                     if (err != null || snap == null) return@addSnapshotListener
                     val remoteGlucose = mutableListOf<GlucoseRecord>()
                     val remoteBp = mutableListOf<BloodPressureRecord>()
+                    val remoteDoctorQuestions = mutableListOf<DoctorQuestionItem>()
                     for (doc in snap.documents) {
                         val logType = doc.getString("logType") ?: if (doc.contains("valueMgDl")) "GLUCOSE" else "BP"
                         if (logType == "GLUCOSE") {
@@ -561,6 +578,23 @@ class HealthRepository(context: Context) {
                                     )
                                 )
                             }
+                        } else if (logType == "DOCTOR_QUESTION") {
+                            val qText = doc.getString("questionText").orEmpty().trim()
+                            if (qText.isNotEmpty()) {
+                                remoteDoctorQuestions.add(
+                                    DoctorQuestionItem(
+                                        id = doc.id,
+                                        questionText = qText,
+                                        specialtyOrDoctor = doc.getString("specialtyOrDoctor").orEmpty(),
+                                        memberId = doc.getString("memberId").orEmpty(),
+                                        memberName = doc.getString("memberName").orEmpty(),
+                                        dateIso = doc.getString("dateIso") ?: DateCalendarUtils.todayIsoDate(),
+                                        answeredInConsultation = doc.getBoolean("answeredInConsultation") ?: false,
+                                        answerNotes = doc.getString("answerNotes").orEmpty(),
+                                        createdAtMillis = doc.getLong("createdAtMillis") ?: System.currentTimeMillis()
+                                    )
+                                )
+                            }
                         }
                     }
                     val current = sharedStateFlow?.value ?: loadStateFromPrefs(appContext)
@@ -571,10 +605,17 @@ class HealthRepository(context: Context) {
                         val sortedBp = remoteBp.sortedWith(
                             compareByDescending<BloodPressureRecord> { it.dateEpochDay }.thenByDescending { it.timeHHmm }
                         )
+                        val mergedQuestions = (remoteDoctorQuestions + current.doctorQuestions)
+                            .distinctBy { it.id }
+                            .sortedWith(
+                                compareBy<DoctorQuestionItem> { it.answeredInConsultation }
+                                    .thenByDescending { it.createdAtMillis }
+                            )
                         saveState(
                             current.copy(
                                 glucoseRecords = sortedGl,
-                                bloodPressureRecords = sortedBp
+                                bloodPressureRecords = sortedBp,
+                                doctorQuestions = mergedQuestions
                             )
                         )
                     }
@@ -1451,6 +1492,108 @@ class HealthRepository(context: Context) {
         )
     }
 
+    // =========================================================================
+    // 5. DÚVIDAS E SINTOMAS PARA O MÉDICO ("Consultas & Dúvidas")
+    // =========================================================================
+
+    fun addDoctorQuestion(
+        questionText: String,
+        specialtyOrDoctor: String = "",
+        memberId: String = "",
+        memberName: String = ""
+    ) {
+        val cleanQuestion = questionText.trim()
+        if (cleanQuestion.isEmpty()) return
+        val current = stateFlow.value
+        val newItem = DoctorQuestionItem(
+            id = "dq_" + UUID.randomUUID().toString().take(8),
+            questionText = cleanQuestion,
+            specialtyOrDoctor = specialtyOrDoctor.trim(),
+            memberId = memberId.trim(),
+            memberName = memberName.trim(),
+            dateIso = DateCalendarUtils.todayIsoDate(),
+            answeredInConsultation = false,
+            answerNotes = "",
+            createdAtMillis = System.currentTimeMillis()
+        )
+        val updated = (listOf(newItem) + current.doctorQuestions).sortedWith(
+            compareBy<DoctorQuestionItem> { it.answeredInConsultation }
+                .thenByDescending { it.createdAtMillis }
+        )
+        saveState(current.copy(doctorQuestions = updated))
+        pushDoctorQuestionToFirestore(newItem)
+    }
+
+    fun toggleDoctorQuestionAnswered(questionId: String, answerNotes: String? = null) {
+        val current = stateFlow.value
+        var modifiedItem: DoctorQuestionItem? = null
+        val updated = current.doctorQuestions.map { item ->
+            if (item.id == questionId) {
+                val toggled = item.copy(
+                    answeredInConsultation = !item.answeredInConsultation,
+                    answerNotes = answerNotes?.trim() ?: item.answerNotes
+                )
+                modifiedItem = toggled
+                toggled
+            } else {
+                item
+            }
+        }.sortedWith(
+            compareBy<DoctorQuestionItem> { it.answeredInConsultation }
+                .thenByDescending { it.createdAtMillis }
+        )
+        saveState(current.copy(doctorQuestions = updated))
+        modifiedItem?.let { pushDoctorQuestionToFirestore(it) }
+    }
+
+    fun updateDoctorQuestionAnswerNotes(questionId: String, answerNotes: String) {
+        val current = stateFlow.value
+        var modifiedItem: DoctorQuestionItem? = null
+        val updated = current.doctorQuestions.map { item ->
+            if (item.id == questionId) {
+                val mod = item.copy(answerNotes = answerNotes.trim())
+                modifiedItem = mod
+                mod
+            } else {
+                item
+            }
+        }
+        saveState(current.copy(doctorQuestions = updated))
+        modifiedItem?.let { pushDoctorQuestionToFirestore(it) }
+    }
+
+    fun deleteDoctorQuestion(questionId: String) {
+        val current = stateFlow.value
+        saveState(current.copy(doctorQuestions = current.doctorQuestions.filterNot { it.id == questionId }))
+        deleteHealthLogFromFirestore(questionId)
+    }
+
+    private fun pushDoctorQuestionToFirestore(item: DoctorQuestionItem, explicitHouseholdId: String = "") {
+        val houseId = explicitHouseholdId.ifBlank { getActiveHouseholdId() }
+        if (houseId.isBlank() || !isCloudAuthenticated()) return
+        val db = getFirestoreDb() ?: return
+        val payload = mapOf(
+            "id" to item.id,
+            "logType" to "DOCTOR_QUESTION",
+            "householdId" to houseId,
+            "questionText" to item.questionText,
+            "specialtyOrDoctor" to item.specialtyOrDoctor,
+            "memberId" to item.memberId,
+            "memberName" to item.memberName,
+            "dateIso" to item.dateIso,
+            "answeredInConsultation" to item.answeredInConsultation,
+            "answerNotes" to item.answerNotes,
+            "createdAtMillis" to item.createdAtMillis
+        )
+        runCatching {
+            db.collection("households")
+                .document(houseId)
+                .collection("health_logs")
+                .document(item.id)
+                .set(payload, SetOptions.merge())
+        }
+    }
+
     companion object {
         private const val PREFS_NAME = "aura_health_module_prefs"
         private const val KEY_HEALTH_JSON = "health_module_state_json"
@@ -1761,6 +1904,30 @@ class HealthRepository(context: Context) {
                     pregNotes.add(notesArr.getString(i))
                 }
 
+                // 8.5. Dúvidas e sintomas para o médico
+                val dqArr = root.optJSONArray("doctorQuestions") ?: JSONArray()
+                val dqList = mutableListOf<DoctorQuestionItem>()
+                for (i in 0 until dqArr.length()) {
+                    val obj = dqArr.getJSONObject(i)
+                    val id = obj.optString("id")
+                    val qText = obj.optString("questionText").trim()
+                    if (id.isNotBlank() && qText.isNotBlank()) {
+                        dqList.add(
+                            DoctorQuestionItem(
+                                id = id,
+                                questionText = qText,
+                                specialtyOrDoctor = obj.optString("specialtyOrDoctor", ""),
+                                memberId = obj.optString("memberId", ""),
+                                memberName = obj.optString("memberName", ""),
+                                dateIso = obj.optString("dateIso", DateCalendarUtils.todayIsoDate()),
+                                answeredInConsultation = obj.optBoolean("answeredInConsultation", false),
+                                answerNotes = obj.optString("answerNotes", ""),
+                                createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis())
+                            )
+                        )
+                    }
+                }
+
                 // 9. Timer 1h pós-refeição
                 val timerObj = root.optJSONObject("postMealTimer")
                 val timerState = if (timerObj != null) {
@@ -1796,6 +1963,10 @@ class HealthRepository(context: Context) {
                     insulinConfigs = insulinConfigsList,
                     pregnancyChecklist = pregList.ifEmpty { defaultPregnancyChecklist() },
                     pregnancyNotesLog = pregNotes,
+                    doctorQuestions = dqList.sortedWith(
+                        compareBy<DoctorQuestionItem> { it.answeredInConsultation }
+                            .thenByDescending { it.createdAtMillis }
+                    ),
                     postMealTimer = timerState,
                     lastGeneratedPdfPath = root.optString("lastGeneratedPdfPath", ""),
                     lastGeneratedPdfSummary = root.optString("lastGeneratedPdfSummary", "")
@@ -1935,6 +2106,24 @@ class HealthRepository(context: Context) {
             val notesArr = JSONArray()
             updated.pregnancyNotesLog.forEach { notesArr.put(it) }
             root.put("pregnancyNotesLog", notesArr)
+
+            val dqArr = JSONArray()
+            updated.doctorQuestions.forEach { dq ->
+                dqArr.put(
+                    JSONObject().apply {
+                        put("id", dq.id)
+                        put("questionText", dq.questionText)
+                        put("specialtyOrDoctor", dq.specialtyOrDoctor)
+                        put("memberId", dq.memberId)
+                        put("memberName", dq.memberName)
+                        put("dateIso", dq.dateIso)
+                        put("answeredInConsultation", dq.answeredInConsultation)
+                        put("answerNotes", dq.answerNotes)
+                        put("createdAtMillis", dq.createdAtMillis)
+                    }
+                )
+            }
+            root.put("doctorQuestions", dqArr)
 
             val t = updated.postMealTimer
             root.put(

@@ -88,6 +88,49 @@ object DateCalendarUtils {
 
     fun todayIsoDate(): String = formatIsoDate(todayEpochDay())
 
+    fun parseIsoOrBrDateToEpochDay(raw: String): Long? {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return null
+        // 1. YYYY-MM-DD
+        if (clean.matches(Regex("\\d{4}-\\d{2}-\\d{2}"))) {
+            val parts = clean.split("-")
+            val y = parts[0].toIntOrNull() ?: return null
+            val m = parts[1].toIntOrNull() ?: return null
+            val d = parts[2].toIntOrNull() ?: return null
+            return toEpochDay(y, m, d)
+        }
+        // 2. DD/MM/YYYY
+        if (clean.matches(Regex("\\d{2}/\\d{2}/\\d{4}"))) {
+            val parts = clean.split("/")
+            val d = parts[0].toIntOrNull() ?: return null
+            val m = parts[1].toIntOrNull() ?: return null
+            val y = parts[2].toIntOrNull() ?: return null
+            return toEpochDay(y, m, d)
+        }
+        // 3. 8 digits DDMMYYYY
+        val digits = clean.filter { it.isDigit() }
+        if (digits.length == 8) {
+            val d = digits.substring(0, 2).toIntOrNull() ?: return null
+            val m = digits.substring(2, 4).toIntOrNull() ?: return null
+            val y = digits.substring(4, 8).toIntOrNull() ?: return null
+            if (m in 1..12 && d in 1..31) {
+                return toEpochDay(y, m, d)
+            }
+        }
+        // 4. "DD de Mmm, YYYY" formatted Pt date
+        val matchPt = Regex("(\\d{1,2})\\s+de\\s+([A-Za-zÀ-ÿ]{3})[^0-9]*(\\d{4})").find(clean)
+        if (matchPt != null) {
+            val d = matchPt.groupValues[1].toIntOrNull() ?: return null
+            val mShort = matchPt.groupValues[2].lowercase(Locale.ROOT)
+            val y = matchPt.groupValues[3].toIntOrNull() ?: return null
+            val mIdx = monthNamesPt.indexOfFirst { it.take(3).lowercase(Locale.ROOT) == mShort }
+            if (mIdx >= 0) {
+                return toEpochDay(y, mIdx + 1, d)
+            }
+        }
+        return null
+    }
+
     fun currentTimeHHmm(): String {
         val sdf = SimpleDateFormat("HH:mm", Locale.getDefault())
         return sdf.format(Date())

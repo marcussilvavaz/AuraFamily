@@ -530,7 +530,8 @@ fun GlobalVoiceCommandBottomSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(
@@ -689,7 +690,8 @@ fun GlobalVoiceCommandBottomSheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 listOf("Farmácia", "Alimentação", "Exames", "Consultas", "Moradia", "Transporte", "Lazer", "Outros").forEach { cat ->
@@ -709,7 +711,8 @@ fun GlobalVoiceCommandBottomSheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 availableAccounts.forEach { acc ->
@@ -769,7 +772,8 @@ fun GlobalVoiceCommandBottomSheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 listOf("Salário", "Extra", "Vendas", "Reembolso", "Outros").forEach { cat ->
@@ -789,7 +793,8 @@ fun GlobalVoiceCommandBottomSheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 availableAccounts.forEach { acc ->

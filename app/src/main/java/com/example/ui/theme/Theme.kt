@@ -26,7 +26,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.example.data.AppCustomizationConfig
-import com.example.data.CustomizationCatalog
 import com.example.data.OrganicVisualStyle
 
 val LocalOrganicCardRadius = staticCompositionLocalOf<Dp> { 24.dp }
@@ -70,13 +69,13 @@ fun omniOrganicButtonShape(
 
 /**
  * Retorna a elevação padrão dos cards respeitando o Estilo Visual Orgânico global:
- * - Pílula & Fluido: defaultDp (ex: 3.dp)
- * - Translúcido: 0.dp (efeito vidro com borda luminosa)
+ * - Pílula & Fluido: defaultDp (ex: 2.dp)
+ * - Translúcido: 0.dp (efeito vidro com borda sutil)
  * - Suave Minimal: 0.dp (superfície plana sem elevação)
  */
 @Composable
 fun omniOrganicCardElevationDp(
-    defaultDp: Dp = 3.dp,
+    defaultDp: Dp = 2.dp,
     style: String = LocalOrganicVisualStyle.current
 ): Dp {
     return when (style) {
@@ -88,7 +87,8 @@ fun omniOrganicCardElevationDp(
 }
 
 /**
- * Retorna a borda global para cards conforme o Estilo Visual Orgânico e o tema Claro/Escuro.
+ * Retorna a borda global para cards conforme o Estilo Visual Orgânico e o tema Claro/Escuro/AMOLED.
+ * Por padrão utiliza bordas sutis para evitar excesso de linhas coloridas aninhadas.
  */
 @Composable
 fun omniOrganicCardBorder(
@@ -97,14 +97,14 @@ fun omniOrganicCardBorder(
 ): BorderStroke {
     val outline = MaterialTheme.colorScheme.outline
     return when (style) {
-        OrganicVisualStyle.TRANSLUCIDO_GLASS -> BorderStroke(1.dp, accentColor.copy(alpha = 0.45f))
-        OrganicVisualStyle.MINIMALISTA_ACOLHEDOR -> BorderStroke(1.dp, outline.copy(alpha = 0.65f))
-        else -> BorderStroke(1.dp, outline.copy(alpha = 0.28f))
+        OrganicVisualStyle.TRANSLUCIDO_GLASS -> BorderStroke(1.dp, accentColor.copy(alpha = 0.28f))
+        OrganicVisualStyle.MINIMALISTA_ACOLHEDOR -> BorderStroke(1.dp, outline.copy(alpha = 0.22f))
+        else -> BorderStroke(1.dp, outline.copy(alpha = 0.16f))
     }
 }
 
 /**
- * Aplica a borda do Estilo Visual Orgânico em qualquer Card ou Container.
+ * Aplica a borda sutil do Estilo Visual Orgânico em qualquer Card ou Container.
  */
 fun Modifier.omniOrganicBorder(
     accentColor: Color? = null,
@@ -117,11 +117,11 @@ fun Modifier.omniOrganicBorder(
     val outline = MaterialTheme.colorScheme.outline
     when (style) {
         OrganicVisualStyle.TRANSLUCIDO_GLASS ->
-            this.border(1.dp, resolvedAccent.copy(alpha = 0.48f), resolvedShape)
+            this.border(1.dp, resolvedAccent.copy(alpha = 0.28f), resolvedShape)
         OrganicVisualStyle.MINIMALISTA_ACOLHEDOR ->
-            this.border(1.dp, outline.copy(alpha = 0.72f), resolvedShape)
+            this.border(1.dp, outline.copy(alpha = 0.22f), resolvedShape)
         else ->
-            this.border(1.dp, outline.copy(alpha = 0.28f), resolvedShape)
+            this.border(1.dp, outline.copy(alpha = 0.16f), resolvedShape)
     }
 }
 
@@ -132,85 +132,51 @@ fun AuraFinancasTheme(
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
-    val presetInfo = CustomizationCatalog.presets.firstOrNull { it.id == customization.presetId }
     val resolvedMode = themeMode.ifBlank { customization.themeMode }.ifBlank { "SYSTEM" }
-    val isAmoled = resolvedMode == "AMOLED"
-
-    val isDarkBg = when (resolvedMode) {
+    val activeProfile = customization.profileForMode(resolvedMode, systemDark)
+    val isAmoled = activeProfile.mode == "AMOLED" || resolvedMode == "AMOLED"
+    val isDarkBg = when (activeProfile.mode) {
         "LIGHT" -> false
         "DARK", "AMOLED" -> true
-        else -> {
-            if (!customization.useCustomColors && presetInfo != null) {
-                presetInfo.isDark || systemDark
-            } else {
-                systemDark
-            }
-        }
+        else -> Color(activeProfile.backgroundHex).luminance() < 0.45f
     }
 
-    val visualStyle = customization.organicVisualStyle
+    val visualStyle = activeProfile.organicVisualStyle.ifBlank { customization.organicVisualStyle }
     val isTranslucent = visualStyle == OrganicVisualStyle.TRANSLUCIDO_GLASS
 
-    val primaryColor = Color(customization.primaryHex)
-    val accentColor = Color(customization.accentHex)
+    val primaryColor = Color(activeProfile.hubColorHex)
+    val accentColor = Color(activeProfile.agendaColorHex)
+    val bgColor = Color(activeProfile.backgroundHex)
+    val baseCardColor = Color(activeProfile.cardHex)
 
-    // Cores de fundo, card e texto com alto contraste garantido
-    // Quando AMOLED estiver ativo, sobrescreve com prioridade absoluta o fundo principal para preto puro (#000000)
-    // e superfícies para cinza escuro (#0D0D0D / #141414)
-    val bgColor = when {
-        isAmoled -> Color(0xFF000000)
-        isDarkBg -> {
-            val rawBg = Color(customization.backgroundHex)
-            if (rawBg.luminance() < 0.25f) rawBg else Color(0xFF0F141C)
-        }
-        else -> Color(0xFFF6F7FB) // Superfície clara limpa (#F6F7FB) sem fundos bege/oliva
-    }
-
-    val baseCardColor = when {
-        isAmoled -> Color(0xFF0D0D0D)
-        isDarkBg -> {
-            val rawCard = Color(customization.cardHex)
-            if (rawCard.luminance() < 0.35f) rawCard else Color(0xFF171E29)
-        }
-        else -> Color(0xFFFFFFFF) // Cards brancos (#FFFFFF) no Modo Claro
-    }
-
-    // No estilo "Translúcido", aplicamos alpha 0.65f globalmente na superfície dos cards
+    // No estilo "Translúcido", aplicamos alpha 0.72f globalmente na superfície dos cards
     val cardColor = if (isTranslucent) {
-        baseCardColor.copy(alpha = 0.65f)
+        baseCardColor.copy(alpha = 0.72f)
     } else {
         baseCardColor
     }
 
-    val textColor = when {
-        isAmoled -> Color(0xFFF9FAFB)
-        isDarkBg -> Color(0xFFF8FAFC)
-        else -> Color(0xFF0F172A) // Alto contraste (#0F172A) no Modo Claro
-    }
+    val textColor = Color(activeProfile.textHex)
 
     val onPrimary = contrastColorFor(primaryColor)
     val onAccent = contrastColorFor(accentColor)
-    val primaryContainer = blendColors(baseCardColor, primaryColor, if (isDarkBg) 0.28f else 0.14f)
-        .let { if (isTranslucent) it.copy(alpha = 0.65f) else it }
-    val secondaryContainer = blendColors(baseCardColor, accentColor, if (isDarkBg) 0.26f else 0.16f)
-        .let { if (isTranslucent) it.copy(alpha = 0.65f) else it }
+    val primaryContainer = blendColors(baseCardColor, primaryColor, if (isDarkBg) 0.24f else 0.12f)
+        .let { if (isTranslucent) it.copy(alpha = 0.72f) else it }
+    val secondaryContainer = blendColors(baseCardColor, accentColor, if (isDarkBg) 0.22f else 0.14f)
+        .let { if (isTranslucent) it.copy(alpha = 0.72f) else it }
 
-    val surfaceVariant = when {
-        isAmoled -> if (isTranslucent) Color(0xFF141414).copy(alpha = 0.65f) else Color(0xFF141414)
-        isDarkBg -> if (isTranslucent) Color(0xFF222B38).copy(alpha = 0.65f) else Color(0xFF222B38)
-        else -> if (isTranslucent) Color(0xFFEEF2F6).copy(alpha = 0.65f) else Color(0xFFEEF2F6)
-    }
+    val surfaceVariant = blendColors(
+        baseCardColor,
+        if (isDarkBg) Color(0xFFFFFFFF) else Color(0xFF0F172A),
+        if (isAmoled) 0.05f else if (isDarkBg) 0.07f else 0.04f
+    ).let { if (isTranslucent) it.copy(alpha = 0.72f) else it }
 
-    val onSurfaceVariant = when {
-        isAmoled -> Color(0xFF9CA3AF)
-        isDarkBg -> Color(0xFF94A3B8)
-        else -> Color(0xFF334155)
-    }
+    val onSurfaceVariant = blendColors(textColor, baseCardColor, 0.32f)
     val outline = when {
-        isTranslucent -> primaryColor.copy(alpha = 0.48f)
-        isAmoled -> Color(0xFF1F2937)
-        isDarkBg -> Color(0xFF334155)
-        else -> Color(0xFFE2E8F0) // Borda sutil (#E2E8F0) nos cards claros
+        isTranslucent -> primaryColor.copy(alpha = 0.30f)
+        isAmoled -> blendColors(baseCardColor, textColor, 0.14f)
+        isDarkBg -> blendColors(baseCardColor, textColor, 0.16f)
+        else -> blendColors(baseCardColor, textColor, 0.12f)
     }
 
     val colorScheme = if (isDarkBg) {
@@ -223,7 +189,7 @@ fun AuraFinancasTheme(
             onSecondary = onAccent,
             secondaryContainer = secondaryContainer,
             onSecondaryContainer = textColor,
-            tertiary = Color(customization.healthColorHex),
+            tertiary = Color(activeProfile.healthColorHex),
             onTertiary = Color.White,
             tertiaryContainer = secondaryContainer,
             onTertiaryContainer = textColor,
@@ -234,7 +200,7 @@ fun AuraFinancasTheme(
             surfaceVariant = surfaceVariant,
             onSurfaceVariant = onSurfaceVariant,
             outline = outline,
-            outlineVariant = outline.copy(alpha = 0.65f),
+            outlineVariant = outline.copy(alpha = 0.55f),
             error = ExpenseCoral,
             onError = Color.White
         )
@@ -248,7 +214,7 @@ fun AuraFinancasTheme(
             onSecondary = onAccent,
             secondaryContainer = secondaryContainer,
             onSecondaryContainer = textColor,
-            tertiary = Color(customization.healthColorHex),
+            tertiary = Color(activeProfile.healthColorHex),
             onTertiary = Color.White,
             tertiaryContainer = secondaryContainer,
             onTertiaryContainer = textColor,
@@ -259,14 +225,12 @@ fun AuraFinancasTheme(
             surfaceVariant = surfaceVariant,
             onSurfaceVariant = onSurfaceVariant,
             outline = outline,
-            outlineVariant = Color(0xFFE2E8F0),
+            outlineVariant = outline.copy(alpha = 0.55f),
             error = ExpenseCoral,
             onError = Color.White
         )
     }
 
-    // Configura dinamicamente os ícones da Barra de Status do Android (relógio, Wi-Fi, bateria):
-    // ESCUROS quando o Modo Claro estiver ativo (!isDarkBg) e CLAROS/BRANCOS no Modo Escuro ou Preto Puro (AMOLED).
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -278,15 +242,10 @@ fun AuraFinancasTheme(
         }
     }
 
-    val resolvedRadiusDp = when (visualStyle) {
-        OrganicVisualStyle.ORGANICO_FLUIDO -> 24.dp
-        OrganicVisualStyle.TRANSLUCIDO_GLASS -> 20.dp
-        OrganicVisualStyle.MINIMALISTA_ACOLHEDOR -> 10.dp
-        else -> 24.dp
-    }
+    val resolvedRadiusDp = activeProfile.cardCornerRadiusDp.coerceIn(10, 36).dp
 
     val smallShapeRadius = when (visualStyle) {
-        OrganicVisualStyle.ORGANICO_FLUIDO -> 50.dp // CircleShape nos botões e chips
+        OrganicVisualStyle.ORGANICO_FLUIDO -> 50.dp
         OrganicVisualStyle.TRANSLUCIDO_GLASS -> 16.dp
         OrganicVisualStyle.MINIMALISTA_ACOLHEDOR -> 8.dp
         else -> 50.dp
@@ -307,7 +266,7 @@ fun AuraFinancasTheme(
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = buildAppTypography(customization.fontFamilyId),
+            typography = buildAppTypography(activeProfile.fontFamilyId.ifBlank { customization.fontFamilyId }),
             shapes = organicShapes,
             content = content
         )

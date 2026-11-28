@@ -228,7 +228,6 @@ fun TasksCalendarScreen(
     var showMiniCalendarInTimeline by remember { mutableStateOf(false) }
     var showStructuredDatePickerModal by remember { mutableStateOf(false) }
     var showExpandableFiltersAndState by remember { mutableStateOf(false) }
-    var showExpandableAppearancePanel by remember { mutableStateOf(false) }
     var showExpandableBillsSection by remember { mutableStateOf(false) }
     var selectedTaskForBottomSheet by remember { mutableStateOf<TaskItem?>(null) }
 
@@ -594,7 +593,6 @@ fun TasksCalendarScreen(
                     onSelectEpochDay = onSelectEpochDay,
                     onOpenDatePickerModal = { showStructuredDatePickerModal = true },
                     onToggleFiltersPanel = { showExpandableFiltersAndState = !showExpandableFiltersAndState },
-                    onOpenAppearanceSheet = { showExpandableAppearancePanel = !showExpandableAppearancePanel },
                     onSwitchToInbox = {
                         agendaViewMode = if (agendaViewMode == "INBOX") "TIMELINE" else "INBOX"
                     }
@@ -606,7 +604,8 @@ fun TasksCalendarScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -814,17 +813,7 @@ fun TasksCalendarScreen(
                 }
             }
 
-            // 3. MENU EXPANSÍVEL: APARÊNCIA DA AGENDA (Completo / Simplificado / Mínimo + Cor do App)
-            item {
-                AnimatedVisibility(visible = showExpandableAppearancePanel) {
-                    StructuredAppearanceCard(
-                        config = customizationConfig,
-                        customizationRepo = customizationRepo
-                    )
-                }
-            }
-
-            // 4. MENU EXPANSÍVEL: FILTROS AVANÇADOS (Separar Contas e Tarefas, Categorias, Estado do Dia e Abas)
+            // 3. MENU EXPANSÍVEL: FILTROS AVANÇADOS (Separar Contas e Tarefas, Categorias, Estado do Dia e Abas)
             item {
                 AnimatedVisibility(visible = showExpandableFiltersAndState) {
                     Card(
@@ -3005,6 +2994,7 @@ fun AddTaskDialog(
     initialIsInbox: Boolean = false,
     initialPrivacyScope: String = PrivacyScope.FAMILY,
     initialTask: TaskItem? = null,
+    customizationConfig: AppCustomizationConfig = AppCustomizationConfig(),
     customizationRepo: CustomizationRepository? = null,
     customCategories: List<String> = emptyList(),
     onAddCustomCategory: (String) -> Unit = {},
@@ -3220,33 +3210,21 @@ fun AddTaskDialog(
                         .testTag("task_title_input")
                 )
 
-                // 1.b Campo Opcional de Local + Botão Abrir/Verificar no Google Maps
-                OutlinedTextField(
-                    value = location,
-                    onValueChange = { location = it },
-                    label = { Text("📍 Local (opcional)") },
-                    placeholder = { Text("Ex.: Clínica Centro, Escritório, Supermercado, Online...") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("task_location_input")
-                )
-                if (location.trim().isNotBlank()) {
-                    FilledTonalButton(
-                        onClick = { openLocationInGoogleMaps(context, location) },
-                        shape = RoundedCornerShape(50),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("task_verify_location_maps_btn")
-                    ) {
-                        Text(
-                            text = "🗺️ Abrir / Verificar no Google Maps",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
-                        )
+                // 2. Seletor Unificado de Categoria & Ícone (sem "Todos")
+                StructuredCategorizedIconPicker(
+                    selectedEmoji = selectedIconEmoji,
+                    accentColor = Color(selectedColorHex.toInt()),
+                    selectedCategory = category,
+                    customCategories = customCategories,
+                    onSelectCategory = { pickedCat -> category = pickedCat },
+                    onAddCustomCategory = onAddCustomCategory,
+                    onSelectIcon = { entry ->
+                        selectedIconEmoji = entry.emoji
+                        category = entry.category
                     }
-                }
+                )
 
-                // 2. Escopo ("Individual - só meu" ou "Familiar - compartilhado")
+                // 3. Escopo ("Individual - só meu" ou "Familiar - compartilhado")
                 Text(
                     text = "Escopo de Privacidade",
                     style = MaterialTheme.typography.labelMedium,
@@ -3266,7 +3244,7 @@ fun AddTaskDialog(
                                 modifier = Modifier.size(16.dp)
                             )
                         },
-                        label = { Text("Individual - só meu") },
+                        label = { Text("Individual - só meu", maxLines = 1, softWrap = false) },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("task_scope_personal_chip")
@@ -3281,59 +3259,14 @@ fun AddTaskDialog(
                                 modifier = Modifier.size(16.dp)
                             )
                         },
-                        label = { Text("Familiar - compartilhado") },
+                        label = { Text("Familiar - compartilhado", maxLines = 1, softWrap = false) },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("task_scope_family_chip")
                     )
                 }
 
-                // 3. Biblioteca Ampla de Ícones por Categoria (estilo Structured)
-                StructuredCategorizedIconPicker(
-                    selectedEmoji = selectedIconEmoji,
-                    accentColor = Color(selectedColorHex.toInt()),
-                    onSelectIcon = { entry ->
-                        selectedIconEmoji = entry.emoji
-                        if (category == "Rotina" || category.isBlank()) {
-                            category = entry.category
-                        }
-                    }
-                )
-
-                Text(
-                    text = "Cor do Bloco na Linha do Tempo",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CustomizationCatalog.memberAgendaColors.forEach { (_, hex) ->
-                        val isSelected = selectedColorHex == hex
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(Color(hex.toInt()))
-                                .then(
-                                    if (isSelected) {
-                                        Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                    } else {
-                                        Modifier.border(1.dp, Color.White.copy(alpha = 0.5f), CircleShape)
-                                    }
-                                )
-                                .clickable { selectedColorHex = hex },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (isSelected) {
-                                Text("✓", color = Color.White, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-
-                // 4. Data/Hora + Intervalo de Datas (Período: Data de Início até Data Final)
+                // 4. Data/Hora Principal + Opção de Inbox
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -3379,45 +3312,6 @@ fun AddTaskDialog(
                                     label = if (hasDatePeriod) "Data de Início (DD/MM/AAAA)" else "Data da Tarefa (DD/MM/AAAA)",
                                     testTag = "task_due_day_input"
                                 )
-
-                                // Toggle de Intervalo de Datas (Período)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "🗓️ Definir Período (Data Inicial até Data Final)",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = "Faz a tarefa aparecer continuamente na agenda durante todos os dias do intervalo",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Switch(
-                                        checked = hasDatePeriod,
-                                        onCheckedChange = { enabled ->
-                                            hasDatePeriod = enabled
-                                            if (enabled && (OmniDateMaskUtils.digitsToEpochDayOrNull(endDateDigits) ?: 0L) <= resolvedEpochDay) {
-                                                endDateDigits = OmniDateMaskUtils.epochDayToDigits(resolvedEpochDay + 1L)
-                                            }
-                                        },
-                                        modifier = Modifier.testTag("task_date_period_switch")
-                                    )
-                                }
-
-                                AnimatedVisibility(visible = hasDatePeriod) {
-                                    MaskedDateTextField(
-                                        digitsValue = endDateDigits,
-                                        onDigitsChange = { endDateDigits = it },
-                                        label = "Até a Data Final (DD/MM/AAAA)",
-                                        testTag = "task_end_date_input"
-                                    )
-                                }
 
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -3467,12 +3361,12 @@ fun AddTaskDialog(
                     }
                 }
 
-                // 5. Duração (chips rápidos: 15m, 30m, 45m, 1h, 1h30, custom) — oculta quando Inbox está ativada
+                // 5. Duração rápida — oculta quando Inbox está ativada
                 AnimatedVisibility(visible = !sendToInbox) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         val endPreviewMinutes = ((resolvedHour * 60) + resolvedMinute + resolvedDuration).coerceAtMost(23 * 60 + 59)
                         Text(
-                            text = "Duração do Bloco (${DateCalendarUtils.formatTime(resolvedHour, resolvedMinute)} - ${formatMinutesToHHmm(endPreviewMinutes)} • ${formatDurationPt(resolvedDuration)} / $resolvedDuration min)",
+                            text = "Duração do Bloco (${DateCalendarUtils.formatTime(resolvedHour, resolvedMinute)} - ${formatMinutesToHHmm(endPreviewMinutes)} • ${formatDurationPt(resolvedDuration)})",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -3492,7 +3386,6 @@ fun AddTaskDialog(
                                 selected = isCustomDuration,
                                 onClick = {
                                     if (!isCustomDuration) {
-                                        // Limpa o valor padrão anterior de 30 minutos para que digitar 8h calcule 480 min (8h) e não 510 min
                                         customDurationHoursText = ""
                                         customDurationMinutesText = "0"
                                     }
@@ -3534,353 +3427,463 @@ fun AddTaskDialog(
                     }
                 }
 
-                // 6. Recorrência (única, diária, seg a sex, dias da semana, semanal, quinzenal, mensal)
-                Text(
-                    text = "Recorrência",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TaskRecurrence.allOptions.forEach { (code, label) ->
-                        FilterChip(
-                            selected = selectedRecurrence == code,
-                            onClick = {
-                                selectedRecurrence = code
-                                if ((code == TaskRecurrence.CUSTOM_DAYS || code == TaskRecurrence.WEEKLY) && selectedWeekdays.isEmpty()) {
-                                    selectedWeekdays.add(java.time.LocalDate.ofEpochDay(resolvedEpochDay).dayOfWeek.value)
-                                }
-                            },
-                            label = { Text(label) }
-                        )
-                    }
-                }
-
-                AnimatedVisibility(
-                    visible = selectedRecurrence == TaskRecurrence.CUSTOM_DAYS ||
-                        selectedRecurrence == TaskRecurrence.WEEKLY
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "Dias da semana em que se repete:",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(
-                                1 to "Seg",
-                                2 to "Ter",
-                                3 to "Qua",
-                                4 to "Qui",
-                                5 to "Sex",
-                                6 to "Sáb",
-                                7 to "Dom"
-                            ).forEach { (dayCode, dayLabel) ->
-                                val isDaySelected = dayCode in selectedWeekdays
-                                FilterChip(
-                                    selected = isDaySelected,
-                                    onClick = {
-                                        if (isDaySelected) {
-                                            if (selectedWeekdays.size > 1) {
-                                                selectedWeekdays.remove(dayCode)
-                                            }
-                                        } else {
-                                            selectedWeekdays.add(dayCode)
-                                        }
-                                    },
-                                    label = { Text(dayLabel) },
-                                    modifier = Modifier.testTag("recurrence_weekday_chip_$dayCode")
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 7. Toggle "Tarefa Essencial (visível no Modo Dia Difícil)"
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (isEssential) {
-                        SavingsGold.copy(alpha = 0.20f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                // 6. Toggle "Tarefa Essencial / Inegociável" — exibido apenas se "Dores Físicas / Fadiga" estiver ativo
+                if (customizationConfig.chronicPainFatigueEnabled) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isEssential) {
+                            SavingsGold.copy(alpha = 0.20f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                        },
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "⭐ Tarefa Essencial / Inegociável",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Continua visível mesmo quando o Modo Dia Difícil estiver ativado",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = isEssential,
-                            onCheckedChange = { isEssential = it },
-                            modifier = Modifier.testTag("task_essential_switch")
-                        )
-                    }
-                }
-
-                // 8. Subtarefas (checklist)
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "☑️ Subtarefas / Checklist (${subtasksList.size})",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
-                        )
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedTextField(
-                                value = newSubtaskTitle,
-                                onValueChange = { newSubtaskTitle = it },
-                                label = { Text("Adicionar passo / subtarefa") },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("new_subtask_input")
-                            )
-                            FilledTonalButton(
-                                onClick = {
-                                    val clean = newSubtaskTitle.trim()
-                                    if (clean.isNotEmpty()) {
-                                        subtasksList.add(
-                                            SubtaskItem(
-                                                id = "st_" + UUID.randomUUID().toString().take(6),
-                                                title = clean,
-                                                done = false
-                                            )
-                                        )
-                                        newSubtaskTitle = ""
-                                    }
-                                },
-                                modifier = Modifier.testTag("add_subtask_btn")
-                            ) {
-                                Icon(imageVector = Icons.Default.Add, contentDescription = "Adicionar subtarefa")
-                            }
-                        }
-
-                        subtasksList.forEachIndexed { idx, item ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "${idx + 1}. ${item.title}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(
-                                    onClick = { subtasksList.removeAt(idx) },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Remover subtarefa",
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 9. Som Individual da Tarefa (Reutilizando o componente único de seleção de som com "Usar padrão do app" por padrão)
-                if (alarmEnabled) {
-                    OmniPermissionsNoticeCard(compact = true)
-                }
-                OmniTaskIndividualSoundSelector(
-                    selectedRingtoneCategory = selectedRingtoneCategory,
-                    customAudioFileName = customAudioFileName,
-                    alarmEnabled = alarmEnabled,
-                    accentColor = Color(selectedColorHex.toInt()),
-                    onAlarmEnabledChange = { enabled ->
-                        alarmEnabled = enabled
-                        if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            if (ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.POST_NOTIFICATIONS
-                                ) != PackageManager.PERMISSION_GRANTED
-                            ) {
-                                notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            }
-                        }
-                    },
-                    onSelectRingtoneCategory = { selectedRingtoneCategory = it },
-                    onCustomAudioPicked = { uriStr, displayName ->
-                        selectedRingtoneCategory = uriStr
-                        customAudioFileName = displayName
-                    }
-                )
-
-                // 10. Integração Financeira & Notas
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "💰 Integrar com Contas / Finanças?",
+                                    text = "⭐ Tarefa Essencial / Inegociável",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Dá baixa e lança o pagamento automaticamente ao concluir",
+                                    text = "Continua visível mesmo quando o Modo Dia Difícil estiver ativado",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             Switch(
-                                checked = hasFinancialCost,
-                                onCheckedChange = {
-                                    hasFinancialCost = it
-                                    if (it) {
-                                        isEssential = true
-                                        selectedRingtoneCategory = "CONTAS"
-                                    }
-                                },
-                                modifier = Modifier.testTag("task_has_cost_switch")
+                                checked = isEssential,
+                                onCheckedChange = { isEssential = it },
+                                modifier = Modifier.testTag("task_essential_switch")
                             )
                         }
+                    }
+                }
 
-                        AnimatedVisibility(visible = hasFinancialCost) {
+                // 7. Bloco Expansível "Mais opções ▼" (Local, Cor, Período, Recorrência, Subtarefas, Som do Alarme, Finanças, Notas)
+                val hasSecondaryData = remember(initialTask) {
+                    initialTask != null && (
+                        initialTask.location.isNotBlank() ||
+                            initialTask.notes.isNotBlank() ||
+                            initialTask.subtasks.isNotEmpty() ||
+                            initialTask.estimatedCostBrl > 0.0 ||
+                            initialTask.recurrence != TaskRecurrence.ONCE ||
+                            initialTask.endDateEpochDay > initialTask.dateEpochDay
+                        )
+                }
+                var showMoreOptions by remember { mutableStateOf(hasSecondaryData) }
+
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(50))
+                        .clickable { showMoreOptions = !showMoreOptions }
+                        .testTag("task_toggle_more_options_btn")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (showMoreOptions) {
+                                "Ocultar opções avançadas ▲"
+                            } else {
+                                "Mais opções (Local, Subtarefas, Recorrência, Custo, Toque) ▼"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Icon(
+                            imageVector = if (showMoreOptions) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = showMoreOptions) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // Campo Opcional de Local + Botão Abrir/Verificar no Google Maps
+                        OutlinedTextField(
+                            value = location,
+                            onValueChange = { location = it },
+                            label = { Text("📍 Local (opcional)") },
+                            placeholder = { Text("Ex.: Clínica Centro, Escritório, Supermercado, Online...") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("task_location_input")
+                        )
+                        if (location.trim().isNotBlank()) {
+                            FilledTonalButton(
+                                onClick = { openLocationInGoogleMaps(context, location) },
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("task_verify_location_maps_btn")
+                            ) {
+                                Text(
+                                    text = "🗺️ Abrir / Verificar no Google Maps",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        // Cor do Bloco na Linha do Tempo
+                        Text(
+                            text = "Cor do Bloco na Linha do Tempo",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CustomizationCatalog.memberAgendaColors.forEach { (_, hex) ->
+                                val isSelected = selectedColorHex == hex
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(hex.toInt()))
+                                        .then(
+                                            if (isSelected) {
+                                                Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                            } else {
+                                                Modifier.border(1.dp, Color.White.copy(alpha = 0.5f), CircleShape)
+                                            }
+                                        )
+                                        .clickable { selectedColorHex = hex },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isSelected) {
+                                        Text("✓", color = Color.White, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Toggle de Intervalo de Datas (Período)
+                        if (!sendToInbox) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "🗓️ Definir Período (Data Inicial até Data Final)",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "Faz a tarefa aparecer continuamente na agenda durante todos os dias do intervalo",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = hasDatePeriod,
+                                            onCheckedChange = { enabled ->
+                                                hasDatePeriod = enabled
+                                                if (enabled && (OmniDateMaskUtils.digitsToEpochDayOrNull(endDateDigits) ?: 0L) <= resolvedEpochDay) {
+                                                    endDateDigits = OmniDateMaskUtils.epochDayToDigits(resolvedEpochDay + 1L)
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("task_date_period_switch")
+                                        )
+                                    }
+
+                                    AnimatedVisibility(visible = hasDatePeriod) {
+                                        MaskedDateTextField(
+                                            digitsValue = endDateDigits,
+                                            onDigitsChange = { endDateDigits = it },
+                                            label = "Até a Data Final (DD/MM/AAAA)",
+                                            testTag = "task_end_date_input"
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Recorrência
+                        Text(
+                            text = "Recorrência",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TaskRecurrence.allOptions.forEach { (code, label) ->
+                                FilterChip(
+                                    selected = selectedRecurrence == code,
+                                    onClick = {
+                                        selectedRecurrence = code
+                                        if ((code == TaskRecurrence.CUSTOM_DAYS || code == TaskRecurrence.WEEKLY) && selectedWeekdays.isEmpty()) {
+                                            selectedWeekdays.add(java.time.LocalDate.ofEpochDay(resolvedEpochDay).dayOfWeek.value)
+                                        }
+                                    },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = selectedRecurrence == TaskRecurrence.CUSTOM_DAYS ||
+                                selectedRecurrence == TaskRecurrence.WEEKLY
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "Dias da semana em que se repete:",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf(
+                                        1 to "Seg",
+                                        2 to "Ter",
+                                        3 to "Qua",
+                                        4 to "Qui",
+                                        5 to "Sex",
+                                        6 to "Sáb",
+                                        7 to "Dom"
+                                    ).forEach { (dayCode, dayLabel) ->
+                                        val isDaySelected = dayCode in selectedWeekdays
+                                        FilterChip(
+                                            selected = isDaySelected,
+                                            onClick = {
+                                                if (isDaySelected) {
+                                                    if (selectedWeekdays.size > 1) {
+                                                        selectedWeekdays.remove(dayCode)
+                                                    }
+                                                } else {
+                                                    selectedWeekdays.add(dayCode)
+                                                }
+                                            },
+                                            label = { Text(dayLabel) },
+                                            modifier = Modifier.testTag("recurrence_weekday_chip_$dayCode")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Subtarefas (checklist)
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 8.dp),
+                                modifier = Modifier.padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                OutlinedTextField(
-                                    value = costAmountText,
-                                    onValueChange = { costAmountText = it },
-                                    label = { Text("Valor a pagar (R$)") },
-                                    placeholder = { Text("Ex: 250.00") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("task_cost_amount_input")
+                                Text(
+                                    text = "☑️ Subtarefas / Checklist (${subtasksList.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
                                 )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = newSubtaskTitle,
+                                        onValueChange = { newSubtaskTitle = it },
+                                        label = { Text("Adicionar passo / subtarefa") },
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("new_subtask_input")
+                                    )
+                                    FilledTonalButton(
+                                        onClick = {
+                                            val clean = newSubtaskTitle.trim()
+                                            if (clean.isNotEmpty()) {
+                                                subtasksList.add(
+                                                    SubtaskItem(
+                                                        id = "st_" + UUID.randomUUID().toString().take(6),
+                                                        title = clean,
+                                                        done = false
+                                                    )
+                                                )
+                                                newSubtaskTitle = ""
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("add_subtask_btn")
+                                    ) {
+                                        Icon(imageVector = Icons.Default.Add, contentDescription = "Adicionar subtarefa")
+                                    }
+                                }
+
+                                subtasksList.forEachIndexed { idx, item ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "${idx + 1}. ${item.title}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = { subtasksList.removeAt(idx) },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Remover subtarefa",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Som Individual da Tarefa
+                        if (alarmEnabled) {
+                            OmniPermissionsNoticeCard(compact = true)
+                        }
+                        OmniTaskIndividualSoundSelector(
+                            selectedRingtoneCategory = selectedRingtoneCategory,
+                            customAudioFileName = customAudioFileName,
+                            alarmEnabled = alarmEnabled,
+                            accentColor = Color(selectedColorHex.toInt()),
+                            onAlarmEnabledChange = { enabled ->
+                                alarmEnabled = enabled
+                                if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    if (ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.POST_NOTIFICATIONS
+                                        ) != PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                }
+                            },
+                            onSelectRingtoneCategory = { selectedRingtoneCategory = it },
+                            onCustomAudioPicked = { uriStr, displayName ->
+                                selectedRingtoneCategory = uriStr
+                                customAudioFileName = displayName
+                            }
+                        )
+
+                        // Integração Financeira
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = "Lançar gasto nas Finanças ao dar Check ✓",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "💰 Integrar com Contas / Finanças?",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Dá baixa e lança o pagamento automaticamente ao concluir",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                     Switch(
-                                        checked = autoCreateExpense,
-                                        onCheckedChange = { autoCreateExpense = it }
+                                        checked = hasFinancialCost,
+                                        onCheckedChange = {
+                                            hasFinancialCost = it
+                                            if (it) {
+                                                isEssential = true
+                                                selectedRingtoneCategory = "CONTAS"
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("task_has_cost_switch")
                                     )
                                 }
-                            }
-                        }
-                    }
-                }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Categoria (Sincronizada na Família)",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    TextButton(
-                        onClick = { showNewCategoryInput = !showNewCategoryInput },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = if (showNewCategoryInput) "Fechar" else "+ Nova Categoria",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-                AnimatedVisibility(visible = showNewCategoryInput) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = newCustomCategoryText,
-                            onValueChange = { newCustomCategoryText = it },
-                            label = { Text("Nome da categoria da família") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        FilledTonalButton(
-                            onClick = {
-                                val clean = newCustomCategoryText.trim()
-                                if (clean.isNotBlank()) {
-                                    localAddedCategories = localAddedCategories + clean
-                                    category = clean
-                                    onAddCustomCategory(clean)
-                                    newCustomCategoryText = ""
-                                    showNewCategoryInput = false
+                                AnimatedVisibility(visible = hasFinancialCost) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedTextField(
+                                            value = costAmountText,
+                                            onValueChange = { costAmountText = it },
+                                            label = { Text("Valor a pagar (R$)") },
+                                            placeholder = { Text("Ex: 250.00") },
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("task_cost_amount_input")
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Lançar gasto nas Finanças ao dar Check ✓",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Switch(
+                                                checked = autoCreateExpense,
+                                                onCheckedChange = { autoCreateExpense = it }
+                                            )
+                                        }
+                                    }
                                 }
                             }
-                        ) {
-                            Text("Criar", fontWeight = FontWeight.Bold)
                         }
-                    }
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    categories.forEach { cat ->
-                        FilterChip(
-                            selected = category == cat,
-                            onClick = { category = cat },
-                            label = { Text(cat, maxLines = 1, softWrap = false) }
+
+                        // Notas / Observações
+                        OutlinedTextField(
+                            value = notes,
+                            onValueChange = { notes = it },
+                            label = { Text("Notas / Observações (opcional)") },
+                            maxLines = 3,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("task_notes_input")
                         )
                     }
                 }
-
-                OutlinedTextField(
-                    value = notes,
-                    onValueChange = { notes = it },
-                    label = { Text("Notas / Observações (opcional)") },
-                    maxLines = 3,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("task_notes_input")
-                )
             }
         },
         confirmButton = {

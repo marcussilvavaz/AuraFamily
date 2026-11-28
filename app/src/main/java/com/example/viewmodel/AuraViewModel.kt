@@ -1308,35 +1308,91 @@ class AuraViewModel(
     fun addMuralItem(
         context: Context,
         title: String,
-        category: String = "Compras",
+        category: String = "Mercado",
         notes: String = "",
         pinned: Boolean = false,
         isNote: Boolean = false,
         addedBy: String = "",
-        addedByColorHex: Long = 0L
+        addedByColorHex: Long = 0L,
+        quantity: String = "1 un",
+        importanceLevel: String = com.example.data.MuralImportanceLevel.NORMAL,
+        dueDateBr: String = "",
+        dueTimeHHmm: String = "",
+        alarmEnabled: Boolean = false
     ) {
         viewModelScope.launch {
             val cleanTitle = title.trim()
             if (cleanTitle.isEmpty()) return@launch
             val authorName = addedBy.ifBlank { currentUserName() }
             val authorColor = if (addedByColorHex != 0L) addedByColorHex else currentMemberColorHex()
-            com.example.data.OmniBackupAndMigrationManager.addFamilyMuralItem(
+            val resolvedCategory = when {
+                isNote -> "Recados"
+                category.isBlank() || category.equals("Compras", ignoreCase = true) -> "Mercado"
+                else -> category.trim()
+            }
+            val added = com.example.data.OmniBackupAndMigrationManager.addFamilyMuralItem(
                 context = context,
                 title = cleanTitle,
-                category = category,
+                category = resolvedCategory,
                 addedBy = authorName,
                 addedByColorHex = authorColor,
                 notes = notes,
                 pinned = pinned,
-                isNote = isNote
+                isNote = isNote,
+                quantity = quantity.ifBlank { "1 un" },
+                importanceLevel = importanceLevel.ifBlank { com.example.data.MuralImportanceLevel.NORMAL },
+                dueDateBr = dueDateBr,
+                dueTimeHHmm = dueTimeHHmm,
+                alarmEnabled = alarmEnabled
             )
+            if (added != null && added.isNote && added.alarmEnabled && added.dueDateBr.isNotBlank()) {
+                AlarmScheduler.scheduleMuralNoteAlarm(
+                    context = context,
+                    noteId = added.id,
+                    title = added.title,
+                    importanceLabel = com.example.data.MuralImportanceLevel.labelPt(added.importanceLevel),
+                    dueDateBr = added.dueDateBr,
+                    dueTimeHHmm = added.dueTimeHHmm.ifBlank { "09:00" }
+                )
+            }
             val allItems = com.example.data.OmniBackupAndMigrationManager.getFamilyMuralItems(context)
             repository.syncHouseholdMuralItems(currentHouseholdId(), allItems)
             _statusBannerMessage.value = if (isNote) {
-                "Nota fixada no Mural da Família!"
+                "Recado adicionado ao Mural da Família (${com.example.data.MuralImportanceLevel.labelPt(importanceLevel)})!"
             } else {
-                "\"$cleanTitle\" adicionado ao Mural da Família ($category)!"
+                "\"$cleanTitle\" (${quantity.ifBlank { "1 un" }}) adicionado em $resolvedCategory!"
             }
+        }
+    }
+
+    fun updateMuralItem(
+        context: Context,
+        itemId: String,
+        transform: (com.example.data.FamilyMuralItem) -> com.example.data.FamilyMuralItem
+    ) {
+        viewModelScope.launch {
+            val updatedList = com.example.data.OmniBackupAndMigrationManager.updateFamilyMuralItem(
+                context = context,
+                itemId = itemId,
+                updatedBy = currentUserName(),
+                transform = transform
+            )
+            val updatedItem = updatedList.firstOrNull { it.id == itemId }
+            if (updatedItem != null && updatedItem.isNote) {
+                if (updatedItem.alarmEnabled && updatedItem.dueDateBr.isNotBlank() && !updatedItem.completed) {
+                    AlarmScheduler.scheduleMuralNoteAlarm(
+                        context = context,
+                        noteId = updatedItem.id,
+                        title = updatedItem.title,
+                        importanceLabel = com.example.data.MuralImportanceLevel.labelPt(updatedItem.importanceLevel),
+                        dueDateBr = updatedItem.dueDateBr,
+                        dueTimeHHmm = updatedItem.dueTimeHHmm.ifBlank { "09:00" }
+                    )
+                } else {
+                    AlarmScheduler.cancelMuralNoteAlarm(context, updatedItem.id)
+                }
+            }
+            repository.syncHouseholdMuralItems(currentHouseholdId(), updatedList)
         }
     }
 
@@ -1353,13 +1409,21 @@ class AuraViewModel(
                 checkedByName = checkedBy.ifBlank { currentUserName() },
                 checkedByColorHex = if (checkedByColorHex != 0L) checkedByColorHex else currentMemberColorHex()
             )
+            val item = updated.firstOrNull { it.id == itemId }
+            if (item != null && item.isNote && item.completed) {
+                AlarmScheduler.cancelMuralNoteAlarm(context, item.id)
+            }
             repository.syncHouseholdMuralItems(currentHouseholdId(), updated)
         }
     }
 
     fun togglePinMuralItem(context: Context, itemId: String) {
         viewModelScope.launch {
-            val updated = com.example.data.OmniBackupAndMigrationManager.togglePinMuralItem(context, itemId)
+            val updated = com.example.data.OmniBackupAndMigrationManager.togglePinMuralItem(
+                context = context,
+                itemId = itemId,
+                updatedByName = currentUserName()
+            )
             repository.syncHouseholdMuralItems(currentHouseholdId(), updated)
         }
     }
@@ -1368,12 +1432,13 @@ class AuraViewModel(
         viewModelScope.launch {
             val updated = com.example.data.OmniBackupAndMigrationManager.clearCompletedMuralItems(context, categoryFilter)
             repository.syncHouseholdMuralItems(currentHouseholdId(), updated)
-            _statusBannerMessage.value = "Itens marcados limpos da lista!"
+            _statusBannerMessage.value = "Itens comprados limpos da lista!"
         }
     }
 
     fun deleteMuralItem(context: Context, itemId: String) {
         viewModelScope.launch {
+            AlarmScheduler.cancelMuralNoteAlarm(context, itemId)
             val updated = com.example.data.OmniBackupAndMigrationManager.deleteFamilyMuralItem(context, itemId)
             repository.syncHouseholdMuralItems(currentHouseholdId(), updated)
         }
@@ -1455,6 +1520,16 @@ class AuraViewModel(
                 currentHousehold = currentHousehold(),
                 memberUid = currentUserId,
                 settings = settings
+            )
+        }
+    }
+
+    fun syncMemberThemeProfilesToCloud(themePayload: Map<String, Any>) {
+        viewModelScope.launch {
+            repository.updateMemberThemeProfiles(
+                householdId = currentHouseholdId(),
+                memberUid = currentUserId,
+                themePayload = themePayload
             )
         }
     }

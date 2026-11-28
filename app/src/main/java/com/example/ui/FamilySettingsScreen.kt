@@ -5,10 +5,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -47,6 +51,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Watch
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -61,8 +66,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -71,26 +78,34 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.data.AgendaLayoutMode
 import com.example.data.AppCustomizationConfig
 import com.example.data.AppUpdateManager
 import com.example.data.AppUpdateUiState
 import com.example.data.CustomizationCatalog
 import com.example.data.CustomizationRepository
 import com.example.data.Household
+import com.example.data.OrganicVisualStyle
 import com.example.data.UserProfile
+import com.example.ui.theme.ExpenseCoral
+import com.example.ui.theme.IncomeEmerald
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalOrganicCardRadius
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Reusable Profile Avatar Badge that displays the user's selected gallery photo
@@ -181,7 +196,6 @@ fun ProfileAvatarBadge(
             )
         }
 
-        // Small color indicator dot on bottom-right corner
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -208,13 +222,9 @@ fun FamilySettingsScreen(
     onSaveFamilyMember: (com.example.data.FamilyMemberBadge) -> Unit = {},
     onRemoveFamilyMember: (memberUserId: String, memberName: String) -> Unit = { _, _ -> },
     onChangeThemeMode: (String) -> Unit,
-    onOpenCustomizationStudio: () -> Unit,
-    onOpenModularOnboardingScreen: () -> Unit = {},
-    achievementsSummary: com.example.data.AchievementsEvaluationSummary? = null,
-    onOpenAchievementsScreen: () -> Unit = {},
+    onSyncMemberThemeProfilesToCloud: () -> Unit = {},
     updateState: AppUpdateUiState? = null,
     updateManager: AppUpdateManager? = null,
-    onRecoverLegacyData: () -> Unit = {},
     onBuildFullBackupJson: () -> String = { "{}" },
     onRestoreBackupFromUri: (android.net.Uri) -> Unit = {},
     syncedItemsTotalCount: Int = 0,
@@ -228,7 +238,7 @@ fun FamilySettingsScreen(
     onShowMessage: (String) -> Unit,
     onSignOut: () -> Unit
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
     val cardRadius = LocalOrganicCardRadius.current
     val clipboardManager = LocalClipboardManager.current
@@ -247,21 +257,21 @@ fun FamilySettingsScreen(
         userProfile?.avatarBase64.orEmpty()
     }
 
-    // Expandable section states
-    var expandStructuredAppearance by remember { mutableStateOf(false) }
-    var expandProfileIdentity by remember { mutableStateOf(false) }
-    var expandModularProfile by remember { mutableStateOf(false) }
-    var expandHubBuilder by remember { mutableStateOf(false) }
-    var expandSoundsSettings by remember { mutableStateOf(false) }
-    var expandFamilySync by remember { mutableStateOf(true) }
-    var expandBackupAndMural by remember { mutableStateOf(true) }
+    // Discrete top status bar state (combines Cloud Sync + App Update)
+    var expandCloudAndUpdateBar by remember { mutableStateOf(false) }
 
-    // Lista & Mural da Família state (sincronizado com o 4º Widget da tela inicial)
-    var familyMuralItems by remember {
-        mutableStateOf(com.example.data.OmniBackupAndMigrationManager.getFamilyMuralItems(context))
-    }
-    var newMuralItemText by remember { mutableStateOf("") }
-    var newMuralCategory by remember { mutableStateOf("Compras") }
+    // 7 Sequential Expandable Sections (1..7)
+    var expandSection1ColorStudio by remember { mutableStateOf(false) }
+    var expandSection2ProfileIdentity by remember { mutableStateOf(false) }
+    var expandSection3ModularProfile by remember { mutableStateOf(false) }
+    var expandSection4HubBuilder by remember { mutableStateOf(false) }
+    var expandSection5SoundsSettings by remember { mutableStateOf(false) }
+    var expandSection6FamilySync by remember { mutableStateOf(false) }
+    var expandSection7BackupAndAccount by remember { mutableStateOf(false) }
+
+    // Advanced Family Options collapsed by default to protect FAM_OMNI2448
+    var expandAdvancedFamilyOptions by remember { mutableStateOf(false) }
+    var showSignOutConfirmDialog by remember { mutableStateOf(false) }
 
     // 1-Tap Backup Export (.json) & Restore (.json)
     val createBackupDocumentLauncher = rememberLauncherForActivityResult(
@@ -304,9 +314,7 @@ fun FamilySettingsScreen(
     var showMemberEditorDialog by remember { mutableStateOf(false) }
     var deletingFamilyMember by remember { mutableStateOf<com.example.data.FamilyMemberBadge?>(null) }
 
-    val activeTheme = customizationConfig.themeMode.takeIf { it.isNotBlank() && it != "SYSTEM" }
-        ?: userProfile?.themeMode
-        ?: "SYSTEM"
+    val activeTheme = customizationConfig.themeMode.takeIf { it.isNotBlank() } ?: "SYSTEM"
     val selectedMemberColor = remember(selectedColorHex) {
         Color(selectedColorHex.toInt())
     }
@@ -337,235 +345,13 @@ fun FamilySettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .testTag("family_settings_list"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Top Header with Back to Hub & Profile Summary
+        // 0. Compact Top Header + Discrete Expandable Cloud & Version Bar
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(cardRadius),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            IconButton(
-                                onClick = onBackToHub,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                                    .testTag("profile_back_to_hub_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Voltar ao Hub"
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    text = "Meu Perfil & Configurações",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Foto, cor na agenda familiar, widgets do Hub e temas",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        ProfileAvatarBadge(
-                            profileName = nameInput,
-                            profileColorHex = selectedColorHex,
-                            profilePhotoPath = customizationConfig.profilePhotoPath,
-                            profilePhotoVersion = customizationConfig.profilePhotoVersion,
-                            profileAvatarBase64 = effectiveAvatarBase64,
-                            size = 54.dp,
-                            onClick = {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                            testTag = "profile_header_avatar"
-                        )
-                    }
-
-                    // Live preview of how user's tasks appear in the Family Agenda
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = selectedMemberColor.copy(alpha = 0.14f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.5.dp, selectedMemberColor.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(5.dp)
-                                    .height(34.dp)
-                                    .clip(RoundedCornerShape(50))
-                                    .background(selectedMemberColor)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Prévia na Agenda Familiar",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "Suas tarefas ficam na cor $selectedColorName • $nameInput",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = selectedMemberColor
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.Default.CheckCircle,
-                                contentDescription = null,
-                                tint = selectedMemberColor,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
-
-                    // Compact Trophy & Medals Summary Bar in Profile Header
-                    if (achievementsSummary != null) {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(20.dp))
-                                .clickable { onOpenAchievementsScreen() }
-                                .testTag("profile_open_achievements_card")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "🏆 Conquistas & Medalhas • Nível ${achievementsSummary.currentLevel}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                    Text(
-                                        text = "${achievementsSummary.unlockedCount}/${achievementsSummary.totalCount} medalhas (🩺 Saúde • 💰 Finanças • 📅 Agenda) • ${achievementsSummary.totalXp} XP",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                FilledTonalButton(
-                                    onClick = onOpenAchievementsScreen,
-                                    shape = RoundedCornerShape(50),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    modifier = Modifier.testTag("profile_open_achievements_btn")
-                                ) {
-                                    Text(
-                                        text = "Ver Medalhas",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Quick Google Account Sign-In / Status row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (userEmail.isNullOrBlank()) {
-                            Text(
-                                text = "Modo Local (Login adiado)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            FilledTonalButton(
-                                onClick = onSignOut,
-                                shape = RoundedCornerShape(50),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .height(36.dp)
-                                    .testTag("profile_header_google_login_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.CloudDone,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Entrar com Google",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        } else {
-                            Text(
-                                text = "Google: $userEmail",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            OutlinedButton(
-                                onClick = onSignOut,
-                                shape = RoundedCornerShape(50),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                modifier = Modifier
-                                    .height(34.dp)
-                                    .testTag("profile_header_google_logout_btn")
-                            ) {
-                                Text(
-                                    text = "Trocar / Sair",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // =========================================================================
-        // STATUS DA NUVEM (FIRESTORE) & GARANTIR NOTIFICAÇÕES EM 2º PLANO (ONE UI)
-        // =========================================================================
-        item {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("cloud_status_firestore_card"),
                 shape = RoundedCornerShape(cardRadius),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
@@ -581,317 +367,283 @@ fun FamilySettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.CloudDone,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            IconButton(
+                                onClick = onBackToHub,
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                    .testTag("profile_back_to_hub_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Voltar ao Hub"
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Status da Nuvem (Firestore)",
+                                    text = nameInput,
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (!userEmail.isNullOrBlank()) {
-                                        "Sincronização em Tempo Real Ativa • $userEmail"
-                                    } else {
-                                        "Modo Offline Local • Entre com Google para sincronizar"
-                                    },
+                                    text = "${household.name} • Cor: $selectedColorName",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = selectedMemberColor,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
+
+                        ProfileAvatarBadge(
+                            profileName = nameInput,
+                            profileColorHex = selectedColorHex,
+                            profilePhotoPath = customizationConfig.profilePhotoPath,
+                            profilePhotoVersion = customizationConfig.profilePhotoVersion,
+                            profileAvatarBase64 = effectiveAvatarBase64,
+                            size = 48.dp,
+                            onClick = {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            testTag = "profile_header_avatar"
+                        )
                     }
 
+                    // Discrete Expandable Bar combining Cloud Status + App Version ("☁️ FAM_OMNI2448 sincronizada • v1.12.5 ✓")
+                    val installedVer = updateState?.localVersionName?.ifBlank { "1.12.5" } ?: "1.12.5"
+                    val hasUpdate = updateState?.isUpdateAvailable == true
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text(
-                                    text = "Família: ${household.name} (${household.householdId})",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "$syncedItemsTotalCount itens sincronizados (Agenda, Finanças, Saúde, Diário e Mural)",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = {
-                                triggerFeedback("Sincronizando todos os dados com o Cloud Firestore...")
-                                onForceCloudSyncNow()
-                            },
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("force_cloud_sync_now_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CloudDone,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Forçar Sincronização Agora",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-
-                    // Botão Garantir Notificações em 2º Plano (Samsung One UI / Android 12+)
-                    FilledTonalButton(
-                        onClick = {
-                            var openedSettings = false
-                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                                val alarmManager = context.getSystemService(android.content.Context.ALARM_SERVICE) as? android.app.AlarmManager
-                                if (alarmManager != null && !alarmManager.canScheduleExactAlarms()) {
-                                    runCatching {
-                                        val intent = android.content.Intent(
-                                            android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                                            android.net.Uri.parse("package:${context.packageName}")
-                                        ).apply {
-                                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                        context.startActivity(intent)
-                                        openedSettings = true
-                                    }
-                                }
-                            }
-                            if (!openedSettings && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-                                val pm = context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
-                                if (pm != null && !pm.isIgnoringBatteryOptimizations(context.packageName)) {
-                                    runCatching {
-                                        val intent = android.content.Intent(
-                                            android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                            android.net.Uri.parse("package:${context.packageName}")
-                                        ).apply {
-                                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                        context.startActivity(intent)
-                                        openedSettings = true
-                                    }
-                                }
-                            }
-                            com.example.alarm.AlarmScheduler.rescheduleAllActiveAlarms(context)
-                            if (openedSettings) {
-                                onShowMessage("Autorize alarmes exatos / bateria sem restrições para notificações em 2º plano.")
-                            } else {
-                                triggerFeedback("Notificações e alarmes exatos verificados e reagendados!")
-                                onShowMessage("✅ Alarmes exatos e bateria sem restrição ativos! Todos os lembretes foram reagendados.")
-                            }
+                        color = if (hasUpdate) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                         },
-                        shape = RoundedCornerShape(50),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("ensure_background_notifications_btn")
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { expandCloudAndUpdateBar = !expandCloudAndUpdateBar }
+                            .testTag("discrete_cloud_and_version_bar")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Notifications,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Garantir Notificações em 2º Plano",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CloudDone,
+                                        contentDescription = null,
+                                        tint = IncomeEmerald,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "☁️ ${household.householdId} sincronizada • v$installedVer ✓",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Icon(
+                                    imageVector = if (expandCloudAndUpdateBar) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = if (expandCloudAndUpdateBar) "Recolher status" else "Expandir status",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+
+                            AnimatedVisibility(visible = expandCloudAndUpdateBar) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = if (!userEmail.isNullOrBlank()) {
+                                            "Conta Google: $userEmail • $syncedItemsTotalCount itens sincronizados no Cloud Firestore"
+                                        } else {
+                                            "Modo Local • Conecte sua conta Google para sincronizar na nuvem"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                triggerFeedback("Sincronizando todos os dados com o Cloud Firestore...")
+                                                onForceCloudSyncNow()
+                                            },
+                                            shape = RoundedCornerShape(50),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("force_cloud_sync_now_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.CloudDone,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "Sincronizar Agora",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+
+                                        FilledTonalButton(
+                                            onClick = {
+                                                var openedSettings = false
+                                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                                                    val alarmManager = context.getSystemService(android.content.Context.ALARM_SERVICE) as? android.app.AlarmManager
+                                                    if (alarmManager != null && !alarmManager.canScheduleExactAlarms()) {
+                                                        runCatching {
+                                                            val intent = android.content.Intent(
+                                                                android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                                                android.net.Uri.parse("package:${context.packageName}")
+                                                            ).apply {
+                                                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                            }
+                                                            context.startActivity(intent)
+                                                            openedSettings = true
+                                                        }
+                                                    }
+                                                }
+                                                if (!openedSettings && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                                                    val pm = context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+                                                    if (pm != null && !pm.isIgnoringBatteryOptimizations(context.packageName)) {
+                                                        runCatching {
+                                                            val intent = android.content.Intent(
+                                                                android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                                                android.net.Uri.parse("package:${context.packageName}")
+                                                            ).apply {
+                                                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                            }
+                                                            context.startActivity(intent)
+                                                            openedSettings = true
+                                                        }
+                                                    }
+                                                }
+                                                com.example.alarm.AlarmScheduler.rescheduleAllActiveAlarms(context)
+                                                if (openedSettings) {
+                                                    onShowMessage("Autorize alarmes exatos / bateria sem restrições para notificações em 2º plano.")
+                                                } else {
+                                                    triggerFeedback("Notificações e alarmes exatos verificados e reagendados!")
+                                                    onShowMessage("✅ Alarmes exatos e bateria sem restrição ativos!")
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(50),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("ensure_background_notifications_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Notifications,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "Notificações 2º Plano",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+
+                                    if (updateState != null && updateManager != null) {
+                                        AppUpdateControlCenterCard(
+                                            updateState = updateState,
+                                            updateManager = updateManager,
+                                            onShowMessage = onShowMessage
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // Discreet Permissions Notice Banner ("Ativar agora" opens Android Settings directly)
+        // Discreet Permissions Notice Banner (only shows if notifications or exact alarms are disabled)
         item {
             OmniPermissionsNoticeCard(compact = false)
         }
 
         // =========================================================================
-        // CENTRAL DE ATUALIZAÇÕES EM TEMPO REAL (AUTO-UPDATE CHECKER)
+        // 1. ESTÚDIO DE CORES, APARÊNCIA & TEMAS (3 PERFIS INDEPENDENTES: CLARO, ESCURO, AMOLED)
         // =========================================================================
-        if (updateState != null && updateManager != null) {
-            item {
-                AppUpdateControlCenterCard(
-                    updateState = updateState,
-                    updateManager = updateManager,
+        item {
+            ExpandableProfileSectionCard(
+                title = "1. Estúdio de Cores, Aparência & Temas",
+                subtitle = "Perfis independentes para Claro, Escuro e AMOLED • Cores por módulo, fontes e cartões",
+                icon = Icons.Default.Palette,
+                accentColor = selectedMemberColor,
+                expanded = expandSection1ColorStudio,
+                onToggleExpand = { expandSection1ColorStudio = !expandSection1ColorStudio },
+                testTag = "section_structured_appearance"
+            ) {
+                UnifiedMemberColorStudioSection(
+                    config = customizationConfig,
+                    customizationRepo = customizationRepo,
+                    activeThemeMode = activeTheme,
+                    onChangeThemeMode = { newMode ->
+                        onChangeThemeMode(newMode)
+                        onSyncMemberThemeProfilesToCloud()
+                    },
+                    onProfileMutated = {
+                        onSyncMemberThemeProfilesToCloud()
+                    },
                     onShowMessage = onShowMessage
                 )
             }
         }
 
         // =========================================================================
-        // EXPANDABLE SECTION 1: APARÊNCIA UNIFICADA, CORES POR MÓDULO, TEMAS & LAYOUT
+        // 2. FOTO, NOME & COR NA AGENDA FAMILIAR
         // =========================================================================
         item {
             ExpandableProfileSectionCard(
-                title = "1. Aparência, Cores dos Módulos & Temas",
-                subtitle = "Cores dos 5 módulos, sugestões de tema, estilo orgânico e layout (${customizationConfig.agendaLayoutMode.lowercase().replaceFirstChar { it.uppercase() }})",
-                icon = Icons.Default.Palette,
-                accentColor = selectedMemberColor,
-                expanded = expandStructuredAppearance,
-                onToggleExpand = { expandStructuredAppearance = !expandStructuredAppearance },
-                testTag = "section_structured_appearance"
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    StructuredAppearanceCard(
-                        config = customizationConfig,
-                        customizationRepo = customizationRepo,
-                        onOpenFullPalette = onOpenCustomizationStudio
-                    )
-
-                    // Modo Base Claro / Escuro / Preto Puro (AMOLED) + Cor de Destaque + Fontes e Sons
-                    Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.DarkMode,
-                                    contentDescription = null,
-                                    tint = selectedMemberColor,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Modo Base (Claro / Escuro / AMOLED):",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf(
-                                    "SYSTEM" to "Automático",
-                                    "LIGHT" to "Claro",
-                                    "DARK" to "Escuro",
-                                    "AMOLED" to "Preto Puro (AMOLED)"
-                                ).forEach { (mode, label) ->
-                                    FilterChip(
-                                        selected = activeTheme == mode,
-                                        onClick = {
-                                            onChangeThemeMode(mode)
-                                            triggerFeedback("Modo $label ativado!")
-                                        },
-                                        label = { Text(label, maxLines = 1, softWrap = false) },
-                                        shape = RoundedCornerShape(50),
-                                        modifier = Modifier.testTag("theme_chip_$mode")
-                                    )
-                                }
-                            }
-
-                            Text(
-                                text = "Cor de Destaque Principal (Botões e Ícones Ativos):",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                CustomizationCatalog.memberAgendaColors.take(6).forEach { (colorName, hex) ->
-                                    val c = Color(hex.toInt())
-                                    val isSelected = customizationConfig.primaryHex == hex
-                                    FilterChip(
-                                        selected = isSelected,
-                                        onClick = {
-                                            customizationRepo.updateStructuredAppColor(hex)
-                                            triggerFeedback("Cor principal '$colorName' aplicada!")
-                                        },
-                                        leadingIcon = {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(12.dp)
-                                                    .clip(CircleShape)
-                                                    .background(c)
-                                            )
-                                        },
-                                        label = {
-                                            Text(
-                                                text = colorName,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        },
-                                        shape = RoundedCornerShape(50)
-                                    )
-                                }
-                            }
-
-                            FilledTonalButton(
-                                onClick = onOpenCustomizationStudio,
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("family_open_studio_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Palette,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Personalizar Fontes & Toques de Alarme",
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // =========================================================================
-        // EXPANDABLE SECTION 2: FOTO & NOME DO PERFIL
-        // =========================================================================
-        item {
-            ExpandableProfileSectionCard(
-                title = "2. Foto & Nome do Perfil",
-                subtitle = "Escolha sua foto de perfil e como seu nome aparece para a família",
+                title = "2. Foto, Nome & Cor na Agenda Familiar",
+                subtitle = "Sua foto de perfil, nome e cor das suas tarefas ($selectedColorName)",
                 icon = Icons.Default.Person,
                 accentColor = selectedMemberColor,
-                expanded = expandProfileIdentity,
-                onToggleExpand = { expandProfileIdentity = !expandProfileIdentity },
+                expanded = expandSection2ProfileIdentity,
+                onToggleExpand = { expandSection2ProfileIdentity = !expandSection2ProfileIdentity },
                 testTag = "section_profile_identity"
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    // Photo Picker Row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -960,7 +712,6 @@ fun FamilySettingsScreen(
                         }
                     }
 
-                    // Profile Display Name
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -994,62 +745,90 @@ fun FamilySettingsScreen(
                             Text("Salvar", fontWeight = FontWeight.Bold)
                         }
                     }
+
+                    Text(
+                        text = "Sua Cor na Agenda Familiar:",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CustomizationCatalog.memberAgendaColors.forEach { (colorName, hex) ->
+                            val c = Color(hex.toInt())
+                            val isSelected = selectedColorHex == hex
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    customizationRepo.updateProfileIdentity(nameInput, hex)
+                                    onUpdateProfileIdentity(nameInput, hex)
+                                    triggerFeedback("Sua cor na Agenda mudou para $colorName!")
+                                },
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .background(c)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = colorName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                shape = RoundedCornerShape(50)
+                            )
+                        }
+                    }
                 }
             }
         }
 
         // =========================================================================
-        // EXPANDABLE SECTION: MEU PERFIL E MÓDULOS (PASSO 1 - ROTINA, ENERGIA, SAÚDE E DIÁRIO)
+        // 3. MEU PERFIL, MÓDULOS DE SAÚDE & IA (GEMINI)
         // =========================================================================
         item {
             ExpandableProfileSectionCard(
-                title = "2. Meu Perfil e Módulos (Rotina & Saúde)",
-                subtitle = "Ritmo Fixo/Elástico, Mapa de Energia, Gestação, Glicemia, Pressão, Fadiga e Diário",
+                title = "3. Meu Perfil, Módulos de Saúde & IA",
+                subtitle = "Gestação, Glicemia, Pressão, Fadiga, Diário e Chave API Gemini",
                 icon = Icons.Default.Person,
                 accentColor = MaterialTheme.colorScheme.primary,
-                expanded = expandModularProfile,
-                onToggleExpand = { expandModularProfile = !expandModularProfile },
+                expanded = expandSection3ModularProfile,
+                onToggleExpand = { expandSection3ModularProfile = !expandSection3ModularProfile },
                 testTag = "section_modular_profile_passo1"
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(
-                        onClick = onOpenModularOnboardingScreen,
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("open_full_modular_profile_screen_btn")
-                    ) {
-                        Text("Abrir Tela Completa de Onboarding (Meu Perfil e Módulos)")
-                    }
-
-                    ModularProfileEditorContent(
-                        config = customizationConfig,
-                        customizationRepo = customizationRepo,
-                        onSyncPregnancyConfigToCloud = onSyncPregnancyConfigToCloud,
-                        onSyncBabyIdentityToCloud = onSyncBabyIdentityToCloud,
-                        onSyncMemberHealthSettingsToCloud = onSyncMemberHealthSettingsToCloud,
-                        onSyncGeminiApiKeyToCloud = onSyncGeminiApiKeyToCloud
-                    )
-                }
+                ModularProfileEditorContent(
+                    config = customizationConfig,
+                    customizationRepo = customizationRepo,
+                    onSyncPregnancyConfigToCloud = onSyncPregnancyConfigToCloud,
+                    onSyncBabyIdentityToCloud = onSyncBabyIdentityToCloud,
+                    onSyncMemberHealthSettingsToCloud = onSyncMemberHealthSettingsToCloud,
+                    onSyncGeminiApiKeyToCloud = onSyncGeminiApiKeyToCloud
+                )
             }
         }
 
         // =========================================================================
-        // EXPANDABLE SECTION 3: MONTAR MEU HUB
+        // 4. MONTAR MEU HUB
         // =========================================================================
         item {
             ExpandableProfileSectionCard(
-                title = "3. Montar Meu Hub",
-                subtitle = "Escolha quais blocos compactos aparecem no seu Hub e a ordem deles",
+                title = "4. Montar Meu Hub",
+                subtitle = "Escolha quais cards recolhíveis aparecem no seu Hub e a ordem deles",
                 icon = Icons.Default.Watch,
                 accentColor = MaterialTheme.colorScheme.primary,
-                expanded = expandHubBuilder,
-                onToggleExpand = { expandHubBuilder = !expandHubBuilder },
+                expanded = expandSection4HubBuilder,
+                onToggleExpand = { expandSection4HubBuilder = !expandSection4HubBuilder },
                 testTag = "section_hub_builder"
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Ative apenas as informações que você quer ver no Hub da Família e use as setas para mudar a ordem:",
+                        text = "Ative apenas os blocos que você quer ver no Hub da Família e use as setas para mudar a ordem:",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1154,20 +933,19 @@ fun FamilySettingsScreen(
         }
 
         // =========================================================================
-        // EXPANDABLE SECTION: CONFIGURAÇÕES -> SONS, NOTIFICAÇÕES & RESUMO MATINAL
+        // 5. SONS, NOTIFICAÇÕES & RESUMO MATINAL
         // =========================================================================
         item {
             ExpandableProfileSectionCard(
-                title = "4. Sons, Notificações & Resumo Matinal",
+                title = "5. Sons, Notificações & Resumo Matinal",
                 subtitle = "Resumo Matinal (${String.format(java.util.Locale.getDefault(), "%02d:%02d", customizationConfig.morningSummaryHour, customizationConfig.morningSummaryMinute)}) • Alarmes (${customizationConfig.taskAlarmSoundTitle})",
                 icon = Icons.Default.Notifications,
                 accentColor = MaterialTheme.colorScheme.primary,
-                expanded = expandSoundsSettings,
-                onToggleExpand = { expandSoundsSettings = !expandSoundsSettings },
+                expanded = expandSection5SoundsSettings,
+                onToggleExpand = { expandSection5SoundsSettings = !expandSection5SoundsSettings },
                 testTag = "section_sounds_and_notifications"
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    // Resumo Matinal Automático
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
@@ -1191,7 +969,7 @@ fun FamilySettingsScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "Notificação diária com compromissos do dia, contas/faturas vencendo hoje e itens pendentes da Lista de Compras.",
+                                        text = "Notificação diária com compromissos do dia, contas vencendo hoje e itens pendentes da Lista de Compras.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -1267,7 +1045,7 @@ fun FamilySettingsScreen(
         }
 
         // =========================================================================
-        // EXPANDABLE SECTION 5: GESTÃO DE FAMÍLIA, MEMBROS & CÓDIGO DE CONVITE
+        // 6. GESTÃO DE FAMÍLIA & MEMBROS (COM OPÇÕES AVANÇADAS RECOLHIDAS)
         // =========================================================================
         item {
             val effectiveMembers = remember(household.members, nameInput, selectedColorHex, userProfile, effectiveAvatarBase64) {
@@ -1290,16 +1068,15 @@ fun FamilySettingsScreen(
             }
 
             ExpandableProfileSectionCard(
-                title = "4. Gestão de Família & Membros (${household.name})",
+                title = "6. Gestão de Família & Membros (${household.name})",
                 subtitle = "${effectiveMembers.size} integrante(s) • Código: ${household.householdId}",
                 icon = Icons.Default.FamilyRestroom,
                 accentColor = MaterialTheme.colorScheme.tertiary,
-                expanded = expandFamilySync,
-                onToggleExpand = { expandFamilySync = !expandFamilySync },
+                expanded = expandSection6FamilySync,
+                onToggleExpand = { expandSection6FamilySync = !expandSection6FamilySync },
                 testTag = "section_family_sync"
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    // Current Family Card + Invite Code + Create New Family button
                     Surface(
                         shape = RoundedCornerShape(22.dp),
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
@@ -1318,7 +1095,7 @@ fun FamilySettingsScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "FAMÍLIA ATUAL: ${household.name.uppercase()}",
+                                        text = "FAMÍLIA OFICIAL: ${household.name.uppercase()}",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1351,7 +1128,7 @@ fun FamilySettingsScreen(
                                 }
                             }
 
-                            // Trava de Convite (inviteOpen) para entrada por código
+                            // Trava de Convite (inviteOpen)
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
@@ -1395,44 +1172,23 @@ fun FamilySettingsScreen(
                                 }
                             }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            FilledTonalButton(
+                                onClick = {
+                                    editingFamilyMember = null
+                                    showMemberEditorDialog = true
+                                },
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("add_family_member_btn")
                             ) {
-                                Button(
-                                    onClick = { showCreateFamilyDialog = true },
-                                    shape = RoundedCornerShape(50),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("open_create_family_dialog_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.FamilyRestroom,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Criar Nova Família")
-                                }
-
-                                FilledTonalButton(
-                                    onClick = {
-                                        editingFamilyMember = null
-                                        showMemberEditorDialog = true
-                                    },
-                                    shape = RoundedCornerShape(50),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("add_family_member_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.GroupAdd,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("+ Membro")
-                                }
+                                Icon(
+                                    imageVector = Icons.Default.GroupAdd,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("+ Adicionar Integrante na Família", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -1451,24 +1207,11 @@ fun FamilySettingsScreen(
                                 .padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column {
-                                    Text(
-                                        text = "👨‍👩‍👧‍👦 Quem faz parte da família",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "${effectiveMembers.size} integrante(s) vinculado(s) a ${household.name}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
+                            Text(
+                                text = "👨‍👩‍👧‍👦 Quem faz parte da família (${effectiveMembers.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
 
                             effectiveMembers.forEach { member ->
                                 val memberColor = if (member.colorHex != 0L) {
@@ -1582,145 +1325,140 @@ fun FamilySettingsScreen(
                         }
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.GroupAdd,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Entrar em Outra Família por Código de Convite",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = targetCodeInput,
-                        onValueChange = { targetCodeInput = it.uppercase() },
-                        label = { Text("Código Familiar (Ex: FAM_SILVA01)") },
-                        singleLine = true,
+                    // Collapsible "Opções avançadas de família ▼" to protect FAM_OMNI2448
+                    Surface(
                         shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("join_household_code_input")
-                    )
-
-                    OutlinedTextField(
-                        value = targetFamilyNameInput,
-                        onValueChange = { targetFamilyNameInput = it },
-                        label = { Text("Nome da Família") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Button(
-                        onClick = {
-                            if (targetCodeInput.isNotBlank()) {
-                                onJoinHousehold(targetCodeInput, targetFamilyNameInput)
-                                targetCodeInput = ""
-                            }
-                        },
-                        enabled = targetCodeInput.isNotBlank(),
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("join_household_submit_btn")
+                            .clip(RoundedCornerShape(18.dp))
+                            .testTag("advanced_family_options_container")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.FamilyRestroom,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Conectar ao Espaço Familiar")
-                    }
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { expandAdvancedFamilyOptions = !expandAdvancedFamilyOptions }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (expandAdvancedFamilyOptions) {
+                                        "Opções avançadas de família ▲"
+                                    } else {
+                                        "Opções avançadas de família ▼"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
 
-                    val isLocalMode = userEmail.isNullOrBlank()
-                    if (isLocalMode) {
-                        OutlinedButton(
-                            onClick = onSignOut,
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("optional_login_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CloudDone,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Conectar Conta Google (Opcional)")
-                        }
-                    } else {
-                        Button(
-                            onClick = onSignOut,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer
-                            ),
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("sign_out_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Logout,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Voltar para Modo sem Login")
+                            AnimatedVisibility(visible = expandAdvancedFamilyOptions) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = "Atenção: trocar ou criar uma nova família desvinculará sua sessão atual da família ${household.householdId}.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = ExpenseCoral
+                                    )
+
+                                    OutlinedButton(
+                                        onClick = { showCreateFamilyDialog = true },
+                                        shape = RoundedCornerShape(50),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("open_create_family_dialog_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.FamilyRestroom,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Criar Nova Família")
+                                    }
+
+                                    Text(
+                                        text = "Entrar em Outra Família por Código de Convite:",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+
+                                    OutlinedTextField(
+                                        value = targetCodeInput,
+                                        onValueChange = { targetCodeInput = it.uppercase() },
+                                        label = { Text("Código Familiar (Ex: FAM_SILVA01)") },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(18.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("join_household_code_input")
+                                    )
+
+                                    OutlinedTextField(
+                                        value = targetFamilyNameInput,
+                                        onValueChange = { targetFamilyNameInput = it },
+                                        label = { Text("Nome da Família") },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(18.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    Button(
+                                        onClick = {
+                                            if (targetCodeInput.isNotBlank()) {
+                                                onJoinHousehold(targetCodeInput, targetFamilyNameInput)
+                                                targetCodeInput = ""
+                                            }
+                                        },
+                                        enabled = targetCodeInput.isNotBlank(),
+                                        shape = RoundedCornerShape(50),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("join_household_submit_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.FamilyRestroom,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Conectar ao Espaço Familiar")
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
-        // 7. BACKUP EM 1 TOQUE, RECUPERAÇÃO DE DADOS ANTIGOS & LISTA/MURAL DA FAMÍLIA (Itens 2, 8d e 9)
+        // =========================================================================
+        // 7. BACKUP (.JSON) & CONTA GOOGLE (COM CONFIRMAÇÃO EM 2 ETAPAS AO SAIR)
+        // =========================================================================
         item {
             ExpandableProfileSectionCard(
-                title = "Backup, Recuperação & Lista da Família",
-                subtitle = "Recuperar dados antigos • Exportar/Restaurar (.json) • Lista de Compras",
+                title = "7. Backup (.json) & Conta",
+                subtitle = "Exportar/Importar cópia completa (.json) e gerenciar sessão Google",
                 icon = Icons.Default.CloudDone,
                 accentColor = Color(0xFF0E7C5B),
-                expanded = expandBackupAndMural,
-                onToggleExpand = { expandBackupAndMural = !expandBackupAndMural },
+                expanded = expandSection7BackupAndAccount,
+                onToggleExpand = { expandSection7BackupAndAccount = !expandSection7BackupAndAccount },
                 testTag = "profile_section_backup_and_mural"
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = "Proteja ou recupere todos os seus registros (Tarefas, Finanças, Contas, Monitoramento de Glicemia/Saúde e Diário Privado) sem duplicar itens:",
+                        text = "Exporte ou restaure um arquivo completo de backup (.json) com todas as tarefas, finanças, contas fixas, saúde, diário e mural:",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    // Botão Recuperar Dados Antigos (Item 2)
-                    Button(
-                        onClick = {
-                            triggerFeedback("Varrendo e mesclando dados antigos...")
-                            onRecoverLegacyData()
-                            familyMuralItems = com.example.data.OmniBackupAndMigrationManager.getFamilyMuralItems(context)
-                        },
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("recover_legacy_data_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.RestartAlt,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Recuperar Dados Antigos", fontWeight = FontWeight.Bold)
-                    }
-
-                    // Botões Exportar Backup & Restaurar Backup (Item 9)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1741,7 +1479,7 @@ fun FamilySettingsScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Exportar Backup", fontWeight = FontWeight.Bold)
+                            Text("Exportar JSON", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
 
                         OutlinedButton(
@@ -1759,143 +1497,85 @@ fun FamilySettingsScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Restaurar Backup", fontWeight = FontWeight.Bold)
+                            Text("Importar JSON", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    // Lista de Compras & Mural da Família (sincronizado com o widget "Omni • Lista & Mural da Família")
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                    if (!userEmail.isNullOrBlank()) {
+                        OutlinedButton(
+                            onClick = { showSignOutConfirmDialog = true },
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            ),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("sign_out_btn")
                         ) {
-                            Text(
-                                text = "🛒 Lista de Compras & Mural da Família",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Logout,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
                             )
-                            Text(
-                                text = "Itens compartilhados sincronizados diretamente com o widget 'Omni • Lista & Mural da Família' na tela inicial do celular.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Sair da Conta Google ($userEmail)", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    } else {
+                        Button(
+                            onClick = onSignOut,
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("optional_login_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CloudDone,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
                             )
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf("Compras", "Mural", "Casa").forEach { cat ->
-                                    FilterChip(
-                                        selected = newMuralCategory == cat,
-                                        onClick = { newMuralCategory = cat },
-                                        label = { Text(cat, style = MaterialTheme.typography.labelSmall) }
-                                    )
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                OutlinedTextField(
-                                    value = newMuralItemText,
-                                    onValueChange = { newMuralItemText = it },
-                                    label = { Text("Novo item da lista / recado") },
-                                    singleLine = true,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("family_mural_new_item_input")
-                                )
-                                Button(
-                                    onClick = {
-                                        val clean = newMuralItemText.trim()
-                                        if (clean.isNotEmpty()) {
-                                            com.example.data.OmniBackupAndMigrationManager.addFamilyMuralItem(
-                                                context = context,
-                                                title = clean,
-                                                category = newMuralCategory,
-                                                addedBy = nameInput
-                                            )
-                                            newMuralItemText = ""
-                                            familyMuralItems = com.example.data.OmniBackupAndMigrationManager.getFamilyMuralItems(context)
-                                            triggerFeedback("Item adicionado à Lista da Família!")
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(50),
-                                    modifier = Modifier.testTag("family_mural_add_btn")
-                                ) {
-                                    Text("+")
-                                }
-                            }
-
-                            familyMuralItems.forEach { item ->
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                com.example.data.OmniBackupAndMigrationManager.toggleFamilyMuralItem(context, item.id)
-                                                familyMuralItems = com.example.data.OmniBackupAndMigrationManager.getFamilyMuralItems(context)
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Icon(
-                                                imageVector = if (item.completed) Icons.Default.CheckCircle else Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = if (item.completed) Color(0xFF00B894) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Column {
-                                                Text(
-                                                    text = item.title,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = if (item.completed) FontWeight.Normal else FontWeight.SemiBold,
-                                                    color = if (item.completed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
-                                                )
-                                                Text(
-                                                    text = "${item.category} • ${item.addedBy}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                        IconButton(
-                                            onClick = {
-                                                com.example.data.OmniBackupAndMigrationManager.deleteFamilyMuralItem(context, item.id)
-                                                familyMuralItems = com.example.data.OmniBackupAndMigrationManager.getFamilyMuralItems(context)
-                                            },
-                                            modifier = Modifier.size(28.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.DeleteOutline,
-                                                contentDescription = "Remover item",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Entrar com Conta Google")
                         }
                     }
                 }
             }
         }
+    }
+
+    // 2-Step Confirmation Dialog for Sign Out
+    if (showSignOutConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showSignOutConfirmDialog = false },
+            title = {
+                Text("Sair da Conta Google?", fontWeight = FontWeight.ExtraBold)
+            },
+            text = {
+                Text(
+                    text = "Seus dados da família ${household.householdId} permanecem salvos com segurança no Cloud Firestore e serão restaurados automaticamente quando você entrar novamente.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSignOutConfirmDialog = false
+                        onSignOut()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text("Confirmar e Sair", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSignOutConfirmDialog = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
     }
 
     // Create New Family Dialog
@@ -1905,7 +1585,7 @@ fun FamilySettingsScreen(
             val suffix = (1000..9999).random()
             mutableStateOf("FAM_OMNI$suffix")
         }
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { showCreateFamilyDialog = false },
             title = { Text("Criar Nova Família", fontWeight = FontWeight.Bold) },
             text = {
@@ -1950,7 +1630,7 @@ fun FamilySettingsScreen(
                 }
             },
             dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { showCreateFamilyDialog = false }) {
+                TextButton(onClick = { showCreateFamilyDialog = false }) {
                     Text("Cancelar")
                 }
             }
@@ -1969,7 +1649,7 @@ fun FamilySettingsScreen(
             )
         }
 
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = {
                 showMemberEditorDialog = false
                 editingFamilyMember = null
@@ -2071,7 +1751,7 @@ fun FamilySettingsScreen(
                 }
             },
             dismissButton = {
-                androidx.compose.material3.TextButton(
+                TextButton(
                     onClick = {
                         showMemberEditorDialog = false
                         editingFamilyMember = null
@@ -2099,6 +1779,749 @@ fun FamilySettingsScreen(
     }
 }
 
+/**
+ * UNIFIED COLOR STUDIO (Section 1 of Profile):
+ * - 3 Independent Mode Profiles per Member: Claro (LIGHT), Escuro (DARK), AMOLED
+ * - Quick Presets per mode (Preto Puro AMOLED, Vermelho & Preto, Verde Casa, Clássico, etc.)
+ * - 4 Layers per mode:
+ *   1) Fundo da Tela (backgroundHex)
+ *   2) Cartões e Superfícies (cardHex)
+ *   3) Cor das Letras e Textos (textHex)
+ *   4) Cor de Destaque por Módulo (Hub, Agenda, Saúde, Diário, Finanças)
+ * - Estilo Visual, Formato dos Cartões (with maxLines = 1, softWrap = false so "Super Curvo (36dp)" never wraps),
+ *   Fonte do Aplicativo, Layout da Agenda, Live Preview with contrast check, and "Restaurar padrão deste modo".
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun UnifiedMemberColorStudioSection(
+    config: AppCustomizationConfig,
+    customizationRepo: CustomizationRepository,
+    activeThemeMode: String,
+    onChangeThemeMode: (String) -> Unit,
+    onProfileMutated: () -> Unit,
+    onShowMessage: (String) -> Unit
+) {
+    val systemDark = isSystemInDarkTheme()
+    val triggerFeedback = rememberOmniFeedback()
+
+    val resolvedCurrentMode = remember(activeThemeMode, systemDark) {
+        when (activeThemeMode.uppercase()) {
+            "LIGHT" -> "LIGHT"
+            "DARK" -> "DARK"
+            "AMOLED" -> "AMOLED"
+            else -> if (systemDark) "DARK" else "LIGHT"
+        }
+    }
+
+    var editingMode by remember(resolvedCurrentMode) {
+        mutableStateOf(resolvedCurrentMode)
+    }
+    var selectedModuleIndex by remember { mutableIntStateOf(0) } // 0=Hub, 1=Agenda, 2=Saúde, 3=Diário, 4=Finanças
+
+    val modeProfile = remember(
+        editingMode,
+        config.lightThemeProfile,
+        config.darkThemeProfile,
+        config.amoledThemeProfile
+    ) {
+        when (editingMode) {
+            "LIGHT" -> config.lightThemeProfile
+            "DARK" -> config.darkThemeProfile
+            else -> config.amoledThemeProfile
+        }
+    }
+
+    val editingModeLabel = when (editingMode) {
+        "LIGHT" -> "Modo Claro"
+        "DARK" -> "Modo Escuro"
+        else -> "Modo AMOLED"
+    }
+
+    val previewBg = Color(modeProfile.backgroundHex.toInt())
+    val previewCard = Color(modeProfile.cardHex.toInt())
+    val previewText = Color(modeProfile.textHex.toInt())
+    val previewAccent = Color(
+        when (selectedModuleIndex) {
+            1 -> modeProfile.agendaColorHex
+            2 -> modeProfile.healthColorHex
+            3 -> modeProfile.diaryColorHex
+            4 -> modeProfile.financeColorHex
+            else -> modeProfile.hubColorHex
+        }.toInt()
+    )
+
+    val contrastRatioCardText = remember(previewCard, previewText) {
+        val l1 = max(previewCard.luminance(), previewText.luminance()) + 0.05f
+        val l2 = min(previewCard.luminance(), previewText.luminance()) + 0.05f
+        l1 / l2
+    }
+    val isLowContrast = contrastRatioCardText < 2.8f
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // 1. MODO ATIVO DO APLICATIVO (Automático / Claro / Escuro / AMOLED)
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.DarkMode,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Modo Ativo no Seu Celular:",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        "SYSTEM" to "Automático",
+                        "LIGHT" to "☀️ Claro",
+                        "DARK" to "🌙 Escuro",
+                        "AMOLED" to "🖤 AMOLED"
+                    ).forEach { (mode, label) ->
+                        FilterChip(
+                            selected = activeThemeMode == mode,
+                            onClick = {
+                                onChangeThemeMode(mode)
+                                if (mode != "SYSTEM") {
+                                    editingMode = mode
+                                }
+                                triggerFeedback("Modo $label ativado!")
+                            },
+                            label = {
+                                Text(label, maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
+                            },
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.testTag("theme_chip_$mode")
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. SELETOR DE PERFIL PARA EDITAR (Claro / Escuro / AMOLED são 100% independentes!)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "Escolha qual perfil de tema deseja personalizar (cada modo salva suas próprias cores):",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    "LIGHT" to "☀️ Perfil Claro",
+                    "DARK" to "🌙 Perfil Escuro",
+                    "AMOLED" to "🖤 Perfil AMOLED"
+                ).forEach { (modeKey, modeTitle) ->
+                    val selected = editingMode == modeKey
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            editingMode = modeKey
+                            if (activeThemeMode != "SYSTEM" && activeThemeMode != modeKey) {
+                                onChangeThemeMode(modeKey)
+                            }
+                        },
+                        label = {
+                            Text(
+                                text = modeTitle,
+                                maxLines = 1,
+                                softWrap = false,
+                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
+                            )
+                        },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.testTag("studio_edit_mode_tab_$modeKey")
+                    )
+                }
+            }
+        }
+
+        // 3. PRÉVIA AO VIVO DO MODO SELECIONADO + AVISO DE CONTRASTE
+        Surface(
+            shape = RoundedCornerShape(modeProfile.cardCornerRadiusDp.dp),
+            color = previewBg,
+            border = BorderStroke(1.5.dp, previewAccent.copy(alpha = 0.55f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("studio_live_preview_card")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Prévia ao Vivo • $editingModeLabel",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = previewText
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (isLowContrast) ExpenseCoral.copy(alpha = 0.22f) else IncomeEmerald.copy(alpha = 0.20f)
+                    ) {
+                        Text(
+                            text = if (isLowContrast) "⚠️ Contraste baixo" else "Contraste ideal ✓",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isLowContrast) ExpenseCoral else IncomeEmerald,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(modeProfile.cardCornerRadiusDp.dp),
+                    color = previewCard,
+                    border = BorderStroke(1.dp, previewText.copy(alpha = 0.14f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Cartão de Exemplo no $editingModeLabel",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = previewText
+                        )
+                        Text(
+                            text = "As cores de fundo, cartões, textos e módulos deste modo não alteram os outros modos.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = previewText.copy(alpha = 0.80f)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                "Hub" to modeProfile.hubColorHex,
+                                "Agenda" to modeProfile.agendaColorHex,
+                                "Saúde" to modeProfile.healthColorHex,
+                                "Diário" to modeProfile.diaryColorHex,
+                                "Finanças" to modeProfile.financeColorHex
+                            ).forEach { (modLabel, modHex) ->
+                                val mc = Color(modHex.toInt())
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = mc.copy(alpha = 0.22f),
+                                    border = BorderStroke(1.dp, mc)
+                                ) {
+                                    Text(
+                                        text = modLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = previewText,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. PRESETS RÁPIDOS DO MODO SELECIONADO
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "✨ Presets Rápidos para $editingModeLabel:",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CustomizationCatalog.presetsForMode(editingMode).forEach { preset ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(preset.profile.cardHex.toInt()),
+                        border = BorderStroke(1.5.dp, Color(preset.profile.primaryHex.toInt())),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable {
+                                customizationRepo.applyModePreset(editingMode, preset.profile)
+                                onProfileMutated()
+                                triggerFeedback("Preset '${preset.name}' aplicado no $editingModeLabel!")
+                            }
+                            .testTag("studio_preset_${preset.id}")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = preset.name,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(preset.profile.textHex.toInt()),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Text(
+                                text = preset.subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(preset.profile.textHex.toInt()).copy(alpha = 0.78f),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. CAMADA 1: FUNDO DA TELA (backgroundHex)
+        ColorSwatchLayerRow(
+            title = "1. Cor de Fundo da Tela ($editingModeLabel)",
+            swatches = CustomizationCatalog.backgroundSwatchesForMode(editingMode),
+            selectedHex = modeProfile.backgroundHex,
+            onSelectHex = { hex, name ->
+                customizationRepo.updateModeBackgroundHex(editingMode, hex)
+                onProfileMutated()
+                triggerFeedback("Fundo '$name' aplicado no $editingModeLabel!")
+            }
+        )
+
+        // 6. CAMADA 2: CARTÕES E SUPERFÍCIES (cardHex)
+        ColorSwatchLayerRow(
+            title = "2. Cor dos Cartões e Superfícies ($editingModeLabel)",
+            swatches = CustomizationCatalog.cardSwatchesForMode(editingMode),
+            selectedHex = modeProfile.cardHex,
+            onSelectHex = { hex, name ->
+                customizationRepo.updateModeCardHex(editingMode, hex)
+                onProfileMutated()
+                triggerFeedback("Cartão '$name' aplicado no $editingModeLabel!")
+            }
+        )
+
+        // 7. CAMADA 3: COR DAS LETRAS E TEXTOS (textHex)
+        ColorSwatchLayerRow(
+            title = "3. Cor das Letras e Textos ($editingModeLabel)",
+            swatches = CustomizationCatalog.textSwatchesForMode(editingMode),
+            selectedHex = modeProfile.textHex,
+            onSelectHex = { hex, name ->
+                customizationRepo.updateModeTextHex(editingMode, hex)
+                onProfileMutated()
+                triggerFeedback("Cor de texto '$name' aplicada no $editingModeLabel!")
+            }
+        )
+
+        // 8. CAMADA 4: COR DE DESTAQUE POR MÓDULO (Hub, Agenda, Saúde, Diário, Finanças)
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "4. Cor de Destaque por Módulo ($editingModeLabel)",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        0 to "🏠 Hub",
+                        1 to "📅 Agenda",
+                        2 to "🩺 Saúde",
+                        3 to "📔 Diário & Mural",
+                        4 to "💳 Finanças"
+                    ).forEach { (idx, label) ->
+                        val modHex = when (idx) {
+                            1 -> modeProfile.agendaColorHex
+                            2 -> modeProfile.healthColorHex
+                            3 -> modeProfile.diaryColorHex
+                            4 -> modeProfile.financeColorHex
+                            else -> modeProfile.hubColorHex
+                        }
+                        val mc = Color(modHex.toInt())
+                        FilterChip(
+                            selected = selectedModuleIndex == idx,
+                            onClick = { selectedModuleIndex = idx },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(mc)
+                                )
+                            },
+                            label = {
+                                Text(label, maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
+                            },
+                            shape = RoundedCornerShape(50)
+                        )
+                    }
+                }
+
+                val currentModuleHex = when (selectedModuleIndex) {
+                    1 -> modeProfile.agendaColorHex
+                    2 -> modeProfile.healthColorHex
+                    3 -> modeProfile.diaryColorHex
+                    4 -> modeProfile.financeColorHex
+                    else -> modeProfile.hubColorHex
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CustomizationCatalog.structuredAppColors.forEach { (colorName, hex) ->
+                        val c = Color(hex.toInt())
+                        val isSelected = currentModuleHex == hex
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                customizationRepo.updateModeModuleColor(
+                                    mode = editingMode,
+                                    hubColorHex = if (selectedModuleIndex == 0) hex else null,
+                                    agendaColorHex = if (selectedModuleIndex == 1) hex else null,
+                                    healthColorHex = if (selectedModuleIndex == 2) hex else null,
+                                    diaryColorHex = if (selectedModuleIndex == 3) hex else null,
+                                    financeColorHex = if (selectedModuleIndex == 4) hex else null,
+                                    primaryColorHex = if (selectedModuleIndex == 0) hex else null
+                                )
+                                onProfileMutated()
+                                triggerFeedback("Cor '$colorName' aplicada!")
+                            },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(c)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = colorName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            shape = RoundedCornerShape(50)
+                        )
+                    }
+                }
+
+                FilledTonalButton(
+                    onClick = {
+                        customizationRepo.updateModeAllModuleColors(editingMode, currentModuleHex)
+                        onProfileMutated()
+                        triggerFeedback("Cor aplicada em todos os 5 módulos do $editingModeLabel!")
+                    },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Aplicar esta cor em todos os módulos deste modo",
+                        maxLines = 1,
+                        softWrap = false,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        // 9. ESTILO VISUAL ORGÂNICO & FORMATO DOS CARTÕES (Sem quebrar "Super Curvo (36dp)" em 3 linhas!)
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Estilo Visual & Formato dos Cartões ($editingModeLabel):",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        OrganicVisualStyle.ORGANICO_PILL to "Pílula & Fluido",
+                        OrganicVisualStyle.TRANSLUCIDO_GLASS to "Translúcido",
+                        OrganicVisualStyle.MINIMALISTA_ACOLHEDOR to "Suave Minimal"
+                    ).forEach { (styleId, styleLabel) ->
+                        FilterChip(
+                            selected = modeProfile.organicVisualStyle == styleId,
+                            onClick = {
+                                customizationRepo.updateModeVisualStyleAndRadius(
+                                    mode = editingMode,
+                                    visualStyle = styleId
+                                )
+                                onProfileMutated()
+                            },
+                            label = {
+                                Text(
+                                    text = styleLabel,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            },
+                            shape = RoundedCornerShape(50)
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Arredondamento das Bordas:",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        16 to "Suave (16dp)",
+                        24 to "Equilibrado (24dp)",
+                        30 to "Orgânico (30dp)",
+                        36 to "Super Curvo (36dp)"
+                    ).forEach { (radiusDp, radiusLabel) ->
+                        FilterChip(
+                            selected = modeProfile.cardCornerRadiusDp == radiusDp,
+                            onClick = {
+                                customizationRepo.updateModeVisualStyleAndRadius(
+                                    mode = editingMode,
+                                    cornerRadiusDp = radiusDp
+                                )
+                                onProfileMutated()
+                            },
+                            label = {
+                                Text(
+                                    text = radiusLabel,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            },
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.testTag("studio_corner_radius_${radiusDp}dp")
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Fonte do Aplicativo ($editingModeLabel):",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CustomizationCatalog.fonts.forEach { fontSpec ->
+                        FilterChip(
+                            selected = modeProfile.fontFamilyId == fontSpec.id,
+                            onClick = {
+                                customizationRepo.updateModeFontFamily(editingMode, fontSpec.id)
+                                onProfileMutated()
+                                triggerFeedback("Fonte '${fontSpec.name}' aplicada!")
+                            },
+                            label = {
+                                Text(
+                                    text = fontSpec.name,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            },
+                            shape = RoundedCornerShape(50)
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Layout Padrão da Agenda:",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        AgendaLayoutMode.LISTA to "📋 Lista",
+                        AgendaLayoutMode.BLOCOS to "⏱️ Blocos de Tempo",
+                        AgendaLayoutMode.GRADE to "🗓️ Grade"
+                    ).forEach { (layoutId, layoutLabel) ->
+                        FilterChip(
+                            selected = config.agendaLayoutMode == layoutId,
+                            onClick = {
+                                customizationRepo.updateAgendaLayoutMode(layoutId)
+                                triggerFeedback("Layout da Agenda alterado para $layoutLabel!")
+                            },
+                            label = {
+                                Text(
+                                    text = layoutLabel,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            },
+                            shape = RoundedCornerShape(50)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 10. BOTÃO "RESTAURAR PADRÃO DESTE MODO"
+        OutlinedButton(
+            onClick = {
+                customizationRepo.resetModeProfileToDefault(editingMode)
+                onProfileMutated()
+                triggerFeedback("Padrão do $editingModeLabel restaurado!")
+                onShowMessage("Cores e estilo do $editingModeLabel restaurados para o padrão original.")
+            },
+            shape = RoundedCornerShape(50),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("studio_reset_current_mode_btn")
+        ) {
+            Icon(
+                imageVector = Icons.Default.RestartAlt,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Restaurar padrão deste modo ($editingModeLabel)",
+                maxLines = 1,
+                softWrap = false,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun ColorSwatchLayerRow(
+    title: String,
+    swatches: List<Pair<String, Long>>,
+    selectedHex: Long,
+    onSelectHex: (hex: Long, name: String) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                swatches.forEach { (name, hex) ->
+                    val swatchColor = Color(hex.toInt())
+                    val isSelected = selectedHex == hex
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onSelectHex(hex, name) },
+                        leadingIcon = {
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(CircleShape)
+                                    .background(swatchColor)
+                                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), CircleShape)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = name,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                softWrap = false,
+                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium
+                            )
+                        },
+                        shape = RoundedCornerShape(50)
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ExpandableProfileSectionCard(
     title: String,
@@ -2113,14 +2536,9 @@ private fun ExpandableProfileSectionCard(
     val cardRadius = LocalOrganicCardRadius.current
     val organicStyle = com.example.ui.theme.LocalOrganicVisualStyle.current
     val organicShape = RoundedCornerShape(cardRadius)
-    val borderWidth = when (organicStyle) {
-        com.example.data.OrganicVisualStyle.TRANSLUCIDO_GLASS -> 1.dp
-        com.example.data.OrganicVisualStyle.MINIMALISTA_ACOLHEDOR -> 1.dp
-        else -> 1.dp
-    }
     val borderColor = when (organicStyle) {
-        com.example.data.OrganicVisualStyle.TRANSLUCIDO_GLASS -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-        com.example.data.OrganicVisualStyle.MINIMALISTA_ACOLHEDOR -> MaterialTheme.colorScheme.outlineVariant
+        OrganicVisualStyle.TRANSLUCIDO_GLASS -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+        OrganicVisualStyle.MINIMALISTA_ACOLHEDOR -> MaterialTheme.colorScheme.outlineVariant
         else -> accentColor.copy(alpha = if (expanded) 0.32f else 0.14f)
     }
     val elevationDp = com.example.ui.theme.omniOrganicCardElevationDp(if (expanded) 4.dp else 1.dp)
@@ -2129,7 +2547,7 @@ private fun ExpandableProfileSectionCard(
         modifier = Modifier
             .fillMaxWidth()
             .border(
-                width = borderWidth,
+                width = 1.dp,
                 color = borderColor,
                 shape = organicShape
             )

@@ -1,10 +1,16 @@
 package com.example.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,9 +27,9 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
@@ -33,7 +39,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MonitorHeart
-import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
@@ -41,7 +47,6 @@ import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.MonitorHeart
-import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -69,12 +74,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -121,15 +128,15 @@ fun MainFeatureScreen(
     val updateManager = sharedUpdateManager ?: remember { AppUpdateManager(context.applicationContext) }
     val updateState by updateManager.uiState.collectAsStateWithLifecycle()
 
-    val achievementsRepo = remember { com.example.data.AchievementsRepository(context.applicationContext) }
-    val persistedAchievementsState by achievementsRepo.persistedStateFlow.collectAsStateWithLifecycle()
-
-    // Tabs: 0 = Hub, 1 = Agenda, 2 = Finanças, 3 = Perfil & Configurações, 4 = Estúdio Visual Completo, 5 = Saúde, 6 = Diário Privado & Mural, 7 = Conquistas & Medalhas
+    // Tabs: 0 = Hub, 1 = Agenda, 2 = Finanças, 3 = Perfil & Configurações, 5 = Saúde, 6 = Diário Privado & Mural
     var currentTab by rememberSaveable { mutableIntStateOf(0) }
     // Inside Finance Screen (Tab 2): 0 = Visão Geral, 1 = Cartões & Faturas, 2 = Metas & Fixas
     var financeSubSection by rememberSaveable { mutableIntStateOf(0) }
     // Inside Diary Screen (Tab 6): 0 = Meu Diário (Bloqueado), 1 = Mural da Família (Compartilhado)
     var diaryInitialSubTab by rememberSaveable { mutableIntStateOf(0) }
+    // Inside Mural (Tab 6, subTab 1): 0 = Lista de Compras, 1 = Recados
+    var muralInitialSubTab by rememberSaveable { mutableIntStateOf(0) }
+    var hubSearchVisible by rememberSaveable { mutableStateOf(false) }
     var localStudioBanner by remember { mutableStateOf<String?>(null) }
 
     var showAddTaskDialog by remember { mutableStateOf(false) }
@@ -146,6 +153,32 @@ fun MainFeatureScreen(
     var showVoiceCommandSheet by remember { mutableStateOf(false) }
     var startVoiceListeningImmediately by remember { mutableStateOf(true) }
     var showQuickCreateChooserModal by remember { mutableStateOf(false) }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startVoiceListeningImmediately = true
+            showVoiceCommandSheet = true
+        } else {
+            localStudioBanner = "Permissão de microfone negada. Você ainda pode digitar ou simular o comando."
+            startVoiceListeningImmediately = false
+            showVoiceCommandSheet = true
+        }
+    }
+
+    val triggerVoiceCommandInOneTap = {
+        val hasPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasPerm) {
+            startVoiceListeningImmediately = true
+            showVoiceCommandSheet = true
+        } else {
+            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     // Handle Home Screen Widget deep-link actions (Comando de Voz, + Novo Lançamento, Agenda, Glicemia, Hub)
     LaunchedEffect(pendingWidgetAction) {
@@ -190,7 +223,7 @@ fun MainFeatureScreen(
         }
     } else if (currentTab != 0) {
         BackHandler {
-            currentTab = if (currentTab == 4) 3 else 0
+            currentTab = 0
         }
     }
 
@@ -411,7 +444,7 @@ fun MainFeatureScreen(
     }
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
 
-    // Item 2: Rotina automática na inicialização que varre dados antigos (SharedPreferences aura_* e famílias anteriores no Firestore) e mescla na família atual
+    // Rotina automática na inicialização que varre dados antigos e mescla na família atual
     LaunchedEffect(household.householdId, tasksState is UiState.Success, transactionsState is UiState.Success) {
         val activeHouseId = household.householdId.ifBlank { userProfile?.householdId.orEmpty() }
         if (activeHouseId.isNotBlank() && tasksState is UiState.Success && transactionsState is UiState.Success) {
@@ -428,36 +461,6 @@ fun MainFeatureScreen(
             if (result != null && result.totalMerged > 0) {
                 localStudioBanner = result.toSummaryMessagePt(isRestore = false)
             }
-        }
-    }
-
-    val achievementsSummary = remember(
-        persistedAchievementsState,
-        healthState,
-        customizationConfig,
-        tasks,
-        transactions,
-        subscriptions,
-        savingsGoals,
-        household,
-        selectedYearMonth
-    ) {
-        achievementsRepo.evaluateAchievements(
-            healthState = healthState,
-            customizationConfig = customizationConfig,
-            tasks = tasks,
-            transactions = transactions,
-            subscriptions = subscriptions,
-            savingsGoals = savingsGoals,
-            household = household,
-            selectedYearMonth = selectedYearMonth
-        )
-    }
-
-    LaunchedEffect(achievementsSummary.newlyUnlockedGoalTitle) {
-        val unlockedTitle = achievementsSummary.newlyUnlockedGoalTitle
-        if (!unlockedTitle.isNullOrBlank()) {
-            localStudioBanner = "🏆 Nova Medalha Desbloqueada Automaticamente: $unlockedTitle!"
         }
     }
 
@@ -522,7 +525,7 @@ fun MainFeatureScreen(
         )
     }
 
-    // Bottom Navigation Bar with 5 well-spaced tabs (Profile moved to top-right avatar)
+    // Bottom Navigation Bar with 5 well-spaced tabs
     val navItems = remember {
         listOf(
             NavDestination(0, "Hub", Icons.Filled.Home, Icons.Outlined.Home, "nav_tab_dashboard"),
@@ -536,7 +539,7 @@ fun MainFeatureScreen(
     val activeBanner = localStudioBanner ?: statusBanner
     val activeRingingAlarm by com.example.alarm.TaskTonePreviewPlayer.activeRingingAlarmFlow.collectAsStateWithLifecycle()
 
-    // Item 1: Auto-dismiss EVERY top banner after 3 seconds so it never gets stuck
+    // Auto-dismiss EVERY top banner after 3 seconds so it never gets stuck
     LaunchedEffect(activeBanner) {
         if (!activeBanner.isNullOrBlank()) {
             kotlinx.coroutines.delay(3000L)
@@ -545,7 +548,7 @@ fun MainFeatureScreen(
         }
     }
 
-    // Item 1: Clear top banners immediately whenever the user switches tabs or opens any modal/sheet
+    // Clear top banners immediately whenever the user switches tabs or opens any modal/sheet
     LaunchedEffect(
         currentTab,
         showAddTaskDialog,
@@ -560,61 +563,24 @@ fun MainFeatureScreen(
         updateManager.clearJustUpgradedBanner()
     }
 
-    val isAnyModalOpen = showAddTaskDialog ||
-        editingTask != null ||
-        showAddTransactionDialog ||
-        editingTransaction != null ||
-        showVoiceCommandSheet ||
-        showModularOnboardingModal ||
-        showQuickCreateChooserModal
-
-    val showSmartFab = !isAnyModalOpen && currentTab !in listOf(3, 4, 7)
+    val activeModuleAccentColor = when (currentTab) {
+        1 -> Color(customizationConfig.agendaColorHex)
+        2 -> Color(customizationConfig.financeColorHex)
+        5 -> Color(customizationConfig.healthColorHex)
+        6 -> Color(customizationConfig.diaryColorHex)
+        else -> Color(customizationConfig.hubColorHex)
+    }
+    val onActiveModuleAccentColor = if (activeModuleAccentColor.luminance() > 0.55f) {
+        Color(0xFF0F172A)
+    } else {
+        Color.White
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isExpandedScreen = maxWidth >= 640.dp
 
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
-            floatingActionButton = {
-                if (showSmartFab) {
-                    SmartOmniFloatingActionButton(
-                        accentColor = when (currentTab) {
-                            1 -> Color(customizationConfig.agendaColorHex)
-                            2 -> Color(customizationConfig.financeColorHex)
-                            5 -> Color(customizationConfig.healthColorHex)
-                            6 -> Color(customizationConfig.diaryColorHex)
-                            else -> Color(customizationConfig.hubColorHex)
-                        },
-                        onQuickAddClick = {
-                            when (currentTab) {
-                                1 -> {
-                                    editingTask = null
-                                    presetTaskStartHour = 9
-                                    presetTaskStartMinute = 0
-                                    presetTaskDuration = 30
-                                    presetTaskIsInbox = false
-                                    presetTaskScope = com.example.data.PrivacyScope.FAMILY
-                                    showAddTaskDialog = true
-                                }
-                                2 -> {
-                                    editingTransaction = null
-                                    showAddTransactionDialog = true
-                                }
-                                else -> {
-                                    showQuickCreateChooserModal = true
-                                }
-                            }
-                        },
-                        onVoiceLongPress = { listenImmediately ->
-                            startVoiceListeningImmediately = listenImmediately
-                            showVoiceCommandSheet = true
-                        },
-                        onPermissionDeniedMessage = { msg ->
-                            localStudioBanner = msg
-                        }
-                    )
-                }
-            },
             bottomBar = {
                 if (!isExpandedScreen) {
                     FloatingOrganicPillNavBar(
@@ -657,7 +623,7 @@ fun MainFeatureScreen(
                             )
                         }
                         NavigationRailItem(
-                            selected = currentTab == 3 || currentTab == 4,
+                            selected = currentTab == 3,
                             onClick = { currentTab = 3 },
                             icon = {
                                 ProfileAvatarBadge(
@@ -696,18 +662,20 @@ fun MainFeatureScreen(
                         )
                     }
 
-                    // Compact Top Profile Access Bar on secondary tabs (Agenda, Saúde, Diário, Finanças) so Profile is always 1 tap away in top-right
-                    if (currentTab in listOf(1, 2, 5, 6)) {
+                    // Slim Unified Top Header Bar on all main screens (Hub, Agenda, Saúde, Diário, Finanças)
+                    // Includes Search toggle (on Hub), "+" Quick Creation button, Microphone Voice button, and Profile Chip
+                    if (currentTab in listOf(0, 1, 2, 5, 6)) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 760.dp)
-                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = when (currentTab) {
+                                    0 -> "🏠 ${household.name.ifBlank { "Omni Família" }}"
                                     1 -> "📅 Agenda & Rotina"
                                     2 -> "💳 Finanças & Cartões"
                                     5 -> if (customizationConfig.diabetesEnabled) "🩺 Saúde & Glicemia" else "🩺 Saúde"
@@ -716,37 +684,120 @@ fun MainFeatureScreen(
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable { currentTab = 3 }
-                                    .testTag("top_bar_open_profile_btn")
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
+                            )
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                // Discrete search toggle button on Hub
+                                if (currentTab == 0) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (hubSearchVisible) {
+                                            activeModuleAccentColor.copy(alpha = 0.22f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                        },
+                                        border = if (hubSearchVisible) {
+                                            BorderStroke(1.dp, activeModuleAccentColor.copy(alpha = 0.6f))
+                                        } else null,
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .clickable { hubSearchVisible = !hubSearchVisible }
+                                            .testTag("top_bar_hub_search_btn")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.Search,
+                                                contentDescription = "Buscar no Hub",
+                                                tint = if (hubSearchVisible) activeModuleAccentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Circular filled "+" button in active module color -> opens Quick Create Omni modal
+                                Surface(
+                                    shape = CircleShape,
+                                    color = activeModuleAccentColor,
+                                    shadowElevation = 2.dp,
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .clickable { showQuickCreateChooserModal = true }
+                                        .testTag("top_bar_quick_add_btn")
                                 ) {
-                                    Text(
-                                        text = customizationConfig.profileName.ifBlank { "Perfil" }.split(" ").firstOrNull() ?: "Perfil",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                    ProfileAvatarBadge(
-                                        profileName = customizationConfig.profileName.ifBlank { userProfile?.displayName.orEmpty() },
-                                        profileColorHex = customizationConfig.profileColorHex,
-                                        profilePhotoPath = customizationConfig.profilePhotoPath,
-                                        profilePhotoVersion = customizationConfig.profilePhotoVersion,
-                                        profileAvatarBase64 = customizationConfig.profileAvatarBase64.ifBlank { userProfile?.avatarBase64.orEmpty() },
-                                        size = 24.dp,
-                                        testTag = "top_bar_profile_avatar"
-                                    )
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.Add,
+                                            contentDescription = "Criação Rápida Omni",
+                                            tint = onActiveModuleAccentColor,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+
+                                // Separate circular Microphone button in active module color -> 1-tap Voice Command
+                                Surface(
+                                    shape = CircleShape,
+                                    color = activeModuleAccentColor.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, activeModuleAccentColor.copy(alpha = 0.5f)),
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .clickable { triggerVoiceCommandInOneTap() }
+                                        .testTag("top_bar_voice_command_btn")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.Mic,
+                                            contentDescription = "Comando de Voz Inteligente",
+                                            tint = activeModuleAccentColor,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+
+                                // Profile Chip & Avatar
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable { currentTab = 3 }
+                                        .testTag("top_bar_open_profile_btn")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = customizationConfig.profileName.ifBlank { "Perfil" }.split(" ").firstOrNull() ?: "Perfil",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                        ProfileAvatarBadge(
+                                            profileName = customizationConfig.profileName.ifBlank { userProfile?.displayName.orEmpty() },
+                                            profileColorHex = customizationConfig.profileColorHex,
+                                            profilePhotoPath = customizationConfig.profilePhotoPath,
+                                            profilePhotoVersion = customizationConfig.profilePhotoVersion,
+                                            profileAvatarBase64 = customizationConfig.profileAvatarBase64.ifBlank { userProfile?.avatarBase64.orEmpty() },
+                                            size = 24.dp,
+                                            testTag = "top_bar_profile_avatar"
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -885,7 +936,7 @@ fun MainFeatureScreen(
                             .widthIn(max = 760.dp)
                     ) {
                         when (currentTab) {
-                            // 0: HUB DA FAMÍLIA (Smartwatch Expandable Widgets + Profile Avatar Header)
+                            // 0: HUB DA FAMÍLIA
                             0 -> FamilyHubScreen(
                                 selectedYearMonth = selectedYearMonth,
                                 userProfile = userProfile,
@@ -899,8 +950,9 @@ fun MainFeatureScreen(
                                 healthState = healthState,
                                 healthRepo = healthRepo,
                                 diaryState = diaryState,
-                                achievementsSummary = achievementsSummary,
                                 userEmail = userEmail,
+                                hubSearchVisible = hubSearchVisible,
+                                onDismissHubSearch = { hubSearchVisible = false },
                                 onRequestGoogleLogin = onSignOut,
                                 onIncrementHealthTracker = { dateIso, trackerId, step ->
                                     healthRepo.incrementTrackerProgress(dateIso, trackerId, step)
@@ -913,9 +965,14 @@ fun MainFeatureScreen(
                                 },
                                 onOpenFamilyMuralScreen = {
                                     diaryInitialSubTab = 1
+                                    muralInitialSubTab = 1
                                     currentTab = 6
                                 },
-                                onOpenAchievementsScreen = { currentTab = 7 },
+                                onOpenShoppingListScreen = {
+                                    diaryInitialSubTab = 1
+                                    muralInitialSubTab = 0
+                                    currentTab = 6
+                                },
                                 onShiftMonth = { viewModel.shiftMonth(it) },
                                 onToggleTask = { viewModel.toggleTaskCompletion(context, it, com.example.data.DateCalendarUtils.todayEpochDay()) },
                                 onPostSubscriptionNow = { viewModel.postSingleSubscriptionNow(it) },
@@ -949,13 +1006,27 @@ fun MainFeatureScreen(
                                         checkedByColorHex = customizationConfig.profileColorHex
                                     )
                                 },
-                                onAddQuickMuralItem = { title ->
+                                onAddQuickMuralItem = { title, category, quantity ->
                                     viewModel.addMuralItem(
                                         context = context,
                                         title = title,
-                                        category = "Compras",
+                                        category = category,
                                         addedBy = customizationConfig.profileName.ifBlank { "Família" },
-                                        addedByColorHex = customizationConfig.profileColorHex
+                                        addedByColorHex = customizationConfig.profileColorHex,
+                                        isNote = false,
+                                        quantity = quantity
+                                    )
+                                },
+                                onAddQuickMuralNote = { title, importanceLevel ->
+                                    viewModel.addMuralItem(
+                                        context = context,
+                                        title = title,
+                                        category = "Recados",
+                                        addedBy = customizationConfig.profileName.ifBlank { "Família" },
+                                        addedByColorHex = customizationConfig.profileColorHex,
+                                        isNote = true,
+                                        pinned = importanceLevel == com.example.data.MuralImportanceLevel.MUITO_IMPORTANTE,
+                                        importanceLevel = importanceLevel
                                     )
                                 },
                                 customizationRepo = customizationRepo,
@@ -1016,7 +1087,7 @@ fun MainFeatureScreen(
                                 }
                             )
 
-                            // 2: FINANÇAS DA FAMÍLIA (Sub-abas roláveis sem cortar texto + Botão "Olhinho" de Privacidade)
+                            // 2: FINANÇAS DA FAMÍLIA
                             2 -> Column(modifier = Modifier.fillMaxSize()) {
                                 Row(
                                     modifier = Modifier
@@ -1218,7 +1289,7 @@ fun MainFeatureScreen(
                                 }
                             }
 
-                            // 3: MENU DO PERFIL & CONFIGURAÇÕES (Opened by clicking the Profile Avatar)
+                            // 3: MENU DO PERFIL & CONFIGURAÇÕES
                             3 -> FamilySettingsScreen(
                                 userProfile = userProfile,
                                 household = household,
@@ -1258,28 +1329,13 @@ fun MainFeatureScreen(
                                     customizationRepo.updateThemeMode(mode)
                                     viewModel.setThemeMode(mode)
                                 },
-                                onOpenCustomizationStudio = { currentTab = 4 },
-                                onOpenModularOnboardingScreen = { showModularOnboardingModal = true },
-                                achievementsSummary = achievementsSummary,
-                                onOpenAchievementsScreen = { currentTab = 7 },
+                                onSyncMemberThemeProfilesToCloud = {
+                                    viewModel.syncMemberThemeProfilesToCloud(
+                                        customizationRepo.currentMemberThemeProfilesPayload()
+                                    )
+                                },
                                 updateState = updateState,
                                 updateManager = updateManager,
-                                onRecoverLegacyData = {
-                                    coroutineScope.launch {
-                                        val activeHouseId = household.householdId.ifBlank { userProfile?.householdId ?: "FAM_PADRAO" }
-                                        val res = com.example.data.OmniBackupAndMigrationManager.recoverAndMergeLegacyData(
-                                            context = context,
-                                            activeHouseholdId = activeHouseId,
-                                            currentHousehold = household,
-                                            currentTasks = tasks,
-                                            currentTransactions = transactions,
-                                            repository = migrationRepository,
-                                            healthRepo = healthRepo,
-                                            diaryRepo = diaryRepo
-                                        )
-                                        localStudioBanner = res.toSummaryMessagePt(isRestore = false)
-                                    }
-                                },
                                 onBuildFullBackupJson = {
                                     com.example.data.OmniBackupAndMigrationManager.exportFullBackupJson(
                                         context = context,
@@ -1330,14 +1386,7 @@ fun MainFeatureScreen(
                                 }
                             )
 
-                            // 4: ESTÚDIO DE PERSONALIZAÇÃO TOTAL (Colors, 8 Themes, 10 Fonts, Ringtones)
-                            4 -> CustomizationStudioScreen(
-                                config = customizationConfig,
-                                customizationRepo = customizationRepo,
-                                onShowMessage = { localStudioBanner = it }
-                            )
-
-                            // 5: PASSO 3 — SAÚDE, GLICEMIA (6 PERÍODOS OFICIAIS + TIMER 1H), INSULINA (RODÍZIO DE LOCAL), GESTAÇÃO (DPP + COMPARADOR) E PDF MÉDICO
+                            // 5: SAÚDE (3 SUB-ABAS: Rotina, Documentos, Consultas & Dúvidas)
                             5 -> HealthModuleScreen(
                                 selectedEpochDay = selectedEpochDay,
                                 customizationConfig = customizationConfig,
@@ -1366,9 +1415,11 @@ fun MainFeatureScreen(
                                     viewModel.addMuralItem(
                                         context = context,
                                         title = supplyTitle,
-                                        category = "Compras",
+                                        category = "Farmácia",
                                         addedBy = customizationConfig.profileName.ifBlank { userProfile?.displayName ?: "Família" },
-                                        addedByColorHex = customizationConfig.profileColorHex
+                                        addedByColorHex = customizationConfig.profileColorHex,
+                                        isNote = false,
+                                        quantity = "1 cx"
                                     )
                                 },
                                 onSyncPregnancyConfigToCloud = { dpp, mode ->
@@ -1400,15 +1451,16 @@ fun MainFeatureScreen(
                                 }
                             )
 
-                            // 6: PASSO 4 — DIÁRIO PRIVADO (BLOQUEADO) & MURAL DA FAMÍLIA (COMPARTILHADO)
+                            // 6: DIÁRIO PRIVADO (BLOQUEADO) & MURAL DA FAMÍLIA (COMPARTILHADO)
                             6 -> PrivateDiaryScreen(
                                 initialEpochDay = selectedEpochDay,
                                 initialSubTab = diaryInitialSubTab,
+                                initialMuralSubTab = muralInitialSubTab,
                                 customizationConfig = customizationConfig,
                                 customizationRepo = customizationRepo,
                                 diaryRepo = diaryRepo,
                                 householdMuralItems = household.muralItems,
-                                onAddMuralItem = { title, notes, category, isNote, pinned ->
+                                onAddMuralItem = { title, notes, category, isNote, pinned, quantity, importanceLevel, dueDateBr, dueTimeHHmm, alarmEnabled ->
                                     viewModel.addMuralItem(
                                         context = context,
                                         title = title,
@@ -1417,8 +1469,33 @@ fun MainFeatureScreen(
                                         addedBy = customizationConfig.profileName.ifBlank { "Família" },
                                         addedByColorHex = customizationConfig.profileColorHex,
                                         isNote = isNote,
-                                        pinned = pinned
+                                        pinned = pinned,
+                                        quantity = quantity,
+                                        importanceLevel = importanceLevel,
+                                        dueDateBr = dueDateBr,
+                                        dueTimeHHmm = dueTimeHHmm,
+                                        alarmEnabled = alarmEnabled
                                     )
+                                },
+                                onUpdateMuralItem = { itemId, title, notes, category, quantity, importanceLevel, pinned, dueDateBr, dueTimeHHmm, alarmEnabled ->
+                                    viewModel.updateMuralItem(
+                                        context = context,
+                                        itemId = itemId
+                                    ) { existing ->
+                                        existing.copy(
+                                            title = title,
+                                            notes = notes,
+                                            category = category,
+                                            quantity = quantity,
+                                            importanceLevel = importanceLevel,
+                                            pinned = pinned,
+                                            dueDateBr = dueDateBr,
+                                            dueTimeHHmm = dueTimeHHmm,
+                                            alarmEnabled = alarmEnabled,
+                                            updatedBy = customizationConfig.profileName.ifBlank { "Família" },
+                                            updatedAtEpochMs = System.currentTimeMillis()
+                                        )
+                                    }
                                 },
                                 onToggleMuralItem = { itemId ->
                                     viewModel.toggleMuralItem(
@@ -1439,36 +1516,6 @@ fun MainFeatureScreen(
                                 },
                                 onShowBannerMessage = { localStudioBanner = it }
                             )
-
-                            // 7: GALERIA DE CONQUISTAS & MEDALHAS (100% Automática vinculada a Saúde, Financeiro e Calendário)
-                            7 -> AchievementsMedalsScreen(
-                                summary = achievementsSummary,
-                                customizationConfig = customizationConfig,
-                                onCreateCustomGoal = { title, desc, module, tier, target, unit ->
-                                    val created = achievementsRepo.addCustomAchievementGoal(
-                                        title = title,
-                                        description = desc,
-                                        module = module,
-                                        medalTier = tier,
-                                        targetValue = target,
-                                        unitLabel = unit
-                                    )
-                                    localStudioBanner = "🏅 Novo objetivo '${created.title}' criado para ${created.module.shortLabel} valendo ${created.medalTier.badgeTitle}!"
-                                },
-                                onDeleteCustomGoal = { goalId ->
-                                    achievementsRepo.deleteCustomGoal(goalId)
-                                    localStudioBanner = "Objetivo personalizado removido."
-                                },
-                                onNavigateToModule = { module ->
-                                    currentTab = when (module) {
-                                        com.example.data.AchievementModule.HEALTH -> 5
-                                        com.example.data.AchievementModule.FINANCE -> 2
-                                        com.example.data.AchievementModule.CALENDAR -> 1
-                                        com.example.data.AchievementModule.TRINITY -> 0
-                                    }
-                                },
-                                onBack = { currentTab = 0 }
-                            )
                         }
                     }
                 }
@@ -1476,14 +1523,14 @@ fun MainFeatureScreen(
         }
     }
 
-    // Real-time In-App Update Modal Dialog (triggers automatically when new changes are built)
+    // Real-time In-App Update Modal Dialog
     AppUpdateAvailableDialog(
         updateState = updateState,
         updateManager = updateManager,
         onShowMessage = { localStudioBanner = it }
     )
 
-    // PASSO 4: Botão Global de Microfone -> Bottom Sheet Rápido de Confirmação
+    // Botão de Microfone no Cabeçalho -> Bottom Sheet Rápido de Confirmação
     if (showVoiceCommandSheet) {
         GlobalVoiceCommandBottomSheet(
             referenceEpochDay = selectedEpochDay,
@@ -1572,7 +1619,7 @@ fun MainFeatureScreen(
         )
     }
 
-    // Modal Rápido do Botão Flutuante Único Inteligente (+)
+    // Modal Rápido do Botão "+" no Cabeçalho Superior
     if (showQuickCreateChooserModal) {
         AlertDialog(
             onDismissRequest = { showQuickCreateChooserModal = false },
@@ -1586,7 +1633,7 @@ fun MainFeatureScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Dica: Segure o botão + pressionado em qualquer tela para ativar o Comando de Voz imediatamente.",
+                        text = "Dica: Use o botão + no topo para criar itens rapidamente ou toque no ícone de Microfone ao lado para falar com o Comando de Voz.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1625,6 +1672,7 @@ fun MainFeatureScreen(
                         onClick = {
                             showQuickCreateChooserModal = false
                             diaryInitialSubTab = 1
+                            muralInitialSubTab = 0
                             currentTab = 6
                         },
                         shape = com.example.ui.theme.omniOrganicButtonShape(),
@@ -1632,13 +1680,40 @@ fun MainFeatureScreen(
                             .fillMaxWidth()
                             .testTag("quick_chooser_open_mural_btn")
                     ) {
-                        Text("📌 + Item no Mural / Lista de Compras", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        Text("🛒 + Item na Lista de Compras", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     }
                     FilledTonalButton(
                         onClick = {
                             showQuickCreateChooserModal = false
-                            startVoiceListeningImmediately = true
-                            showVoiceCommandSheet = true
+                            diaryInitialSubTab = 1
+                            muralInitialSubTab = 1
+                            currentTab = 6
+                        },
+                        shape = com.example.ui.theme.omniOrganicButtonShape(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quick_chooser_open_notes_btn")
+                    ) {
+                        Text("📌 + Novo Recado no Mural", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    }
+                    if (customizationConfig.diabetesEnabled) {
+                        FilledTonalButton(
+                            onClick = {
+                                showQuickCreateChooserModal = false
+                                currentTab = 5
+                            },
+                            shape = com.example.ui.theme.omniOrganicButtonShape(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("quick_chooser_open_glucose_btn")
+                        ) {
+                            Text("🩸 + Medir Glicemia / Insulina", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        }
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            showQuickCreateChooserModal = false
+                            triggerVoiceCommandInOneTap()
                         },
                         shape = com.example.ui.theme.omniOrganicButtonShape(),
                         modifier = Modifier
@@ -1671,6 +1746,7 @@ fun MainFeatureScreen(
             initialIsInbox = presetTaskIsInbox,
             initialPrivacyScope = presetTaskScope,
             initialTask = currentEditingTask,
+            customizationConfig = customizationConfig,
             customizationRepo = customizationRepo,
             customCategories = household.customCategories,
             onAddCustomCategory = { newCat -> viewModel.addCustomCategory(newCat) },
@@ -1869,23 +1945,12 @@ private fun FloatingOrganicPillNavBar(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
-                            if (dest.index == 3) {
-                                ProfileAvatarBadge(
-                                    profileName = customizationConfig.profileName,
-                                    profileColorHex = customizationConfig.profileColorHex,
-                                    profilePhotoPath = customizationConfig.profilePhotoPath,
-                                    profilePhotoVersion = customizationConfig.profilePhotoVersion,
-                                    size = 24.dp,
-                                    testTag = "bottom_nav_profile_avatar"
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                    contentDescription = dest.label,
-                                    tint = contentColor,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
+                            Icon(
+                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                contentDescription = dest.label,
+                                tint = contentColor,
+                                modifier = Modifier.size(22.dp)
+                            )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = dest.label,

@@ -19,6 +19,7 @@ data class ThemePresetInfo(
     val id: String,
     val name: String,
     val subtitle: String,
+    val targetMode: String, // "LIGHT", "DARK", "AMOLED"
     val isDark: Boolean,
     val backgroundHex: Long,
     val cardHex: Long,
@@ -30,13 +31,140 @@ data class ThemePresetInfo(
     val healthColorHex: Long = 0xFF10B981,
     val diaryColorHex: Long = 0xFF8B5CF6,
     val financeColorHex: Long = 0xFFE09F3E
-)
+) {
+    val profile: ModeThemeProfile
+        get() = ModeThemeProfile(
+            mode = targetMode,
+            presetId = id,
+            backgroundHex = backgroundHex,
+            cardHex = cardHex,
+            textHex = textHex,
+            hubColorHex = hubColorHex,
+            agendaColorHex = agendaColorHex,
+            healthColorHex = healthColorHex,
+            diaryColorHex = diaryColorHex,
+            financeColorHex = financeColorHex
+        )
+}
+
+data class ModeThemeProfile(
+    val mode: String, // "LIGHT", "DARK", "AMOLED"
+    val presetId: String = defaultPresetIdForMode(mode),
+    val backgroundHex: Long = defaultBackgroundForMode(mode),
+    val cardHex: Long = defaultCardForMode(mode),
+    val textHex: Long = defaultTextForMode(mode),
+    val hubColorHex: Long = defaultHubColorForMode(mode),
+    val agendaColorHex: Long = 0xFFE88378,
+    val healthColorHex: Long = 0xFF00A896,
+    val diaryColorHex: Long = 0xFF8B5CF6,
+    val financeColorHex: Long = 0xFFE09F3E,
+    val organicVisualStyle: String = OrganicVisualStyle.ORGANICO_FLUIDO,
+    val cardCornerRadiusDp: Int = 24,
+    val fontFamilyId: String = "NUNITO"
+) {
+    val primaryHex: Long
+        get() = hubColorHex
+    fun toMap(): Map<String, Any> = mapOf(
+        "mode" to mode,
+        "presetId" to presetId,
+        "backgroundHex" to backgroundHex,
+        "cardHex" to cardHex,
+        "textHex" to textHex,
+        "hubColorHex" to hubColorHex,
+        "agendaColorHex" to agendaColorHex,
+        "healthColorHex" to healthColorHex,
+        "diaryColorHex" to diaryColorHex,
+        "financeColorHex" to financeColorHex,
+        "organicVisualStyle" to organicVisualStyle,
+        "cardCornerRadiusDp" to cardCornerRadiusDp,
+        "fontFamilyId" to fontFamilyId
+    )
+
+    companion object {
+        fun defaultPresetIdForMode(mode: String): String = when (mode.uppercase()) {
+            "DARK" -> "STRUCTURED_DARK"
+            "AMOLED" -> "AMOLED_PURO"
+            else -> "EMERALD_GOLD"
+        }
+
+        fun defaultBackgroundForMode(mode: String): Long = when (mode.uppercase()) {
+            "DARK" -> 0xFF121214L
+            "AMOLED" -> 0xFF000000L
+            else -> 0xFFF6F7FBL
+        }
+
+        fun defaultCardForMode(mode: String): Long = when (mode.uppercase()) {
+            "DARK" -> 0xFF1C1E24L
+            "AMOLED" -> 0xFF0D0D0DL
+            else -> 0xFFFFFFFFL
+        }
+
+        fun defaultTextForMode(mode: String): Long = when (mode.uppercase()) {
+            "DARK" -> 0xFFF8FAFCL
+            "AMOLED" -> 0xFFF9FAFBL
+            else -> 0xFF0F172AL
+        }
+
+        fun defaultHubColorForMode(mode: String): Long = when (mode.uppercase()) {
+            "DARK", "AMOLED" -> 0xFF34D399L
+            else -> 0xFF118D5FL
+        }
+
+        fun defaultForMode(mode: String): ModeThemeProfile {
+            val normalized = when (mode.uppercase()) {
+                "DARK" -> "DARK"
+                "AMOLED" -> "AMOLED"
+                else -> "LIGHT"
+            }
+            return ModeThemeProfile(mode = normalized)
+        }
+
+        fun fromMap(mode: String, raw: Map<*, *>?): ModeThemeProfile {
+            val base = defaultForMode(mode)
+            if (raw == null) return base
+            fun readLong(key: String, fallback: Long): Long {
+                val v = raw[key]
+                return when (v) {
+                    is Number -> v.toLong()
+                    is String -> v.toLongOrNull() ?: fallback
+                    else -> fallback
+                }
+            }
+            fun readInt(key: String, fallback: Int): Int {
+                val v = raw[key]
+                return when (v) {
+                    is Number -> v.toInt()
+                    is String -> v.toIntOrNull() ?: fallback
+                    else -> fallback
+                }
+            }
+            return base.copy(
+                presetId = (raw["presetId"] as? String)?.ifBlank { base.presetId } ?: base.presetId,
+                backgroundHex = readLong("backgroundHex", base.backgroundHex),
+                cardHex = readLong("cardHex", base.cardHex),
+                textHex = readLong("textHex", base.textHex),
+                hubColorHex = readLong("hubColorHex", base.hubColorHex),
+                agendaColorHex = readLong("agendaColorHex", base.agendaColorHex),
+                healthColorHex = readLong("healthColorHex", base.healthColorHex),
+                diaryColorHex = readLong("diaryColorHex", base.diaryColorHex),
+                financeColorHex = readLong("financeColorHex", base.financeColorHex),
+                organicVisualStyle = (raw["organicVisualStyle"] as? String)?.ifBlank { base.organicVisualStyle }
+                    ?: base.organicVisualStyle,
+                cardCornerRadiusDp = readInt("cardCornerRadiusDp", base.cardCornerRadiusDp).coerceIn(10, 36),
+                fontFamilyId = (raw["fontFamilyId"] as? String)?.ifBlank { base.fontFamilyId } ?: base.fontFamilyId
+            )
+        }
+    }
+}
 
 data class FontChoiceInfo(
     val id: String,
     val displayName: String,
     val styleHint: String
-)
+) {
+    val name: String
+        get() = displayName
+}
 
 data class HubWidgetCatalogItem(
     val id: String,
@@ -47,16 +175,20 @@ data class HubWidgetCatalogItem(
 object HubWidgetIds {
     const val TASKS_TODAY = "TASKS_TODAY"
     const val HEALTH_SUMMARY = "HEALTH_SUMMARY"
+    const val WATER_TRACKER = "WATER_TRACKER"
+    const val SHOPPING_LIST = "SHOPPING_LIST"
+    const val MURAL_NOTES = "MURAL_NOTES"
     const val BALANCE_RING = "BALANCE_RING"
     const val BILLS_CURRENCY = "BILLS_CURRENCY"
-    const val ACHIEVEMENTS_MEDALS = "ACHIEVEMENTS_MEDALS"
     const val FAMILY_COLORS = "FAMILY_COLORS"
 
     val defaultOrder: List<String> = listOf(
         TASKS_TODAY,
         HEALTH_SUMMARY,
+        WATER_TRACKER,
+        SHOPPING_LIST,
+        MURAL_NOTES,
         BALANCE_RING,
-        ACHIEVEMENTS_MEDALS,
         BILLS_CURRENCY,
         FAMILY_COLORS
     )
@@ -66,10 +198,15 @@ object AgendaLayoutMode {
     const val COMPLETO = "COMPLETO"
     const val SIMPLIFICADO = "SIMPLIFICADO"
     const val MINIMO = "MINIMO"
+
+    const val LISTA = COMPLETO
+    const val BLOCOS = SIMPLIFICADO
+    const val GRADE = MINIMO
 }
 
 object OrganicVisualStyle {
     const val ORGANICO_FLUIDO = "ORGANICO_FLUIDO"
+    const val ORGANICO_PILL = ORGANICO_FLUIDO
     const val TRANSLUCIDO_GLASS = "TRANSLUCIDO_GLASS"
     const val MINIMALISTA_ACOLHEDOR = "MINIMALISTA_ACOLHEDOR"
 }
@@ -94,72 +231,70 @@ data class AppCustomizationConfig(
     val backgroundHex: Long = 0xFFF6F7FB,
     val cardHex: Long = 0xFFFFFFFF,
     val textHex: Long = 0xFF0F172A,
-    val primaryHex: Long = 0xFF0B6E4F,
-    val accentHex: Long = 0xFFD4AF37,
+    val primaryHex: Long = 0xFF118D5F,
+    val accentHex: Long = 0xFFE88378,
     val fontFamilyId: String = "NUNITO",
     val cardCornerRadiusDp: Int = 24,
     val organicVisualStyle: String = OrganicVisualStyle.ORGANICO_FLUIDO,
-    // Cores Independentes para os 5 Módulos
+    // Cores Independentes para os 5 Módulos (espelham o perfil do modo ativo)
     val hubColorHex: Long = 0xFF118D5F,
     val agendaColorHex: Long = 0xFFE88378,
     val healthColorHex: Long = 0xFF00A896,
     val diaryColorHex: Long = 0xFF8B5CF6,
     val financeColorHex: Long = 0xFFE09F3E,
+    // 3 Perfis de Tema Independentes por Membro (Claro, Escuro, AMOLED)
+    val lightProfile: ModeThemeProfile = ModeThemeProfile.defaultForMode("LIGHT"),
+    val darkProfile: ModeThemeProfile = ModeThemeProfile.defaultForMode("DARK"),
+    val amoledProfile: ModeThemeProfile = ModeThemeProfile.defaultForMode("AMOLED"),
     val taskAlarmSoundUri: String = "",
     val taskAlarmSoundTitle: String = "Alarme Padrão do Sistema",
     val taskVibrateEnabled: Boolean = true,
     val billReminderSoundUri: String = "",
     val billReminderSoundTitle: String = "Notificação Padrão do Sistema",
     val billVibrateEnabled: Boolean = true,
-    // Profile Identity (Photo + Base64 Cloud Avatar + Name + Personal Color for Family Agenda)
+    // Profile Identity
     val profileName: String = "",
     val profileColorHex: Long = 0xFFE88378,
     val profilePhotoPath: String = "",
     val profileAvatarBase64: String = "",
     val profilePhotoVersion: Long = 0L,
     val themeMode: String = "SYSTEM", // SYSTEM, LIGHT, DARK, AMOLED
-    // Structured Agenda Appearance & Layout Mode ("COMPLETO", "SIMPLIFICADO", "MINIMO")
     val agendaLayoutMode: String = AgendaLayoutMode.COMPLETO,
-    // Hub Builder Config
+    // Hub Builder Config & Persisted Card Expanded States
     val hubWidgetOrder: List<String> = HubWidgetIds.defaultOrder,
     val enabledHubWidgets: Set<String> = HubWidgetIds.defaultOrder.toSet(),
+    val hubExpandedCards: Set<String> = emptySet(),
+    val hubBusyDayFocusMode: Boolean = false,
     // =========================================================================
-    // PASSO 1: PERFIL MODULAR, SAÚDE, ACOLHIMENTO & ESTADO DO DIA
+    // PERFIL MODULAR, SAÚDE, ACOLHIMENTO & ESTADO DO DIA
     // =========================================================================
     val hasCompletedModularOnboarding: Boolean = false,
-    // 1. Ritmo da Rotina ("FIXA" ou "ELASTICA")
     val routineRhythm: String = RoutineRhythm.ELASTICA,
     val fixedWakeTime: String = "07:00",
     val fixedSleepTime: String = "22:30",
-    // 2. Mapa de Energia (Manhã, Tarde, Noite -> "BAIXA", "MEDIA", "ALTA")
     val energyMorning: String = EnergyLevel.ALTA,
     val energyAfternoon: String = EnergyLevel.MEDIA,
     val energyNight: String = EnergyLevel.BAIXA,
-    // 3. Módulos de Saúde (switches independentes por membro)
     val activeMemberUserId: String = "",
     val pregnancyEnabled: Boolean = false,
-    val pregnancyDppDate: String = "", // Data Prevista do Parto (DD/MM/AAAA)
+    val pregnancyDppDate: String = "",
     val pregnancyNotes: String = "",
-    val pregnancyComparisonMode: String = "TODOS", // "DOCE", "FRUTA", "ANIMAL", "TODOS"
+    val pregnancyComparisonMode: String = "TODOS",
     val babyName: String = "",
-    val babyGender: String = "SURPRESA", // "MENINO", "MENINA", "SURPRESA"
+    val babyGender: String = "SURPRESA",
     val diabetesEnabled: Boolean = false,
     val diabetesSlots: Set<String> = DiabetesSlotCatalog.defaultSelectedSlots,
     val bloodPressureEnabled: Boolean = false,
     val bloodPressureReminderTime: String = "21:30 (Antes de dormir)",
-    val chronicPainFatigueEnabled: Boolean = false, // Ativa o botão "Modo Dia Difícil" somente se marcado no perfil do membro
-    // Chave da API Gemini sincronizada na família (sem hardcode)
+    val chronicPainFatigueEnabled: Boolean = false,
     val geminiApiKey: String = "",
-    // 4. Diário e Acolhimento (switches)
     val hourlyMoodEnabled: Boolean = true,
     val threeShiftQuotesEnabled: Boolean = true,
     val aiSupportLetterEnabled: Boolean = true,
     val diaryBiometricLockEnabled: Boolean = false,
     val diaryBackupPin: String = "1234",
-    // 5. Sequência (Streak) e Estado Diário (daily_state por data YYYY-MM-DD)
     val currentStreakDays: Int = 5,
     val dailyStatesByDate: Map<String, DailyState> = emptyMap(),
-    // 6. Resumo Matinal Automático e Privacidade Financeira ("Olhinho")
     val morningSummaryEnabled: Boolean = true,
     val morningSummaryHour: Int = 7,
     val morningSummaryMinute: Int = 30,
@@ -167,6 +302,15 @@ data class AppCustomizationConfig(
 ) {
     fun dailyStateFor(dateIso: String): DailyState {
         return dailyStatesByDate[dateIso] ?: DailyState(dateIso = dateIso)
+    }
+
+    fun profileForMode(mode: String = themeMode, isSystemDark: Boolean = false): ModeThemeProfile {
+        return when (mode.uppercase()) {
+            "LIGHT" -> lightProfile
+            "DARK" -> darkProfile
+            "AMOLED" -> amoledProfile
+            else -> if (isSystemDark) darkProfile else lightProfile
+        }
     }
 
     fun colorForModule(moduleId: String): Long {
@@ -179,46 +323,82 @@ data class AppCustomizationConfig(
             else -> primaryHex
         }
     }
+
+    val lightThemeProfile: ModeThemeProfile
+        get() = lightProfile
+
+    val darkThemeProfile: ModeThemeProfile
+        get() = darkProfile
+
+    val amoledThemeProfile: ModeThemeProfile
+        get() = amoledProfile
+
+    fun isHubCardExpanded(cardKey: String, defaultExpanded: Boolean = false): Boolean =
+        if (defaultExpanded && hubExpandedCards.isEmpty()) true else cardKey in hubExpandedCards
 }
 
 object CustomizationCatalog {
 
     val moduleSpecs: List<ModuleColorSpec> = listOf(
-        ModuleColorSpec(AppModuleId.HUB, "Hub", "Anéis de progresso, saudação e resumo do lar"),
-        ModuleColorSpec(AppModuleId.AGENDA, "Agenda", "Linha do tempo, tarefas, pílulas e calendário"),
-        ModuleColorSpec(AppModuleId.HEALTH, "Saúde", "Inegociáveis, glicemia, pressão e gestação"),
-        ModuleColorSpec(AppModuleId.DIARY, "Diário", "Humor por hora, frases de turno e carta IA"),
-        ModuleColorSpec(AppModuleId.FINANCE, "Finanças", "Contas, orçamento 60/20/20 e metas")
+        ModuleColorSpec(AppModuleId.HUB, "Hub", "Botões, ícones ativos, chips e destaques do Hub"),
+        ModuleColorSpec(AppModuleId.AGENDA, "Agenda", "Botões, chips, linha do tempo e destaques da Agenda"),
+        ModuleColorSpec(AppModuleId.HEALTH, "Saúde", "Botões, chips e destaques de Saúde"),
+        ModuleColorSpec(AppModuleId.DIARY, "Diário & Mural", "Botões, chips e destaques do Diário e Mural"),
+        ModuleColorSpec(AppModuleId.FINANCE, "Finanças", "Botões, chips e destaques de Finanças")
     )
 
-    // Paleta completa de cores orgânicas e vibrantes para personalizar cada módulo
+    // Paleta expandida sem tons repetidos/quase iguais
     val structuredAppColors: List<Pair<String, Long>> = listOf(
-        "Coral Structured" to 0xFFE88378,
         "Esmeralda Omni" to 0xFF118D5F,
+        "Menta Neon" to 0xFF10B981,
+        "Verde Floresta" to 0xFF2D6A4F,
+        "Verde Folha" to 0xFF65A30D,
         "Turquesa Saúde" to 0xFF00A896,
-        "Lavanda Diário" to 0xFF8B5CF6,
-        "Dourado Solar" to 0xFFE09F3E,
-        "Tangerina" to 0xFFE67E45,
-        "Amarelo Solar" to 0xFFF5C132,
-        "Verde Folha" to 0xFF6BB848,
-        "Azul Céu" to 0xFF5E9AD6,
-        "Azul Royal" to 0xFF0971E6,
-        "Rosé Afeto" to 0xFFD84B72,
-        "Rubi" to 0xFFD84949,
+        "Ciano Elétrico" to 0xFF06B6D4,
+        "Azul Céu" to 0xFF38BDF8,
+        "Azul Royal" to 0xFF2563EB,
+        "Azul Oceano" to 0xFF0284C7,
         "Índigo Sereno" to 0xFF6366F1,
-        "Cinza Neutro" to 0xFF8E99A4
+        "Lavanda Diário" to 0xFF8B5CF6,
+        "Ametista Real" to 0xFF9333EA,
+        "Fúcsia Vivo" to 0xFFD946EF,
+        "Rosé Afeto" to 0xFFE11D48,
+        "Rosa Pêssego" to 0xFFF43F5E,
+        "Coral Structured" to 0xFFE88378,
+        "Vermelho Carmim" to 0xFFDC2626,
+        "Terracota" to 0xFFC85A32,
+        "Tangerina" to 0xFFF97316,
+        "Dourado Solar" to 0xFFE09F3E,
+        "Âmbar Ouro" to 0xFFF59E0B,
+        "Cacau Nobre" to 0xFF7F5539,
+        "Ardósia Elegante" to 0xFF64748B
     )
 
     val hubWidgets: List<HubWidgetCatalogItem> = listOf(
         HubWidgetCatalogItem(
             id = HubWidgetIds.TASKS_TODAY,
             title = "Tarefas do Dia & Próximos Alarmes",
-            subtitle = "Anel de progresso diário, cor do membro e check rápido"
+            subtitle = "Anel de progresso diário, pendências do casal e próximo compromisso"
         ),
         HubWidgetCatalogItem(
             id = HubWidgetIds.HEALTH_SUMMARY,
-            title = "Saúde, Inegociáveis & Medições",
-            subtitle = "Trackers diários, últimas medições (Glicemia/Pressão) e timer 1h"
+            title = "Saúde, Glicemia & Insulina",
+            subtitle = "Resumo compacto de glicemia, insulina e botões rápidos + Medir / + Insulina"
+        ),
+        HubWidgetCatalogItem(
+            id = HubWidgetIds.WATER_TRACKER,
+            title = "Água (Hidratação Diária)",
+            subtitle = "Card recolhível de copos de água do dia com marcação rápida +1"
+        ),
+        HubWidgetCatalogItem(
+            id = HubWidgetIds.SHOPPING_LIST,
+            title = "Lista de Compras",
+            subtitle = "Checklist recolhível com contagem de itens, marcação direta e itens recorrentes"
+        ),
+        HubWidgetCatalogItem(
+            id = HubWidgetIds.MURAL_NOTES,
+            title = "Mural / Notas da Família",
+            subtitle = "Resumo recolhível de notas priorizadas por nível de importância"
         ),
         HubWidgetCatalogItem(
             id = HubWidgetIds.BALANCE_RING,
@@ -227,13 +407,8 @@ object CustomizationCatalog {
         ),
         HubWidgetCatalogItem(
             id = HubWidgetIds.BILLS_CURRENCY,
-            title = "Contas a Vencer & Câmbio Rápido",
-            subtitle = "Próximos vencimentos do mês e cotações USD, EUR e GBP"
-        ),
-        HubWidgetCatalogItem(
-            id = HubWidgetIds.ACHIEVEMENTS_MEDALS,
-            title = "Conquistas & Medalhas (Saúde, Finanças e Agenda)",
-            subtitle = "Objetivos integrados, medalhas de Bronze a Diamante e nível de evolução"
+            title = "Contas Fixas a Vencer",
+            subtitle = "Próximos vencimentos do mês e alertas de contas fixas"
         ),
         HubWidgetCatalogItem(
             id = HubWidgetIds.FAMILY_COLORS,
@@ -245,16 +420,18 @@ object CustomizationCatalog {
     val memberAgendaColors: List<Pair<String, Long>> = structuredAppColors
 
     val presets: List<ThemePresetInfo> = listOf(
+        // Presets para Modo Claro
         ThemePresetInfo(
             id = "EMERALD_GOLD",
-            name = "Omni Clean",
-            subtitle = "Superfície clara limpa (#F6F7FB) com alto contraste (#0F172A)",
+            name = "Clássico Claro",
+            subtitle = "Fundo gelo limpo (#F6F7FB), cartões brancos e esmeralda",
+            targetMode = "LIGHT",
             isDark = false,
             backgroundHex = 0xFFF6F7FB,
             cardHex = 0xFFFFFFFF,
             textHex = 0xFF0F172A,
-            primaryHex = 0xFF0B6E4F,
-            accentHex = 0xFFD4AF37,
+            primaryHex = 0xFF118D5F,
+            accentHex = 0xFFE88378,
             hubColorHex = 0xFF118D5F,
             agendaColorHex = 0xFFE88378,
             healthColorHex = 0xFF00A896,
@@ -262,15 +439,85 @@ object CustomizationCatalog {
             financeColorHex = 0xFFE09F3E
         ),
         ThemePresetInfo(
+            id = "VERDE_CASA_LIGHT",
+            name = "Verde Casa",
+            subtitle = "Menta suave (#F0F7F4) com verde folha e turquesa",
+            targetMode = "LIGHT",
+            isDark = false,
+            backgroundHex = 0xFFF0F7F4,
+            cardHex = 0xFFFFFFFF,
+            textHex = 0xFF0F291E,
+            primaryHex = 0xFF118D5F,
+            accentHex = 0xFF2D6A4F,
+            hubColorHex = 0xFF118D5F,
+            agendaColorHex = 0xFF00A896,
+            healthColorHex = 0xFF10B981,
+            diaryColorHex = 0xFF6366F1,
+            financeColorHex = 0xFFD97706
+        ),
+        ThemePresetInfo(
+            id = "WARM_TERRACOTTA",
+            name = "Terracota & Sol",
+            subtitle = "Areia clara (#FAF6F0) com destaque terracota e âmbar",
+            targetMode = "LIGHT",
+            isDark = false,
+            backgroundHex = 0xFFFAF6F0,
+            cardHex = 0xFFFFFFFF,
+            textHex = 0xFF1C1917,
+            primaryHex = 0xFFC85A32,
+            accentHex = 0xFFE09F3E,
+            hubColorHex = 0xFFC85A32,
+            agendaColorHex = 0xFFF97316,
+            healthColorHex = 0xFF118D5F,
+            diaryColorHex = 0xFFE11D48,
+            financeColorHex = 0xFFE09F3E
+        ),
+        ThemePresetInfo(
+            id = "LAVENDER_CALM",
+            name = "Lavanda & Sereno",
+            subtitle = "Lavanda cristal (#F5F3FF) com violeta e azul",
+            targetMode = "LIGHT",
+            isDark = false,
+            backgroundHex = 0xFFF5F3FF,
+            cardHex = 0xFFFFFFFF,
+            textHex = 0xFF1E1B4B,
+            primaryHex = 0xFF6366F1,
+            accentHex = 0xFF8B5CF6,
+            hubColorHex = 0xFF6366F1,
+            agendaColorHex = 0xFF8B5CF6,
+            healthColorHex = 0xFF00A896,
+            diaryColorHex = 0xFFE11D48,
+            financeColorHex = 0xFF0284C7
+        ),
+        ThemePresetInfo(
+            id = "OCEAN_BREEZE",
+            name = "Brisa do Oceano",
+            subtitle = "Céu polar (#EFF6FF) com azul oceano e turquesa",
+            targetMode = "LIGHT",
+            isDark = false,
+            backgroundHex = 0xFFEFF6FF,
+            cardHex = 0xFFFFFFFF,
+            textHex = 0xFF0F172A,
+            primaryHex = 0xFF0284C7,
+            accentHex = 0xFF06B6D4,
+            hubColorHex = 0xFF0284C7,
+            agendaColorHex = 0xFF2563EB,
+            healthColorHex = 0xFF00A896,
+            diaryColorHex = 0xFF8B5CF6,
+            financeColorHex = 0xFF118D5F
+        ),
+        // Presets para Modo Escuro
+        ThemePresetInfo(
             id = "STRUCTURED_DARK",
-            name = "Structured Coral (Escuro)",
-            subtitle = "Fundo obsidiana suave com coral, menta e lavanda",
+            name = "Clássico Escuro",
+            subtitle = "Carvão suave (#121214), cartões grafite (#1C1E24) e coral/menta",
+            targetMode = "DARK",
             isDark = true,
-            backgroundHex = 0xFF111317,
-            cardHex = 0xFF1B1E24,
-            textHex = 0xFFF3F4F6,
-            primaryHex = 0xFFE88378,
-            accentHex = 0xFF34D399,
+            backgroundHex = 0xFF121214,
+            cardHex = 0xFF1C1E24,
+            textHex = 0xFFF8FAFC,
+            primaryHex = 0xFF34D399,
+            accentHex = 0xFFE88378,
             hubColorHex = 0xFF34D399,
             agendaColorHex = 0xFFE88378,
             healthColorHex = 0xFF38BDF8,
@@ -278,99 +525,106 @@ object CustomizationCatalog {
             financeColorHex = 0xFFFBBF24
         ),
         ThemePresetInfo(
-            id = "WARM_TERRACOTTA",
-            name = "Terracota & Sol",
-            subtitle = "Superfície clara limpa com destaque terracota e âmbar",
-            isDark = false,
-            backgroundHex = 0xFFF6F7FB,
-            cardHex = 0xFFFFFFFF,
-            textHex = 0xFF0F172A,
-            primaryHex = 0xFFC85A32,
-            accentHex = 0xFFE09F3E,
-            hubColorHex = 0xFFC85A32,
-            agendaColorHex = 0xFFE67E45,
-            healthColorHex = 0xFF6BB848,
-            diaryColorHex = 0xFFD84B72,
-            financeColorHex = 0xFFE09F3E
-        ),
-        ThemePresetInfo(
-            id = "LAVENDER_CALM",
-            name = "Lavanda & Sereno",
-            subtitle = "Superfície clara limpa com destaque lavanda",
-            isDark = false,
-            backgroundHex = 0xFFF6F7FB,
-            cardHex = 0xFFFFFFFF,
-            textHex = 0xFF0F172A,
-            primaryHex = 0xFF6C4AB6,
-            accentHex = 0xFFB983FF,
-            hubColorHex = 0xFF6C4AB6,
-            agendaColorHex = 0xFF8B5CF6,
-            healthColorHex = 0xFF00A896,
-            diaryColorHex = 0xFFD84B72,
-            financeColorHex = 0xFF5E9AD6
-        ),
-        ThemePresetInfo(
-            id = "OCEAN_BREEZE",
-            name = "Brisa do Oceano",
-            subtitle = "Superfície clara limpa com azul profundo e turquesa",
-            isDark = false,
-            backgroundHex = 0xFFF6F7FB,
-            cardHex = 0xFFFFFFFF,
-            textHex = 0xFF0F172A,
-            primaryHex = 0xFF0077B6,
-            accentHex = 0xFF00B4D8,
-            hubColorHex = 0xFF0077B6,
-            agendaColorHex = 0xFF5E9AD6,
-            healthColorHex = 0xFF00A896,
-            diaryColorHex = 0xFF6366F1,
-            financeColorHex = 0xFF118D5F
-        ),
-        ThemePresetInfo(
-            id = "ROSE_PEACH",
-            name = "Rosé & Pêssego",
-            subtitle = "Superfície clara limpa com destaque rosé",
-            isDark = false,
-            backgroundHex = 0xFFF6F7FB,
-            cardHex = 0xFFFFFFFF,
-            textHex = 0xFF0F172A,
-            primaryHex = 0xFFD84B72,
-            accentHex = 0xFFF4978E,
-            hubColorHex = 0xFFD84B72,
-            agendaColorHex = 0xFFE88378,
-            healthColorHex = 0xFF118D5F,
-            diaryColorHex = 0xFF8B5CF6,
-            financeColorHex = 0xFFE67E45
+            id = "DARK_RED_BLACK",
+            name = "Vermelho & Preto (Escuro)",
+            subtitle = "Grafite noturno (#121214) com vermelho carmim e rubi",
+            targetMode = "DARK",
+            isDark = true,
+            backgroundHex = 0xFF121214,
+            cardHex = 0xFF1F1619,
+            textHex = 0xFFF8FAFC,
+            primaryHex = 0xFFEF4444,
+            accentHex = 0xFFF43F5E,
+            hubColorHex = 0xFFEF4444,
+            agendaColorHex = 0xFFF43F5E,
+            healthColorHex = 0xFF10B981,
+            diaryColorHex = 0xFFA855F7,
+            financeColorHex = 0xFFF59E0B
         ),
         ThemePresetInfo(
             id = "FOREST_NIGHT",
-            name = "Floresta Noturna (Escuro)",
-            subtitle = "Verde obsidiana profundo com menta e coral",
+            name = "Verde Casa (Escuro)",
+            subtitle = "Petróleo profundo (#0A1614) e cartões verde escuro (#0D2628)",
+            targetMode = "DARK",
             isDark = true,
-            backgroundHex = 0xFF091410,
-            cardHex = 0xFF132620,
-            textHex = 0xFFE9F5F0,
+            backgroundHex = 0xFF0A1614,
+            cardHex = 0xFF0D2628,
+            textHex = 0xFFECFDF5,
             primaryHex = 0xFF34D399,
-            accentHex = 0xFFF3C65F,
+            accentHex = 0xFFFBBF24,
             hubColorHex = 0xFF34D399,
             agendaColorHex = 0xFFE88378,
             healthColorHex = 0xFF2DD4BF,
             diaryColorHex = 0xFFA78BFA,
-            financeColorHex = 0xFFF3C65F
+            financeColorHex = 0xFFFBBF24
         ),
         ThemePresetInfo(
             id = "STARRY_DARK",
-            name = "Noite Estrelada (Escuro)",
-            subtitle = "Azul meia-noite com violeta, céu e ouro",
+            name = "Noite Estrelada",
+            subtitle = "Azul meia-noite (#0B101E) e cartões marinho (#111A2E)",
+            targetMode = "DARK",
             isDark = true,
-            backgroundHex = 0xFF0B0F1A,
-            cardHex = 0xFF161D2F,
-            textHex = 0xFFEDF2FB,
+            backgroundHex = 0xFF0B101E,
+            cardHex = 0xFF111A2E,
+            textHex = 0xFFF1F5F9,
             primaryHex = 0xFF818CF8,
             accentHex = 0xFFFBBF24,
             hubColorHex = 0xFF818CF8,
-            agendaColorHex = 0xFF5E9AD6,
+            agendaColorHex = 0xFF38BDF8,
             healthColorHex = 0xFF34D399,
             diaryColorHex = 0xFFC084FC,
+            financeColorHex = 0xFFFBBF24
+        ),
+        // Presets para Modo AMOLED
+        ThemePresetInfo(
+            id = "AMOLED_PURO",
+            name = "Preto Puro AMOLED",
+            subtitle = "Fundo 100% preto (#000000) com cartões #0D0D0D e menta vibrante",
+            targetMode = "AMOLED",
+            isDark = true,
+            backgroundHex = 0xFF000000,
+            cardHex = 0xFF0D0D0D,
+            textHex = 0xFFF9FAFB,
+            primaryHex = 0xFF10B981,
+            accentHex = 0xFFE88378,
+            hubColorHex = 0xFF10B981,
+            agendaColorHex = 0xFFE88378,
+            healthColorHex = 0xFF06B6D4,
+            diaryColorHex = 0xFFA855F7,
+            financeColorHex = 0xFFF59E0B
+        ),
+        ThemePresetInfo(
+            id = "AMOLED_RED_BLACK",
+            name = "Vermelho & Preto AMOLED",
+            subtitle = "Fundo 100% preto (#000000), cartões #120B0D e destaque vermelho rubi",
+            targetMode = "AMOLED",
+            isDark = true,
+            backgroundHex = 0xFF000000,
+            cardHex = 0xFF120B0D,
+            textHex = 0xFFFFFFFF,
+            primaryHex = 0xFFEF4444,
+            accentHex = 0xFFF43F5E,
+            hubColorHex = 0xFFEF4444,
+            agendaColorHex = 0xFFF43F5E,
+            healthColorHex = 0xFF10B981,
+            diaryColorHex = 0xFFD946EF,
+            financeColorHex = 0xFFF59E0B
+        ),
+        ThemePresetInfo(
+            id = "AMOLED_VERDE_CASA",
+            name = "Verde Casa AMOLED",
+            subtitle = "Fundo 100% preto (#000000), cartões #091715 e esmeralda luminoso",
+            targetMode = "AMOLED",
+            isDark = true,
+            backgroundHex = 0xFF000000,
+            cardHex = 0xFF091715,
+            textHex = 0xFFECFDF5,
+            primaryHex = 0xFF34D399,
+            accentHex = 0xFF06B6D4,
+            hubColorHex = 0xFF34D399,
+            agendaColorHex = 0xFF10B981,
+            healthColorHex = 0xFF06B6D4,
+            diaryColorHex = 0xFF8B5CF6,
             financeColorHex = 0xFFFBBF24
         )
     )
@@ -388,61 +642,79 @@ object CustomizationCatalog {
         FontChoiceInfo("JETBRAINS_MONO", "JetBrains Mono", "Estilo técnico e numérico tabular")
     )
 
+    // Paleta de fundos com opções claras limpas e tons escuros/neutros elegantes para Escuro e AMOLED
     val backgroundSwatches: List<Pair<String, Long>> = listOf(
-        "Menta Suave" to 0xFFF2F7F4,
-        "Areia Quente" to 0xFFFDF6F0,
-        "Lavanda Claro" to 0xFFF6F4FB,
-        "Céu Sereno" to 0xFFF0F7FA,
-        "Rosé Pêssego" to 0xFFFFF5F7,
-        "Creme Baunilha" to 0xFFFBF8F1,
-        "Pérola Puro" to 0xFFF7F7F8,
-        "Obsidiana Verde" to 0xFF091410,
-        "Meia-Noite Azul" to 0xFF0B0F1A,
-        "Carvão Suave" to 0xFF141416,
-        "Ameixa Noturno" to 0xFF181020,
-        "Café Expresso" to 0xFF1A120E
+        "Preto Puro AMOLED" to 0xFF000000,
+        "Obsidiana" to 0xFF0B0D10,
+        "Carvão Suave" to 0xFF121214,
+        "Grafite Noturno" to 0xFF171A21,
+        "Meia-Noite Azul" to 0xFF0B101E,
+        "Petróleo Escuro" to 0xFF0A1614,
+        "Bordô Profundo" to 0xFF170B0E,
+        "Ameixa Noturno" to 0xFF160E1E,
+        "Café Expresso" to 0xFF18120F,
+        "Gelo Clean" to 0xFFF6F7FB,
+        "Branco Puro" to 0xFFFFFFFF,
+        "Menta Suave" to 0xFFF0F7F4,
+        "Areia Quente" to 0xFFFAF6F0,
+        "Lavanda Claro" to 0xFFF5F3FF,
+        "Céu Polar" to 0xFFEFF6FF,
+        "Rosé Cristal" to 0xFFFFF1F2
     )
 
+    // Paleta de cartões/superfícies incluindo tons escuros e neutros sofisticados
     val cardSwatches: List<Pair<String, Long>> = listOf(
+        "Preto AMOLED" to 0xFF000000,
+        "Ônix AMOLED" to 0xFF0D0D0D,
+        "Carvão Card" to 0xFF141518,
+        "Grafite Suave" to 0xFF1C1E24,
+        "Ardósia Escura" to 0xFF232730,
+        "Verde Petróleo" to 0xFF0D2628,
+        "Floresta Escura" to 0xFF132620,
+        "Marinho Card" to 0xFF111A2E,
+        "Rubi Noturno" to 0xFF1F1417,
+        "Vinho Escuro" to 0xFF23172B,
+        "Cacau Escuro" to 0xFF241B17,
         "Branco Puro" to 0xFFFFFFFF,
-        "Creme Marfim" to 0xFFFFFCF7,
+        "Marfim Clean" to 0xFFFAF8F5,
         "Menta Cristal" to 0xFFE8F5EE,
-        "Lavanda Névoa" to 0xFFEEEAF9,
-        "Azul Gelo" to 0xFFE6F3F8,
-        "Pêssego Suave" to 0xFFFDECEF,
-        "Verde Noturno" to 0xFF132620,
-        "Ardósia Azul" to 0xFF161D2F,
-        "Grafite Escuro" to 0xFF202124,
-        "Vinho Escuro" to 0xFF281A33,
-        "Cacau Escuro" to 0xFF2A1E19
+        "Lavanda Névoa" to 0xFFEDE9FE,
+        "Azul Gelo" to 0xFFE0F2FE,
+        "Rosé Suave" to 0xFFFFE4E6
     )
 
     val textSwatches: List<Pair<String, Long>> = listOf(
-        "Floresta Escura" to 0xFF10221A,
-        "Carvão Puro" to 0xFF18181B,
-        "Cacau Intenso" to 0xFF2D1A12,
-        "Marinho Profundo" to 0xFF0E2431,
-        "Índigo Escuro" to 0xFF1F1833,
         "Branco Neve" to 0xFFFFFFFF,
-        "Menta Luminoso" to 0xFFE9F5F0,
-        "Creme Claro" to 0xFFFAF3E8,
-        "Dourado Claro" to 0xFFFFE7AD
+        "Gelo Luminoso" to 0xFFF8FAFC,
+        "Menta Claro" to 0xFFECFDF5,
+        "Creme Suave" to 0xFFFEF3C7,
+        "Rosa Claro" to 0xFFFFE4E6,
+        "Azul Escuro Clean" to 0xFF0F172A,
+        "Carvão Intenso" to 0xFF18181B,
+        "Floresta Profunda" to 0xFF0F291E,
+        "Marinho Intenso" to 0xFF0C192C,
+        "Cacau Forte" to 0xFF271812
     )
 
-    val primaryAndAccentSwatches: List<Pair<String, Long>> = listOf(
-        "Esmeralda" to 0xFF0B6E4F,
-        "Menta Vivo" to 0xFF10B981,
-        "Dourado Real" to 0xFFD4AF37,
-        "Terracota" to 0xFFC85A32,
-        "Âmbar Solar" to 0xFFE09F3E,
-        "Lavanda Real" to 0xFF6C4AB6,
-        "Violeta Neon" to 0xFF8B5CF6,
-        "Oceano" to 0xFF0077B6,
-        "Turquesa" to 0xFF06B6D4,
-        "Rosé Afeto" to 0xFFD84B72,
-        "Coral Vibrante" to 0xFFE15554,
-        "Café Torrado" to 0xFF7F5539
-    )
+    val primaryAndAccentSwatches: List<Pair<String, Long>> = structuredAppColors
+
+    val fonts: List<FontChoiceInfo>
+        get() = fontChoices
+
+    fun presetsForMode(mode: String): List<ThemePresetInfo> {
+        val target = when (mode.uppercase()) {
+            "DARK" -> "DARK"
+            "AMOLED" -> "AMOLED"
+            else -> "LIGHT"
+        }
+        return presets.filter { it.targetMode.equals(target, ignoreCase = true) }
+    }
+
+    fun backgroundSwatchesForMode(mode: String): List<Pair<String, Long>> = backgroundSwatches
+
+    fun cardSwatchesForMode(mode: String): List<Pair<String, Long>> = cardSwatches
+
+    fun textSwatchesForMode(mode: String): List<Pair<String, Long>> = textSwatches
 }
 
 class CustomizationRepository(context: Context) {
@@ -452,6 +724,82 @@ class CustomizationRepository(context: Context) {
 
     private val _configFlow = MutableStateFlow(loadFromPrefs())
     val configFlow: StateFlow<AppCustomizationConfig> = _configFlow.asStateFlow()
+
+    private fun scopedProfileKey(uid: String, mode: String, field: String): String {
+        val cleanUid = uid.trim().ifBlank { "default" }
+        return "mode_profile_${cleanUid}_${mode.uppercase()}_$field"
+    }
+
+    private fun readModeProfileFromPrefs(uid: String, mode: String): ModeThemeProfile {
+        val normMode = when (mode.uppercase()) {
+            "DARK" -> "DARK"
+            "AMOLED" -> "AMOLED"
+            else -> "LIGHT"
+        }
+        val def = ModeThemeProfile.defaultForMode(normMode)
+        fun getLong(field: String, fallback: Long): Long {
+            val k = scopedProfileKey(uid, normMode, field)
+            if (prefs.contains(k)) return prefs.getLong(k, fallback)
+            val fallbackGlobal = scopedProfileKey("default", normMode, field)
+            if (prefs.contains(fallbackGlobal)) return prefs.getLong(fallbackGlobal, fallback)
+            return fallback
+        }
+        fun getStr(field: String, fallback: String): String {
+            val k = scopedProfileKey(uid, normMode, field)
+            if (prefs.contains(k)) return prefs.getString(k, fallback) ?: fallback
+            val fallbackGlobal = scopedProfileKey("default", normMode, field)
+            if (prefs.contains(fallbackGlobal)) return prefs.getString(fallbackGlobal, fallback) ?: fallback
+            return fallback
+        }
+        fun getInt(field: String, fallback: Int): Int {
+            val k = scopedProfileKey(uid, normMode, field)
+            if (prefs.contains(k)) return prefs.getInt(k, fallback)
+            val fallbackGlobal = scopedProfileKey("default", normMode, field)
+            if (prefs.contains(fallbackGlobal)) return prefs.getInt(fallbackGlobal, fallback)
+            return fallback
+        }
+        return ModeThemeProfile(
+            mode = normMode,
+            presetId = getStr("presetId", def.presetId),
+            backgroundHex = getLong("backgroundHex", def.backgroundHex),
+            cardHex = getLong("cardHex", def.cardHex),
+            textHex = getLong("textHex", def.textHex),
+            hubColorHex = getLong("hubColorHex", def.hubColorHex),
+            agendaColorHex = getLong("agendaColorHex", def.agendaColorHex),
+            healthColorHex = getLong("healthColorHex", def.healthColorHex),
+            diaryColorHex = getLong("diaryColorHex", def.diaryColorHex),
+            financeColorHex = getLong("financeColorHex", def.financeColorHex),
+            organicVisualStyle = getStr("organicVisualStyle", def.organicVisualStyle),
+            cardCornerRadiusDp = getInt("cardCornerRadiusDp", def.cardCornerRadiusDp).coerceIn(10, 36),
+            fontFamilyId = getStr("fontFamilyId", def.fontFamilyId)
+        )
+    }
+
+    private fun writeModeProfileToEditor(
+        editor: android.content.SharedPreferences.Editor,
+        uid: String,
+        profile: ModeThemeProfile
+    ) {
+        val normMode = profile.mode.uppercase()
+        val targets = buildList {
+            add("default")
+            if (uid.isNotBlank()) add(uid.trim())
+        }.distinct()
+        targets.forEach { targetUid ->
+            editor.putString(scopedProfileKey(targetUid, normMode, "presetId"), profile.presetId)
+            editor.putLong(scopedProfileKey(targetUid, normMode, "backgroundHex"), profile.backgroundHex)
+            editor.putLong(scopedProfileKey(targetUid, normMode, "cardHex"), profile.cardHex)
+            editor.putLong(scopedProfileKey(targetUid, normMode, "textHex"), profile.textHex)
+            editor.putLong(scopedProfileKey(targetUid, normMode, "hubColorHex"), profile.hubColorHex)
+            editor.putLong(scopedProfileKey(targetUid, normMode, "agendaColorHex"), profile.agendaColorHex)
+            editor.putLong(scopedProfileKey(targetUid, normMode, "healthColorHex"), profile.healthColorHex)
+            editor.putLong(scopedProfileKey(targetUid, normMode, "diaryColorHex"), profile.diaryColorHex)
+            editor.putLong(scopedProfileKey(targetUid, normMode, "financeColorHex"), profile.financeColorHex)
+            editor.putString(scopedProfileKey(targetUid, normMode, "organicVisualStyle"), profile.organicVisualStyle)
+            editor.putInt(scopedProfileKey(targetUid, normMode, "cardCornerRadiusDp"), profile.cardCornerRadiusDp)
+            editor.putString(scopedProfileKey(targetUid, normMode, "fontFamilyId"), profile.fontFamilyId)
+        }
+    }
 
     private fun loadFromPrefs(): AppCustomizationConfig {
         val defaultTaskUri = try {
@@ -465,9 +813,22 @@ class CustomizationRepository(context: Context) {
             ""
         }
 
-        val presetId = prefs.getString(KEY_PRESET_ID, "EMERALD_GOLD") ?: "EMERALD_GOLD"
-        val preset = CustomizationCatalog.presets.firstOrNull { it.id == presetId }
-            ?: CustomizationCatalog.presets.first()
+        val activeMemberUid = (prefs.getString(KEY_ACTIVE_MEMBER_UID, "") ?: "").trim()
+        val savedThemeMode = if (activeMemberUid.isNotBlank() && prefs.contains("${KEY_THEME_MODE}_$activeMemberUid")) {
+            prefs.getString("${KEY_THEME_MODE}_$activeMemberUid", "SYSTEM") ?: "SYSTEM"
+        } else {
+            prefs.getString(KEY_THEME_MODE, "SYSTEM") ?: "SYSTEM"
+        }
+
+        val lightProf = readModeProfileFromPrefs(activeMemberUid, "LIGHT")
+        val darkProf = readModeProfileFromPrefs(activeMemberUid, "DARK")
+        val amoledProf = readModeProfileFromPrefs(activeMemberUid, "AMOLED")
+
+        val activeProf = when (savedThemeMode.uppercase()) {
+            "DARK" -> darkProf
+            "AMOLED" -> amoledProf
+            else -> lightProf
+        }
 
         val savedOrderRaw = prefs.getString(KEY_HUB_WIDGET_ORDER, null)
         val parsedOrder = savedOrderRaw
@@ -486,14 +847,24 @@ class CustomizationRepository(context: Context) {
                 .map { it.trim() }
                 .filter { it in HubWidgetIds.defaultOrder }
                 .toMutableSet()
-            if (savedOrderRaw != null && !savedOrderRaw.contains(HubWidgetIds.HEALTH_SUMMARY)) {
-                baseSet.add(HubWidgetIds.HEALTH_SUMMARY)
+            // Garantir que os novos cards separados apareçam ativos por padrão na migração
+            if (savedOrderRaw != null && !savedOrderRaw.contains(HubWidgetIds.WATER_TRACKER)) {
+                baseSet.add(HubWidgetIds.WATER_TRACKER)
             }
-            if (savedOrderRaw != null && !savedOrderRaw.contains(HubWidgetIds.ACHIEVEMENTS_MEDALS)) {
-                baseSet.add(HubWidgetIds.ACHIEVEMENTS_MEDALS)
+            if (savedOrderRaw != null && !savedOrderRaw.contains(HubWidgetIds.SHOPPING_LIST)) {
+                baseSet.add(HubWidgetIds.SHOPPING_LIST)
             }
-            baseSet
+            if (savedOrderRaw != null && !savedOrderRaw.contains(HubWidgetIds.MURAL_NOTES)) {
+                baseSet.add(HubWidgetIds.MURAL_NOTES)
+            }
+            baseSet.ifEmpty { HubWidgetIds.defaultOrder.toSet() }
         }
+
+        val expandedCardsSet = (prefs.getString(KEY_HUB_EXPANDED_CARDS, "") ?: "")
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toSet()
 
         val savedPhotoPath = prefs.getString(KEY_PROFILE_PHOTO_PATH, "") ?: ""
         val validPhotoPath = if (savedPhotoPath.isNotBlank() && File(savedPhotoPath).exists()) {
@@ -516,28 +887,6 @@ class CustomizationRepository(context: Context) {
 
         val dailyStatesMap = deserializeDailyStates(prefs.getString(KEY_DAILY_STATES_JSON, null))
 
-        val savedStyle = prefs.getString(KEY_ORGANIC_VISUAL_STYLE, OrganicVisualStyle.ORGANICO_FLUIDO)
-            ?: OrganicVisualStyle.ORGANICO_FLUIDO
-        val defaultRadiusForStyle = when (savedStyle) {
-            OrganicVisualStyle.ORGANICO_FLUIDO -> 24
-            OrganicVisualStyle.TRANSLUCIDO_GLASS -> 20
-            OrganicVisualStyle.MINIMALISTA_ACOLHEDOR -> 10
-            else -> 24
-        }
-        val legacyBg = prefs.getLong(KEY_BG_HEX, preset.backgroundHex)
-        val cleanBg = if (!preset.isDark && legacyBg in listOf(0xFFF2F7F4L, 0xFFFDF6F0L, 0xFFF6F4FBL, 0xFFF0F7FAL, 0xFFFFF5F7L)) {
-            0xFFF6F7FBL
-        } else {
-            legacyBg
-        }
-        val legacyText = prefs.getLong(KEY_TEXT_HEX, preset.textHex)
-        val cleanText = if (!preset.isDark && legacyText in listOf(0xFF10221AL, 0xFF2D1A12L, 0xFF1F1833L, 0xFF0E2431L, 0xFF33151EL)) {
-            0xFF0F172AL
-        } else {
-            legacyText
-        }
-
-        val activeMemberUid = (prefs.getString(KEY_ACTIVE_MEMBER_UID, "") ?: "").trim()
         fun readMemberBool(baseKey: String, defaultVal: Boolean): Boolean {
             if (activeMemberUid.isNotBlank()) {
                 val scopedKey = "${baseKey}_$activeMemberUid"
@@ -549,21 +898,24 @@ class CustomizationRepository(context: Context) {
         }
 
         return AppCustomizationConfig(
-            presetId = presetId,
+            presetId = activeProf.presetId,
             useCustomColors = prefs.getBoolean(KEY_USE_CUSTOM_COLORS, false),
-            backgroundHex = cleanBg,
-            cardHex = prefs.getLong(KEY_CARD_HEX, preset.cardHex),
-            textHex = cleanText,
-            primaryHex = prefs.getLong(KEY_PRIMARY_HEX, preset.primaryHex),
-            accentHex = prefs.getLong(KEY_ACCENT_HEX, preset.accentHex),
-            fontFamilyId = prefs.getString(KEY_FONT_ID, "NUNITO") ?: "NUNITO",
-            cardCornerRadiusDp = defaultRadiusForStyle,
-            organicVisualStyle = savedStyle,
-            hubColorHex = prefs.getLong(KEY_HUB_COLOR_HEX, preset.hubColorHex),
-            agendaColorHex = prefs.getLong(KEY_AGENDA_COLOR_HEX, prefs.getLong(KEY_PROFILE_COLOR_HEX, preset.agendaColorHex)),
-            healthColorHex = prefs.getLong(KEY_HEALTH_COLOR_HEX, preset.healthColorHex),
-            diaryColorHex = prefs.getLong(KEY_DIARY_COLOR_HEX, preset.diaryColorHex),
-            financeColorHex = prefs.getLong(KEY_FINANCE_COLOR_HEX, preset.financeColorHex),
+            backgroundHex = activeProf.backgroundHex,
+            cardHex = activeProf.cardHex,
+            textHex = activeProf.textHex,
+            primaryHex = activeProf.hubColorHex,
+            accentHex = activeProf.agendaColorHex,
+            fontFamilyId = activeProf.fontFamilyId,
+            cardCornerRadiusDp = activeProf.cardCornerRadiusDp,
+            organicVisualStyle = activeProf.organicVisualStyle,
+            hubColorHex = activeProf.hubColorHex,
+            agendaColorHex = activeProf.agendaColorHex,
+            healthColorHex = activeProf.healthColorHex,
+            diaryColorHex = activeProf.diaryColorHex,
+            financeColorHex = activeProf.financeColorHex,
+            lightProfile = lightProf,
+            darkProfile = darkProf,
+            amoledProfile = amoledProf,
             taskAlarmSoundUri = prefs.getString(KEY_TASK_SOUND_URI, defaultTaskUri) ?: defaultTaskUri,
             taskAlarmSoundTitle = prefs.getString(KEY_TASK_SOUND_TITLE, "Alarme Padrão do Sistema")
                 ?: "Alarme Padrão do Sistema",
@@ -578,15 +930,17 @@ class CustomizationRepository(context: Context) {
                     savedName.equals("VO", ignoreCase = true)
                 ) "" else savedName
             },
-            profileColorHex = prefs.getLong(KEY_PROFILE_COLOR_HEX, prefs.getLong(KEY_AGENDA_COLOR_HEX, 0xFFE88378)),
+            profileColorHex = prefs.getLong(KEY_PROFILE_COLOR_HEX, activeProf.agendaColorHex),
             profilePhotoPath = validPhotoPath,
             profileAvatarBase64 = prefs.getString(KEY_PROFILE_AVATAR_BASE64, "") ?: "",
             profilePhotoVersion = prefs.getLong(KEY_PROFILE_PHOTO_VERSION, 0L),
-            themeMode = prefs.getString(KEY_THEME_MODE, "SYSTEM") ?: "SYSTEM",
+            themeMode = savedThemeMode,
             agendaLayoutMode = prefs.getString(KEY_AGENDA_LAYOUT_MODE, AgendaLayoutMode.COMPLETO)
                 ?: AgendaLayoutMode.COMPLETO,
             hubWidgetOrder = completeOrder,
             enabledHubWidgets = enabledSet,
+            hubExpandedCards = expandedCardsSet,
+            hubBusyDayFocusMode = prefs.getBoolean(KEY_HUB_BUSY_DAY_FOCUS, false),
             hasCompletedModularOnboarding = prefs.getBoolean(KEY_HAS_COMPLETED_ONBOARDING, false),
             routineRhythm = prefs.getString(KEY_ROUTINE_RHYTHM, RoutineRhythm.ELASTICA) ?: RoutineRhythm.ELASTICA,
             fixedWakeTime = prefs.getString(KEY_FIXED_WAKE_TIME, "07:00") ?: "07:00",
@@ -665,7 +1019,32 @@ class CustomizationRepository(context: Context) {
         }
     }
 
-    private fun saveAndEmit(updated: AppCustomizationConfig) {
+    private fun syncTopLevelFieldsFromActiveMode(config: AppCustomizationConfig): AppCustomizationConfig {
+        val activeProf = when (config.themeMode.uppercase()) {
+            "DARK" -> config.darkProfile
+            "AMOLED" -> config.amoledProfile
+            else -> config.lightProfile
+        }
+        return config.copy(
+            presetId = activeProf.presetId,
+            backgroundHex = activeProf.backgroundHex,
+            cardHex = activeProf.cardHex,
+            textHex = activeProf.textHex,
+            primaryHex = activeProf.hubColorHex,
+            accentHex = activeProf.agendaColorHex,
+            hubColorHex = activeProf.hubColorHex,
+            agendaColorHex = activeProf.agendaColorHex,
+            healthColorHex = activeProf.healthColorHex,
+            diaryColorHex = activeProf.diaryColorHex,
+            financeColorHex = activeProf.financeColorHex,
+            organicVisualStyle = activeProf.organicVisualStyle,
+            cardCornerRadiusDp = activeProf.cardCornerRadiusDp,
+            fontFamilyId = activeProf.fontFamilyId
+        )
+    }
+
+    private fun saveAndEmit(rawUpdated: AppCustomizationConfig) {
+        val updated = syncTopLevelFieldsFromActiveMode(rawUpdated)
         val activeUid = updated.activeMemberUserId.trim()
         val editor = prefs.edit()
             .putString(KEY_PRESET_ID, updated.presetId)
@@ -698,6 +1077,8 @@ class CustomizationRepository(context: Context) {
             .putString(KEY_AGENDA_LAYOUT_MODE, updated.agendaLayoutMode)
             .putString(KEY_HUB_WIDGET_ORDER, updated.hubWidgetOrder.joinToString(","))
             .putString(KEY_HUB_ENABLED_WIDGETS, updated.enabledHubWidgets.joinToString(","))
+            .putString(KEY_HUB_EXPANDED_CARDS, updated.hubExpandedCards.joinToString(","))
+            .putBoolean(KEY_HUB_BUSY_DAY_FOCUS, updated.hubBusyDayFocusMode)
             .putBoolean(KEY_HAS_COMPLETED_ONBOARDING, updated.hasCompletedModularOnboarding)
             .putString(KEY_ROUTINE_RHYTHM, updated.routineRhythm)
             .putString(KEY_FIXED_WAKE_TIME, updated.fixedWakeTime)
@@ -730,8 +1111,13 @@ class CustomizationRepository(context: Context) {
             .putInt(KEY_MORNING_SUMMARY_MINUTE, updated.morningSummaryMinute)
             .putBoolean(KEY_FINANCE_PRIVACY_HIDE_VALUES, updated.financePrivacyHideValues)
 
+        writeModeProfileToEditor(editor, activeUid, updated.lightProfile)
+        writeModeProfileToEditor(editor, activeUid, updated.darkProfile)
+        writeModeProfileToEditor(editor, activeUid, updated.amoledProfile)
+
         if (activeUid.isNotBlank()) {
             editor
+                .putString("${KEY_THEME_MODE}_$activeUid", updated.themeMode)
                 .putBoolean("${KEY_PREGNANCY_ENABLED}_$activeUid", updated.pregnancyEnabled)
                 .putBoolean("${KEY_DIABETES_ENABLED}_$activeUid", updated.diabetesEnabled)
                 .putBoolean("${KEY_BP_ENABLED}_$activeUid", updated.bloodPressureEnabled)
@@ -742,6 +1128,196 @@ class CustomizationRepository(context: Context) {
         OmniBackupAndMigrationManager.setWidgetFinanceBalanceHidden(appContext, updated.financePrivacyHideValues)
         _configFlow.value = updated
         com.example.widget.OmniHomeWidgetProvider.requestUpdate(appContext)
+    }
+
+    fun setHubCardExpanded(cardKey: String, expanded: Boolean) {
+        val current = _configFlow.value
+        val nextSet = current.hubExpandedCards.toMutableSet()
+        if (expanded) nextSet.add(cardKey) else nextSet.remove(cardKey)
+        if (nextSet == current.hubExpandedCards) return
+        saveAndEmit(current.copy(hubExpandedCards = nextSet))
+    }
+
+    fun toggleHubBusyDayFocusMode(): Boolean {
+        val current = _configFlow.value
+        val next = !current.hubBusyDayFocusMode
+        saveAndEmit(current.copy(hubBusyDayFocusMode = next))
+        return next
+    }
+
+    fun updateModeProfile(
+        targetMode: String,
+        transform: (ModeThemeProfile) -> ModeThemeProfile
+    ) {
+        val current = _configFlow.value
+        val normMode = when (targetMode.uppercase()) {
+            "DARK" -> "DARK"
+            "AMOLED" -> "AMOLED"
+            else -> "LIGHT"
+        }
+        val updatedConfig = when (normMode) {
+            "DARK" -> current.copy(darkProfile = transform(current.darkProfile).copy(mode = "DARK"))
+            "AMOLED" -> current.copy(amoledProfile = transform(current.amoledProfile).copy(mode = "AMOLED"))
+            else -> current.copy(lightProfile = transform(current.lightProfile).copy(mode = "LIGHT"))
+        }
+        saveAndEmit(updatedConfig)
+    }
+
+    fun resetModeProfileToDefault(targetMode: String) {
+        val normMode = when (targetMode.uppercase()) {
+            "DARK" -> "DARK"
+            "AMOLED" -> "AMOLED"
+            else -> "LIGHT"
+        }
+        updateModeProfile(normMode) { ModeThemeProfile.defaultForMode(normMode) }
+    }
+
+    fun applyPresetToMode(targetMode: String, preset: ThemePresetInfo) {
+        val normMode = when (targetMode.uppercase()) {
+            "DARK" -> "DARK"
+            "AMOLED" -> "AMOLED"
+            else -> "LIGHT"
+        }
+        updateModeProfile(normMode) { existing ->
+            existing.copy(
+                presetId = preset.id,
+                backgroundHex = preset.backgroundHex,
+                cardHex = preset.cardHex,
+                textHex = preset.textHex,
+                hubColorHex = preset.hubColorHex,
+                agendaColorHex = preset.agendaColorHex,
+                healthColorHex = preset.healthColorHex,
+                diaryColorHex = preset.diaryColorHex,
+                financeColorHex = preset.financeColorHex
+            )
+        }
+    }
+
+    fun applyModePreset(mode: String, profile: ModeThemeProfile) {
+        updateModeProfile(mode) { existing ->
+            existing.copy(
+                presetId = profile.presetId,
+                backgroundHex = profile.backgroundHex,
+                cardHex = profile.cardHex,
+                textHex = profile.textHex,
+                hubColorHex = profile.hubColorHex,
+                agendaColorHex = profile.agendaColorHex,
+                healthColorHex = profile.healthColorHex,
+                diaryColorHex = profile.diaryColorHex,
+                financeColorHex = profile.financeColorHex
+            )
+        }
+    }
+
+    fun updateModeBackgroundHex(mode: String, backgroundHex: Long) {
+        updateModeProfile(mode) { it.copy(backgroundHex = backgroundHex) }
+    }
+
+    fun updateModeCardHex(mode: String, cardHex: Long) {
+        updateModeProfile(mode) { it.copy(cardHex = cardHex) }
+    }
+
+    fun updateModeTextHex(mode: String, textHex: Long) {
+        updateModeProfile(mode) { it.copy(textHex = textHex) }
+    }
+
+    fun updateModeModuleColor(
+        mode: String,
+        hubColorHex: Long? = null,
+        agendaColorHex: Long? = null,
+        healthColorHex: Long? = null,
+        diaryColorHex: Long? = null,
+        financeColorHex: Long? = null,
+        primaryColorHex: Long? = null
+    ) {
+        updateModeProfile(mode) { existing ->
+            existing.copy(
+                hubColorHex = hubColorHex ?: primaryColorHex ?: existing.hubColorHex,
+                agendaColorHex = agendaColorHex ?: existing.agendaColorHex,
+                healthColorHex = healthColorHex ?: existing.healthColorHex,
+                diaryColorHex = diaryColorHex ?: existing.diaryColorHex,
+                financeColorHex = financeColorHex ?: existing.financeColorHex
+            )
+        }
+    }
+
+    fun updateModeAllModuleColors(mode: String, colorHex: Long) {
+        updateModeProfile(mode) { existing ->
+            existing.copy(
+                hubColorHex = colorHex,
+                agendaColorHex = colorHex,
+                healthColorHex = colorHex,
+                diaryColorHex = colorHex,
+                financeColorHex = colorHex
+            )
+        }
+    }
+
+    fun updateModeVisualStyleAndRadius(
+        mode: String,
+        visualStyle: String? = null,
+        cornerRadiusDp: Int? = null
+    ) {
+        updateModeProfile(mode) { existing ->
+            existing.copy(
+                organicVisualStyle = visualStyle ?: existing.organicVisualStyle,
+                cardCornerRadiusDp = (cornerRadiusDp ?: existing.cardCornerRadiusDp).coerceIn(10, 36)
+            )
+        }
+    }
+
+    fun updateModeFontFamily(mode: String, fontFamilyId: String) {
+        updateModeProfile(mode) { it.copy(fontFamilyId = fontFamilyId) }
+    }
+
+    fun currentMemberThemeProfilesPayload(): Map<String, Any> {
+        val c = _configFlow.value
+        return mapOf(
+            "themeMode" to c.themeMode,
+            "LIGHT" to c.lightProfile.toMap(),
+            "DARK" to c.darkProfile.toMap(),
+            "AMOLED" to c.amoledProfile.toMap(),
+            "updatedAtEpochMs" to System.currentTimeMillis()
+        )
+    }
+
+    fun syncMemberThemeProfilesFromCloud(
+        userId: String,
+        remoteData: Map<*, *>?
+    ) {
+        val cleanUid = userId.trim()
+        if (cleanUid.isBlank() || remoteData == null) return
+        val current = _configFlow.value
+        val remoteLight = (remoteData["LIGHT"] as? Map<*, *>)?.let { ModeThemeProfile.fromMap("LIGHT", it) }
+        val remoteDark = (remoteData["DARK"] as? Map<*, *>)?.let { ModeThemeProfile.fromMap("DARK", it) }
+        val remoteAmoled = (remoteData["AMOLED"] as? Map<*, *>)?.let { ModeThemeProfile.fromMap("AMOLED", it) }
+        val remoteMode = (remoteData["themeMode"] as? String)?.uppercase()?.takeIf {
+            it in setOf("LIGHT", "DARK", "AMOLED", "SYSTEM")
+        }
+
+        val nextLight = remoteLight ?: current.lightProfile
+        val nextDark = remoteDark ?: current.darkProfile
+        val nextAmoled = remoteAmoled ?: current.amoledProfile
+        val nextMode = remoteMode ?: current.themeMode
+
+        if (current.activeMemberUserId == cleanUid &&
+            current.lightProfile == nextLight &&
+            current.darkProfile == nextDark &&
+            current.amoledProfile == nextAmoled &&
+            current.themeMode == nextMode
+        ) {
+            return
+        }
+
+        saveAndEmit(
+            current.copy(
+                activeMemberUserId = cleanUid,
+                themeMode = nextMode,
+                lightProfile = nextLight,
+                darkProfile = nextDark,
+                amoledProfile = nextAmoled
+            )
+        )
     }
 
     fun toggleFinancePrivacyHideValues(): Boolean {
@@ -791,7 +1367,7 @@ class CustomizationRepository(context: Context) {
         saveAndEmit(current.copy(agendaLayoutMode = valid))
     }
 
-    fun updateOrganicVisualStyle(style: String) {
+    fun updateOrganicVisualStyle(style: String, targetMode: String = _configFlow.value.themeMode) {
         val valid = when (style) {
             OrganicVisualStyle.ORGANICO_FLUIDO,
             OrganicVisualStyle.TRANSLUCIDO_GLASS,
@@ -804,43 +1380,45 @@ class CustomizationRepository(context: Context) {
             OrganicVisualStyle.MINIMALISTA_ACOLHEDOR -> 10
             else -> 24
         }
-        val current = _configFlow.value
-        saveAndEmit(
-            current.copy(
-                organicVisualStyle = valid,
-                cardCornerRadiusDp = radius
-            )
-        )
+        val resolvedTarget = if (targetMode.uppercase() in setOf("LIGHT", "DARK", "AMOLED")) {
+            targetMode.uppercase()
+        } else {
+            "LIGHT"
+        }
+        updateModeProfile(resolvedTarget) {
+            it.copy(organicVisualStyle = valid, cardCornerRadiusDp = radius)
+        }
     }
 
-    fun updateModuleColor(moduleId: String, colorHex: Long) {
-        val current = _configFlow.value
-        val updated = when (moduleId) {
-            AppModuleId.HUB -> current.copy(hubColorHex = colorHex, primaryHex = colorHex)
-            AppModuleId.AGENDA -> current.copy(agendaColorHex = colorHex, profileColorHex = colorHex)
-            AppModuleId.HEALTH -> current.copy(healthColorHex = colorHex)
-            AppModuleId.DIARY -> current.copy(diaryColorHex = colorHex)
-            AppModuleId.FINANCE -> current.copy(financeColorHex = colorHex)
-            else -> current.copy(primaryHex = colorHex, profileColorHex = colorHex)
+    fun updateModuleColor(moduleId: String, colorHex: Long, targetMode: String = _configFlow.value.themeMode) {
+        val resolvedTarget = if (targetMode.uppercase() in setOf("LIGHT", "DARK", "AMOLED")) {
+            targetMode.uppercase()
+        } else {
+            "LIGHT"
         }
-        saveAndEmit(updated)
+        updateModeProfile(resolvedTarget) { prof ->
+            when (moduleId) {
+                AppModuleId.HUB -> prof.copy(hubColorHex = colorHex)
+                AppModuleId.AGENDA -> prof.copy(agendaColorHex = colorHex)
+                AppModuleId.HEALTH -> prof.copy(healthColorHex = colorHex)
+                AppModuleId.DIARY -> prof.copy(diaryColorHex = colorHex)
+                AppModuleId.FINANCE -> prof.copy(financeColorHex = colorHex)
+                else -> prof.copy(hubColorHex = colorHex)
+            }
+        }
     }
 
     fun updateStructuredAppColor(colorHex: Long) {
         val current = _configFlow.value
-        saveAndEmit(
-            current.copy(
-                useCustomColors = true,
-                primaryHex = colorHex,
-                agendaColorHex = colorHex,
-                profileColorHex = colorHex
-            )
-        )
+        val resolvedTarget = if (current.themeMode.uppercase() in setOf("LIGHT", "DARK", "AMOLED")) {
+            current.themeMode.uppercase()
+        } else {
+            "LIGHT"
+        }
+        updateModeProfile(resolvedTarget) {
+            it.copy(hubColorHex = colorHex, agendaColorHex = colorHex)
+        }
     }
-
-    // =========================================================================
-    // PASSO 1: MÉTODOS DE PERFIL MODULAR E ESTADO DIÁRIO (daily_state)
-    // =========================================================================
 
     fun completeModularOnboarding() {
         val current = _configFlow.value
@@ -920,10 +1498,6 @@ class CustomizationRepository(context: Context) {
         )
     }
 
-    /**
-     * Sincroniza dados compartilhados da gestação (DPP, modo do comparador, nome e sexo do bebê)
-     * vindos da nuvem SEM alterar o switch individual pregnancyEnabled deste membro.
-     */
     fun syncSharedPregnancyDetailsFromCloud(
         dppDate: String,
         comparisonMode: String,
@@ -962,10 +1536,6 @@ class CustomizationRepository(context: Context) {
         saveAndEmit(current.copy(geminiApiKey = cleanKey))
     }
 
-    /**
-     * Vincula os switches de Módulos de Saúde ao UID do membro autenticado (ex.: Marcus vs Nathalia),
-     * garantindo que desativar Gestação ou Glicemia em um celular jamais desative no outro.
-     */
     fun bindActiveMemberAndSyncHealthSettings(
         userId: String,
         remoteMemberSettings: Map<String, Boolean>? = null
@@ -1007,11 +1577,24 @@ class CustomizationRepository(context: Context) {
             else -> current.chronicPainFatigueEnabled
         }
 
+        val memberLight = readModeProfileFromPrefs(cleanUid, "LIGHT")
+        val memberDark = readModeProfileFromPrefs(cleanUid, "DARK")
+        val memberAmoled = readModeProfileFromPrefs(cleanUid, "AMOLED")
+        val memberThemeMode = if (prefs.contains("${KEY_THEME_MODE}_$cleanUid")) {
+            prefs.getString("${KEY_THEME_MODE}_$cleanUid", current.themeMode) ?: current.themeMode
+        } else {
+            current.themeMode
+        }
+
         if (current.activeMemberUserId == cleanUid &&
             current.pregnancyEnabled == nextPregnancy &&
             current.diabetesEnabled == nextDiabetes &&
             current.bloodPressureEnabled == nextBp &&
-            current.chronicPainFatigueEnabled == nextPain
+            current.chronicPainFatigueEnabled == nextPain &&
+            current.lightProfile == memberLight &&
+            current.darkProfile == memberDark &&
+            current.amoledProfile == memberAmoled &&
+            current.themeMode == memberThemeMode
         ) {
             return
         }
@@ -1022,7 +1605,11 @@ class CustomizationRepository(context: Context) {
                 pregnancyEnabled = nextPregnancy,
                 diabetesEnabled = nextDiabetes,
                 bloodPressureEnabled = nextBp,
-                chronicPainFatigueEnabled = nextPain
+                chronicPainFatigueEnabled = nextPain,
+                themeMode = memberThemeMode,
+                lightProfile = memberLight,
+                darkProfile = memberDark,
+                amoledProfile = memberAmoled
             )
         )
     }
@@ -1103,9 +1690,6 @@ class CustomizationRepository(context: Context) {
         )
     }
 
-    /**
-     * Registra a hora exata (woke_up_at) no daily_state da data YYYY-MM-DD quando o usuário clica em "Acordei".
-     */
     fun recordWokeUp(dateIso: String, wokeUpTimeHHmm: String = DateCalendarUtils.currentTimeHHmm()) {
         val current = _configFlow.value
         val existing = current.dailyStateFor(dateIso)
@@ -1136,10 +1720,6 @@ class CustomizationRepository(context: Context) {
         saveAndEmit(current.copy(dailyStatesByDate = updatedMap))
     }
 
-    /**
-     * Ativa ou desativa o "Modo Dia Difícil" no daily_state da data YYYY-MM-DD,
-     * congelando o contador de sequência (streak) sem penalidade.
-     */
     fun toggleHardDayMode(dateIso: String): Boolean {
         val current = _configFlow.value
         val existing = current.dailyStateFor(dateIso)
@@ -1198,11 +1778,6 @@ class CustomizationRepository(context: Context) {
         )
     }
 
-    /**
-     * Comprime a foto selecionada da galeria corrigindo a rotação EXIF,
-     * redimensionando para no máximo 400x400px e comprimindo em JPEG (qualidade 75%),
-     * gerando uma string Base64 leve (100% compatível com o plano Spark do Firestore, sem Storage).
-     */
     fun saveProfilePhotoFromUri(sourceUri: Uri): Boolean {
         return try {
             val tempExifFile = File(appContext.cacheDir, "avatar_exif_tmp.jpg")
@@ -1225,7 +1800,6 @@ class CustomizationRepository(context: Context) {
                 0f
             }
 
-            // First decode bounds to avoid OOM on high-res photos
             val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(tempExifFile.absolutePath, boundsOptions)
             var sampleSize = 1
@@ -1305,7 +1879,6 @@ class CustomizationRepository(context: Context) {
         if (enabled) {
             updatedSet.add(widgetId)
         } else if (updatedSet.size > 1) {
-            // Keep at least 1 widget active on the Hub
             updatedSet.remove(widgetId)
         }
         saveAndEmit(current.copy(enabledHubWidgets = updatedSet))
@@ -1333,25 +1906,13 @@ class CustomizationRepository(context: Context) {
         )
     }
 
-    fun applyThemePreset(preset: ThemePresetInfo) {
-        val current = _configFlow.value
-        saveAndEmit(
-            current.copy(
-                presetId = preset.id,
-                useCustomColors = false,
-                backgroundHex = preset.backgroundHex,
-                cardHex = preset.cardHex,
-                textHex = preset.textHex,
-                primaryHex = preset.primaryHex,
-                accentHex = preset.accentHex,
-                hubColorHex = preset.hubColorHex,
-                agendaColorHex = preset.agendaColorHex,
-                healthColorHex = preset.healthColorHex,
-                diaryColorHex = preset.diaryColorHex,
-                financeColorHex = preset.financeColorHex,
-                profileColorHex = preset.agendaColorHex
-            )
-        )
+    fun applyThemePreset(preset: ThemePresetInfo, targetMode: String = preset.targetMode) {
+        val resolvedMode = when (targetMode.uppercase()) {
+            "DARK" -> "DARK"
+            "AMOLED" -> "AMOLED"
+            else -> "LIGHT"
+        }
+        applyPresetToMode(resolvedMode, preset)
     }
 
     fun updateCustomColor(
@@ -1359,30 +1920,47 @@ class CustomizationRepository(context: Context) {
         cardHex: Long = _configFlow.value.cardHex,
         textHex: Long = _configFlow.value.textHex,
         primaryHex: Long = _configFlow.value.primaryHex,
-        accentHex: Long = _configFlow.value.accentHex
+        accentHex: Long = _configFlow.value.accentHex,
+        targetMode: String = _configFlow.value.themeMode
     ) {
-        val current = _configFlow.value
-        saveAndEmit(
-            current.copy(
+        val resolvedTarget = if (targetMode.uppercase() in setOf("LIGHT", "DARK", "AMOLED")) {
+            targetMode.uppercase()
+        } else {
+            "LIGHT"
+        }
+        updateModeProfile(resolvedTarget) { prof ->
+            prof.copy(
                 presetId = "CUSTOM",
-                useCustomColors = true,
                 backgroundHex = backgroundHex,
                 cardHex = cardHex,
                 textHex = textHex,
-                primaryHex = primaryHex,
-                accentHex = accentHex
+                hubColorHex = primaryHex,
+                agendaColorHex = accentHex
             )
+        }
+    }
+
+    fun updateFontFamily(fontId: String, targetMode: String = _configFlow.value.themeMode) {
+        val current = _configFlow.value
+        val updated = current.copy(
+            fontFamilyId = fontId,
+            lightProfile = current.lightProfile.copy(fontFamilyId = fontId),
+            darkProfile = current.darkProfile.copy(fontFamilyId = fontId),
+            amoledProfile = current.amoledProfile.copy(fontFamilyId = fontId)
         )
+        saveAndEmit(updated)
     }
 
-    fun updateFontFamily(fontId: String) {
-        val current = _configFlow.value
-        saveAndEmit(current.copy(fontFamilyId = fontId))
-    }
-
-    fun updateCardCornerRadius(radiusDp: Int) {
-        val current = _configFlow.value
-        saveAndEmit(current.copy(cardCornerRadiusDp = radiusDp.coerceIn(18, 40)))
+    fun updateCardCornerRadius(radiusDp: Int, targetMode: String = _configFlow.value.themeMode) {
+        val clamped = radiusDp.coerceIn(10, 36)
+        val resolvedTarget = if (targetMode.uppercase() in setOf("LIGHT", "DARK", "AMOLED")) {
+            targetMode.uppercase()
+        } else {
+            "LIGHT"
+        }
+        updateModeProfile(resolvedTarget) {
+            it.copy(cardCornerRadiusDp = clamped)
+        }
     }
 
     fun updateTaskSound(uriString: String, title: String) {
@@ -1427,12 +2005,6 @@ class CustomizationRepository(context: Context) {
         )
     }
 
-    /**
-     * Imports a user-selected audio file from device storage (Downloads, Music, Audio)
-     * using OpenDocument, takes persistable URI permission, copies a local backup into
-     * internal storage so it persists across device restarts, and saves it as the active
-     * Task Alarm or Bill/Notification sound.
-     */
     fun importCustomSoundFromUri(sourceUri: Uri, isForBillReminder: Boolean): Pair<String, String>? {
         return try {
             runCatching {
@@ -1523,6 +2095,8 @@ class CustomizationRepository(context: Context) {
         private const val KEY_PROFILE_PHOTO_VERSION = "profile_photo_version"
         private const val KEY_HUB_WIDGET_ORDER = "hub_widget_order"
         private const val KEY_HUB_ENABLED_WIDGETS = "hub_enabled_widgets"
+        private const val KEY_HUB_EXPANDED_CARDS = "hub_expanded_cards_set"
+        private const val KEY_HUB_BUSY_DAY_FOCUS = "hub_busy_day_focus_mode"
         private const val KEY_HAS_COMPLETED_ONBOARDING = "has_completed_modular_onboarding"
         private const val KEY_ROUTINE_RHYTHM = "routine_rhythm"
         private const val KEY_FIXED_WAKE_TIME = "fixed_wake_time"

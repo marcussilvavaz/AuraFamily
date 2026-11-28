@@ -103,6 +103,7 @@ import com.example.data.CustomizationRepository
 import com.example.data.DailyTrackerHabit
 import com.example.data.DateCalendarUtils
 import com.example.data.DiabetesSlotCatalog
+import com.example.data.DoctorQuestionItem
 import com.example.data.FamilyMemberBadge
 import com.example.data.GlucoseContextCatalog
 import com.example.data.GlucoseRecord
@@ -256,11 +257,20 @@ fun HealthModuleScreen(
 
     var showEditDppDialog by remember { mutableStateOf(false) }
 
+    val defaultHealthSubTab = if (!customizationConfig.pregnancyEnabled && !customizationConfig.diabetesEnabled && pendingGlucoseSlotFromNotification.isNullOrBlank()) 1 else 0
+    var selectedHealthSubTab by rememberSaveable(
+        customizationConfig.pregnancyEnabled,
+        customizationConfig.diabetesEnabled
+    ) {
+        mutableIntStateOf(defaultHealthSubTab)
+    }
+
     // Quando a notificação do cronômetro de 1h pós-refeição dispara e o usuário toca nela,
     // abre diretamente o modal de registro de glicemia naquele slot ("1h Pós-Café", "1h Pós-Almoço" ou "1h Pós-Janta").
     LaunchedEffect(pendingGlucoseSlotFromNotification) {
         val slotFromNotif = pendingGlucoseSlotFromNotification
         if (!slotFromNotif.isNullOrBlank()) {
+            selectedHealthSubTab = 0
             presetGlucoseSlot = DiabetesSlotCatalog.normalizeSlot(slotFromNotif)
             glucoseToEdit = null
             showAddGlucoseDialog = true
@@ -402,6 +412,7 @@ fun HealthModuleScreen(
     val effectiveBabyName = customizationConfig.babyName.ifBlank { household.babyName }
     val effectiveBabyGender = customizationConfig.babyGender.ifBlank { household.babyGender.ifBlank { "SURPRESA" } }
     val showPregnancyCard = customizationConfig.pregnancyEnabled
+    val healthAccent = Color(customizationConfig.healthColorHex)
 
     LazyColumn(
         modifier = Modifier
@@ -410,6 +421,63 @@ fun HealthModuleScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // BARRA DE 3 SUB-ABAS DA SAÚDE: 0 = "Rotina" | 1 = "Documentos" | 2 = "Consultas & Dúvidas"
+        item {
+            val pendingQuestionsCount = remember(healthState.doctorQuestions) {
+                healthState.doctorQuestions.count { !it.answeredInConsultation }
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("health_subtabs_bar")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val subTabs = listOf(
+                        Triple(0, "Rotina", "health_subtab_routine"),
+                        Triple(1, "Documentos (${medicalDocuments.size})", "health_subtab_documents"),
+                        Triple(
+                            2,
+                            if (pendingQuestionsCount > 0) "Consultas & Dúvidas ($pendingQuestionsCount)" else "Consultas & Dúvidas",
+                            "health_subtab_consultations"
+                        )
+                    )
+                    subTabs.forEach { (tabIdx, tabTitle, tag) ->
+                        val isSelected = selectedHealthSubTab == tabIdx
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSelected) healthAccent else Color.Transparent,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { selectedHealthSubTab = tabIdx }
+                                .testTag(tag)
+                        ) {
+                            Text(
+                                text = tabTitle,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .padding(vertical = 10.dp, horizontal = 6.dp),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (selectedHealthSubTab == 0) {
         // 1. CARD DE GESTAÇÃO (DPP) COM COMPARADOR (DOCE / FRUTA / ANIMAL) E PRÓXIMO MARCO (no topo da aba Saúde)
         if (showPregnancyCard) {
             item {
@@ -1159,32 +1227,6 @@ fun HealthModuleScreen(
         }
         }
 
-        // 2.5. CENTRAL DE DOCUMENTOS MÉDICOS (EXAMES, ULTRASSONS, PEDIDOS & RECEITAS + GEMINI 2.5 FLASH SOB DEMANDA)
-        item {
-            MedicalDocumentsCenterCard(
-                householdId = household.householdId,
-                loggedMemberId = activeMember.userId,
-                loggedMemberName = activeMember.displayName,
-                familyMembers = familyMembers,
-                customizationConfig = customizationConfig,
-                customizationRepo = customizationRepo,
-                onSyncPregnancyDppAndMode = { dpp, mode, bName, bGender ->
-                    onSyncPregnancyConfigToCloud(dpp, mode)
-                    if (!bName.isNullOrBlank() || !bGender.isNullOrBlank()) {
-                        onSyncBabyIdentityToCloud(
-                            bName ?: customizationConfig.babyName,
-                            bGender ?: customizationConfig.babyGender
-                        )
-                    }
-                },
-                onSyncBabyIdentity = onSyncBabyIdentityToCloud,
-                onScheduleOrderInAgenda = onScheduleOrderInAgenda,
-                onMarkLinkedTaskCompleted = onMarkLinkedTaskCompleted,
-                onDeleteLinkedTask = onDeleteLinkedTask,
-                onStatusMessage = onShowBannerMessage
-            )
-        }
-
         // 3. MONITORAMENTO DE PRESSÃO ARTERIAL (mmHg) — exibido estritamente quando o módulo estiver ativo para o membro
         if (customizationConfig.bloodPressureEnabled) {
             item {
@@ -1502,10 +1544,73 @@ fun HealthModuleScreen(
                 }
             }
         }
+        } else if (selectedHealthSubTab == 1) {
+            // SUB-ABA 1: CENTRAL DE DOCUMENTOS MÉDICOS (SEM CARD EXTERNO ANINHADO DUPLICADO)
+            item {
+                MedicalDocumentsCenterCard(
+                    householdId = household.householdId,
+                    loggedMemberId = activeMember.userId,
+                    loggedMemberName = activeMember.displayName,
+                    familyMembers = familyMembers,
+                    customizationConfig = customizationConfig,
+                    customizationRepo = customizationRepo,
+                    onSyncPregnancyDppAndMode = { dpp, mode, bName, bGender ->
+                        onSyncPregnancyConfigToCloud(dpp, mode)
+                        if (!bName.isNullOrBlank() || !bGender.isNullOrBlank()) {
+                            onSyncBabyIdentityToCloud(
+                                bName ?: customizationConfig.babyName,
+                                bGender ?: customizationConfig.babyGender
+                            )
+                        }
+                    },
+                    onSyncBabyIdentity = onSyncBabyIdentityToCloud,
+                    onScheduleOrderInAgenda = onScheduleOrderInAgenda,
+                    onMarkLinkedTaskCompleted = onMarkLinkedTaskCompleted,
+                    onDeleteLinkedTask = onDeleteLinkedTask,
+                    onStatusMessage = onShowBannerMessage
+                )
+            }
+        } else {
+            // SUB-ABA 2: CONSULTAS & DÚVIDAS ("Dúvidas e Sintomas para o Médico" com opção "Tirada na consulta")
+            item {
+                DoctorQuestionsAndConsultationsSection(
+                    questions = healthState.doctorQuestions,
+                    activeMember = activeMember,
+                    familyMembers = familyMembers,
+                    accentColor = healthAccent,
+                    onAddQuestion = { questionText, specialtyOrDoctor, member ->
+                        healthRepo.addDoctorQuestion(
+                            questionText = questionText,
+                            specialtyOrDoctor = specialtyOrDoctor,
+                            memberId = member.userId,
+                            memberName = member.displayName
+                        )
+                        triggerFeedback("💬 Dúvida/sintoma registrado para levar à consulta!")
+                    },
+                    onToggleAnswered = { item, answerNotes ->
+                        healthRepo.toggleDoctorQuestionAnswered(item.id, answerNotes)
+                        val msg = if (!item.answeredInConsultation) {
+                            "✓ Marcada como 'Tirada na consulta'!"
+                        } else {
+                            "Reaberta para a próxima consulta."
+                        }
+                        triggerFeedback(msg)
+                    },
+                    onUpdateAnswerNotes = { itemId, notes ->
+                        healthRepo.updateDoctorQuestionAnswerNotes(itemId, notes)
+                        triggerFeedback("Orientação médica salva!")
+                    },
+                    onDeleteQuestion = { itemId ->
+                        healthRepo.deleteDoctorQuestion(itemId)
+                        triggerFeedback("Dúvida removida.")
+                    }
+                )
+            }
+        }
 
-        // Espaçamento inferior extra para que o botão flutuante nunca cubra os controles da base
+        // Espaçamento inferior extra para que os controles da base fiquem sempre confortáveis
         item {
-            Spacer(modifier = Modifier.height(110.dp))
+            Spacer(modifier = Modifier.height(80.dp))
         }
     }
 
@@ -4127,3 +4232,408 @@ private fun AddBloodPressureRecordDialog(
         }
     )
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DoctorQuestionsAndConsultationsSection(
+    questions: List<DoctorQuestionItem>,
+    activeMember: FamilyMemberBadge,
+    familyMembers: List<FamilyMemberBadge>,
+    accentColor: Color,
+    onAddQuestion: (questionText: String, specialtyOrDoctor: String, member: FamilyMemberBadge) -> Unit,
+    onToggleAnswered: (item: DoctorQuestionItem, answerNotes: String?) -> Unit,
+    onUpdateAnswerNotes: (itemId: String, notes: String) -> Unit,
+    onDeleteQuestion: (itemId: String) -> Unit
+) {
+    val cardRadius = LocalOrganicCardRadius.current
+    var questionInput by remember { mutableStateOf("") }
+    var specialtyInput by remember { mutableStateOf("") }
+    var selectedAuthorMember by remember(activeMember) { mutableStateOf(activeMember) }
+    var memberFilter by rememberSaveable { mutableStateOf("Todos") }
+
+    val filteredQuestions = remember(questions, memberFilter) {
+        questions.filter { q ->
+            if (memberFilter == "Todos") {
+                true
+            } else {
+                q.memberName.equals(memberFilter, ignoreCase = true) ||
+                    q.memberName.startsWith(memberFilter, ignoreCase = true)
+            }
+        }
+    }
+
+    val pendingList = remember(filteredQuestions) {
+        filteredQuestions.filter { !it.answeredInConsultation }
+    }
+    val answeredList = remember(filteredQuestions) {
+        filteredQuestions.filter { it.answeredInConsultation }
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("doctor_questions_section_card"),
+        shape = RoundedCornerShape(cardRadius),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "💬 Dúvidas e Sintomas para o Médico",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = "Anote sintomas, reações ou perguntas antes da consulta e marque como 'Tirada na consulta' durante o atendimento.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // Filtro por membro
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val filterNames = remember(familyMembers) {
+                    (listOf("Todos") + familyMembers.map { it.displayName.trim() }).distinct()
+                }
+                filterNames.forEach { filterOpt ->
+                    val selected = memberFilter.equals(filterOpt, ignoreCase = true)
+                    FilterChip(
+                        selected = selected,
+                        onClick = { memberFilter = filterOpt },
+                        label = {
+                            Text(
+                                text = filterOpt,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
+                            )
+                        },
+                        shape = RoundedCornerShape(50)
+                    )
+                }
+            }
+
+            // Formulário rápido para adicionar nova dúvida ou sintoma
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = questionInput,
+                        onValueChange = { questionInput = it },
+                        label = { Text("Nova dúvida ou sintoma para a consulta") },
+                        placeholder = { Text("Ex.: Perguntar sobre ajuste da suplementação de ferro...") },
+                        maxLines = 3,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("doctor_question_input")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = specialtyInput,
+                            onValueChange = { specialtyInput = it },
+                            label = { Text("Especialidade / Médico (opcional)") },
+                            placeholder = { Text("Ex.: Obstetra, Endócrino...") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("doctor_question_specialty_input")
+                        )
+                        Button(
+                            onClick = {
+                                if (questionInput.trim().isNotEmpty()) {
+                                    onAddQuestion(
+                                        questionInput.trim(),
+                                        specialtyInput.trim(),
+                                        selectedAuthorMember
+                                    )
+                                    questionInput = ""
+                                    specialtyInput = ""
+                                }
+                            },
+                            enabled = questionInput.trim().isNotEmpty(),
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = accentColor,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier.testTag("add_doctor_question_btn")
+                        ) {
+                            Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Adicionar",
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    // Chips rápidos de especialidade e membro paciente
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        familyMembers.forEach { member ->
+                            val isSelectedMember = selectedAuthorMember.userId == member.userId ||
+                                selectedAuthorMember.displayName.equals(member.displayName, ignoreCase = true)
+                            FilterChip(
+                                selected = isSelectedMember,
+                                onClick = { selectedAuthorMember = member },
+                                label = {
+                                    Text(
+                                        text = "${member.avatarEmoji} ${member.displayName}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (isSelectedMember) FontWeight.ExtraBold else FontWeight.Medium
+                                    )
+                                },
+                                shape = RoundedCornerShape(50)
+                            )
+                        }
+                        listOf("Obstetrícia", "Clínico Geral", "Endócrino", "Cardio").forEach { spec ->
+                            val isSpecSelected = specialtyInput.equals(spec, ignoreCase = true)
+                            FilterChip(
+                                selected = isSpecSelected,
+                                onClick = { specialtyInput = if (isSpecSelected) "" else spec },
+                                label = {
+                                    Text(
+                                        text = spec,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                shape = RoundedCornerShape(50)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (pendingList.isEmpty() && answeredList.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Nenhuma dúvida pendente para consulta",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Use o campo acima para anotar sintomas ou perguntas para não esquecer no consultório.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (pendingList.isNotEmpty()) {
+                Text(
+                    text = "Pendentes para levar à consulta (${pendingList.size}):",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = accentColor
+                )
+                pendingList.forEach { item ->
+                    DoctorQuestionCardItem(
+                        item = item,
+                        accentColor = accentColor,
+                        onToggleAnswered = { notes -> onToggleAnswered(item, notes) },
+                        onUpdateAnswerNotes = { notes -> onUpdateAnswerNotes(item.id, notes) },
+                        onDelete = { onDeleteQuestion(item.id) }
+                    )
+                }
+            }
+
+            if (answeredList.isNotEmpty()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                Text(
+                    text = "✓ Tiradas na consulta (${answeredList.size}):",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = IncomeEmerald
+                )
+                answeredList.forEach { item ->
+                    DoctorQuestionCardItem(
+                        item = item,
+                        accentColor = accentColor,
+                        onToggleAnswered = { notes -> onToggleAnswered(item, notes) },
+                        onUpdateAnswerNotes = { notes -> onUpdateAnswerNotes(item.id, notes) },
+                        onDelete = { onDeleteQuestion(item.id) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DoctorQuestionCardItem(
+    item: DoctorQuestionItem,
+    accentColor: Color,
+    onToggleAnswered: (answerNotes: String?) -> Unit,
+    onUpdateAnswerNotes: (notes: String) -> Unit,
+    onDelete: () -> Unit
+) {
+    var showAnswerNotesInput by rememberSaveable { mutableStateOf(item.answerNotes.isNotBlank()) }
+    var answerDraft by remember(item.answerNotes) { mutableStateOf(item.answerNotes) }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (item.answeredInConsultation) {
+            IncomeEmerald.copy(alpha = 0.08f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = 1.dp,
+                color = if (item.answeredInConsultation) {
+                    IncomeEmerald.copy(alpha = 0.35f)
+                } else {
+                    accentColor.copy(alpha = 0.25f)
+                },
+                shape = RoundedCornerShape(14.dp)
+            )
+            .testTag("doctor_question_card_${item.id}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.questionText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        textDecoration = if (item.answeredInConsultation) TextDecoration.LineThrough else TextDecoration.None
+                    )
+                    val metaParts = buildList {
+                        if (item.memberName.isNotBlank()) add(item.memberName)
+                        if (item.specialtyOrDoctor.isNotBlank()) add(item.specialtyOrDoctor)
+                        if (item.dateIso.isNotBlank()) add(item.dateIso)
+                    }
+                    if (metaParts.isNotEmpty()) {
+                        Text(
+                            text = metaParts.joinToString(" • "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteOutline,
+                        contentDescription = "Remover dúvida",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = item.answeredInConsultation,
+                    onClick = { onToggleAnswered(answerDraft.takeIf { it.isNotBlank() }) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = if (item.answeredInConsultation) IncomeEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = "Tirada na consulta",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.testTag("toggle_answered_consultation_${item.id}")
+                )
+
+                TextButton(
+                    onClick = { showAnswerNotesInput = !showAnswerNotesInput },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = if (showAnswerNotesInput) "Ocultar resposta ▲" else "Anotar orientação ▼",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = showAnswerNotesInput) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = answerDraft,
+                        onValueChange = { answerDraft = it },
+                        label = { Text("Resposta / Orientação do Médico") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilledTonalButton(
+                        onClick = { onUpdateAnswerNotes(answerDraft) },
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text("Salvar", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
+    }
+}
+

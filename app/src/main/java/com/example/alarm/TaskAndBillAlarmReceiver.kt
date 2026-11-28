@@ -331,11 +331,12 @@ object AlarmScheduler {
         }
 
         val notificationId = ("task_$taskId").hashCode()
+        val formattedTime = DateCalendarUtils.formatTime(hour, minute)
         val intent = Intent(context, TaskAndBillAlarmReceiver::class.java).apply {
-            putExtra(TaskAndBillAlarmReceiver.EXTRA_TITLE, "Omni • Alarme da Agenda: $title")
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_TITLE, "⏰ $title • $formattedTime")
             putExtra(
                 TaskAndBillAlarmReceiver.EXTRA_MESSAGE,
-                "Categoria: $category • Horário: ${DateCalendarUtils.formatTime(hour, minute)}"
+                "Categoria: $category • Omni Agenda"
             )
             putExtra(TaskAndBillAlarmReceiver.EXTRA_NOTIFICATION_ID, notificationId)
             putExtra(TaskAndBillAlarmReceiver.EXTRA_SOUND_URI, resolvedSoundUri)
@@ -367,6 +368,63 @@ object AlarmScheduler {
     fun cancelTaskAlarm(context: Context, taskId: String) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val notificationId = ("task_$taskId").hashCode()
+        val intent = Intent(context, TaskAndBillAlarmReceiver::class.java)
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            notificationId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        alarmManager.cancel(pendingIntent)
+    }
+
+    fun scheduleMuralNoteAlarm(
+        context: Context,
+        noteId: String,
+        title: String,
+        importanceLabel: String,
+        dueDateBr: String,
+        dueTimeHHmm: String
+    ): Boolean {
+        val epochDay = DateCalendarUtils.parseIsoOrBrDateToEpochDay(dueDateBr) ?: return false
+        val parts = dueTimeHHmm.split(":")
+        val hour = parts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 9
+        val minute = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+        ensureNotificationChannel(context)
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
+        val triggerAtMillis = DateCalendarUtils.epochMillisForAlarm(epochDay, hour, minute)
+        if (triggerAtMillis <= System.currentTimeMillis()) return false
+        val config = CustomizationRepository(context).configFlow.value
+        val notificationId = ("mural_note_$noteId").hashCode()
+        val formattedTime = DateCalendarUtils.formatTime(hour, minute)
+        val intent = Intent(context, TaskAndBillAlarmReceiver::class.java).apply {
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_TITLE, "📌 $title • $formattedTime")
+            putExtra(
+                TaskAndBillAlarmReceiver.EXTRA_MESSAGE,
+                "Recado da Família ($importanceLabel) • Omni Mural"
+            )
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_SOUND_URI, config.taskAlarmSoundUri)
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_VIBRATE, config.taskVibrateEnabled)
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_IS_BILL, false)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            notificationId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return try {
+            scheduleExactOrFallback(alarmManager, triggerAtMillis, pendingIntent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun cancelMuralNoteAlarm(context: Context, noteId: String) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val notificationId = ("mural_note_$noteId").hashCode()
         val intent = Intent(context, TaskAndBillAlarmReceiver::class.java)
         val pendingIntent = PendingIntent.getBroadcast(
             context,

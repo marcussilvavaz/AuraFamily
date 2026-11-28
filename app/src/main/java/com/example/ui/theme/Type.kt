@@ -99,85 +99,99 @@ fun buildAppTypography(fontId: String): Typography {
             fontWeight = FontWeight.Bold,
             fontSize = 36.sp,
             lineHeight = 44.sp,
-            letterSpacing = (-0.5).sp
+            letterSpacing = (-0.5).sp,
+            fontFeatureSettings = "tnum"
         ),
         displayMedium = TextStyle(
             fontFamily = selectedFamily,
             fontWeight = FontWeight.Bold,
             fontSize = 30.sp,
-            lineHeight = 38.sp
+            lineHeight = 38.sp,
+            fontFeatureSettings = "tnum"
         ),
         headlineLarge = TextStyle(
             fontFamily = selectedFamily,
             fontWeight = FontWeight.Bold,
             fontSize = 26.sp,
-            lineHeight = 34.sp
+            lineHeight = 34.sp,
+            fontFeatureSettings = "tnum"
         ),
         headlineMedium = TextStyle(
             fontFamily = selectedFamily,
             fontWeight = FontWeight.Bold,
             fontSize = 22.sp,
-            lineHeight = 28.sp
+            lineHeight = 28.sp,
+            fontFeatureSettings = "tnum"
         ),
         headlineSmall = TextStyle(
             fontFamily = selectedFamily,
             fontWeight = FontWeight.SemiBold,
             fontSize = 18.sp,
-            lineHeight = 24.sp
+            lineHeight = 24.sp,
+            fontFeatureSettings = "tnum"
         ),
         titleLarge = TextStyle(
             fontFamily = selectedFamily,
             fontWeight = FontWeight.Bold,
             fontSize = 18.sp,
-            lineHeight = 24.sp
+            lineHeight = 24.sp,
+            fontFeatureSettings = "tnum"
         ),
         titleMedium = TextStyle(
             fontFamily = selectedFamily,
             fontWeight = FontWeight.SemiBold,
             fontSize = 16.sp,
-            lineHeight = 22.sp
+            lineHeight = 22.sp,
+            fontFeatureSettings = "tnum"
         ),
         titleSmall = TextStyle(
             fontFamily = bodyFamily,
             fontWeight = FontWeight.Medium,
             fontSize = 14.sp,
-            lineHeight = 20.sp
+            lineHeight = 20.sp,
+            fontFeatureSettings = "tnum"
         ),
         bodyLarge = TextStyle(
             fontFamily = bodyFamily,
             fontWeight = FontWeight.Normal,
             fontSize = 16.sp,
-            lineHeight = 24.sp
+            lineHeight = 24.sp,
+            fontFeatureSettings = "tnum"
         ),
         bodyMedium = TextStyle(
             fontFamily = bodyFamily,
             fontWeight = FontWeight.Normal,
             fontSize = 14.sp,
-            lineHeight = 20.sp
+            lineHeight = 20.sp,
+            fontFeatureSettings = "tnum"
         ),
         bodySmall = TextStyle(
             fontFamily = bodyFamily,
             fontWeight = FontWeight.Normal,
             fontSize = 12.sp,
-            lineHeight = 16.sp
+            lineHeight = 16.sp,
+            fontFeatureSettings = "tnum"
         ),
         labelLarge = TextStyle(
             fontFamily = bodyFamily,
             fontWeight = FontWeight.SemiBold,
             fontSize = 14.sp,
-            lineHeight = 20.sp
+            lineHeight = 20.sp,
+            fontFeatureSettings = "tnum"
         ),
         labelMedium = TextStyle(
             fontFamily = bodyFamily,
             fontWeight = FontWeight.Medium,
             fontSize = 12.sp,
-            lineHeight = 16.sp
+            lineHeight = 16.sp,
+            fontFeatureSettings = "tnum"
         ),
         labelSmall = TextStyle(
             fontFamily = bodyFamily,
             fontWeight = FontWeight.Medium,
             fontSize = 11.sp,
-            lineHeight = 14.sp
+            lineHeight = 14.sp,
+            fontFeatureSettings = "tnum"
         )
     )
 }

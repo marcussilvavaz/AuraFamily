@@ -527,14 +527,49 @@ fun resolveStructuredTaskIcon(task: TaskItem): ImageVector {
 fun StructuredCategorizedIconPicker(
     selectedEmoji: String,
     accentColor: Color,
+    selectedCategory: String = "Rotina",
+    customCategories: List<String> = emptyList(),
+    onSelectCategory: (String) -> Unit = {},
+    onAddCustomCategory: (String) -> Unit = {},
     onSelectIcon: (StructuredTaskIconEntry) -> Unit
 ) {
-    var selectedCategory by remember { mutableStateOf("ALL") }
+    var showAllIconsGrouped by remember { mutableStateOf(false) }
+    var showNewCategoryInput by remember { mutableStateOf(false) }
+    var newCustomCategoryText by remember { mutableStateOf("") }
+    var localAddedCategories by remember { mutableStateOf(listOf<String>()) }
 
-    val filteredIcons = remember(selectedCategory) {
-        StructuredTaskIconCatalog.allIcons.filter { entry ->
-            selectedCategory == "ALL" || entry.category.equals(selectedCategory, ignoreCase = true)
+    val baseCategories = remember {
+        StructuredTaskIconCatalog.categories.filter { it.id != "ALL" }
+    }
+    val allCategoryItems = remember(baseCategories, customCategories, localAddedCategories) {
+        val baseIds = baseCategories.map { it.id.lowercase(PtBrLocale) }.toSet()
+        val extraCats = (customCategories + localAddedCategories)
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it.lowercase(PtBrLocale) !in baseIds && !it.equals("Todos", ignoreCase = true) }
+            .distinct()
+            .map { StructuredTaskIconCategory(id = it, title = it, badgeEmoji = "🏷️") }
+        baseCategories + extraCats
+    }
+
+    val effectiveCategory = remember(selectedCategory, allCategoryItems) {
+        if (selectedCategory.isBlank() || selectedCategory.equals("ALL", ignoreCase = true) || selectedCategory.equals("Todos", ignoreCase = true)) {
+            "Rotina"
+        } else {
+            allCategoryItems.firstOrNull { it.id.equals(selectedCategory, ignoreCase = true) }?.id ?: selectedCategory
         }
+    }
+
+    val categoryPrimaryIcons = remember(effectiveCategory) {
+        val matches = StructuredTaskIconCatalog.allIcons.filter { entry ->
+            entry.category.equals(effectiveCategory, ignoreCase = true)
+        }
+        matches.ifEmpty {
+            StructuredTaskIconCatalog.allIcons.filter { it.category == "Rotina" }
+        }
+    }
+
+    val allIconsByGroup = remember {
+        StructuredTaskIconCatalog.allIcons.groupBy { it.category }
     }
 
     val currentSelectedEntry = remember(selectedEmoji) {
@@ -549,8 +584,8 @@ fun StructuredCategorizedIconPicker(
             .testTag("structured_categorized_icon_picker")
     ) {
         Column(
-            modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -559,111 +594,273 @@ fun StructuredCategorizedIconPicker(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Ícone por Categoria",
+                        text = "Categoria & Ícone da Tarefa",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = currentSelectedEntry?.let { "${it.emoji} ${it.label} (${it.category})" }
-                            ?: "Ícone selecionado: $selectedEmoji",
+                        text = currentSelectedEntry?.let { "${it.emoji} ${it.label} • Categoria: $effectiveCategory" }
+                            ?: "$selectedEmoji • Categoria: $effectiveCategory",
                         style = MaterialTheme.typography.bodySmall,
                         color = accentColor,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(accentColor),
-                    contentAlignment = Alignment.Center
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = currentSelectedEntry?.vector ?: Icons.Default.CheckCircleOutline,
-                        contentDescription = null,
-                        tint = Color(0xFF1A1B1E),
-                        modifier = Modifier.size(20.dp)
-                    )
+                    TextButton(
+                        onClick = { showNewCategoryInput = !showNewCategoryInput },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = if (showNewCategoryInput) "Fechar" else "+ Categoria",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = accentColor
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(accentColor),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = currentSelectedEntry?.vector ?: Icons.Default.CheckCircleOutline,
+                            contentDescription = null,
+                            tint = Color(0xFF1A1B1E),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
 
-            // Category Filter Chips (compact single horizontal row)
+            AnimatedVisibility(visible = showNewCategoryInput) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = newCustomCategoryText,
+                        onValueChange = { newCustomCategoryText = it },
+                        label = { Text("Nova categoria da família") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            val clean = newCustomCategoryText.trim()
+                            if (clean.isNotBlank() && !clean.equals("Todos", ignoreCase = true)) {
+                                localAddedCategories = localAddedCategories + clean
+                                onAddCustomCategory(clean)
+                                onSelectCategory(clean)
+                                newCustomCategoryText = ""
+                                showNewCategoryInput = false
+                            }
+                        }
+                    ) {
+                        Text("Criar", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // Unified Category Chips (without "Todos")
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                StructuredTaskIconCatalog.categories.forEach { cat ->
-                    val isSel = selectedCategory == cat.id
+                allCategoryItems.forEach { cat ->
+                    val isSel = effectiveCategory.equals(cat.id, ignoreCase = true)
                     FilterChip(
                         selected = isSel,
-                        onClick = { selectedCategory = cat.id },
-                        label = { Text("${cat.badgeEmoji} ${cat.title}", style = MaterialTheme.typography.labelSmall) },
+                        onClick = {
+                            onSelectCategory(cat.id)
+                            val firstIconForCat = StructuredTaskIconCatalog.allIcons.firstOrNull {
+                                it.category.equals(cat.id, ignoreCase = true)
+                            }
+                            if (firstIconForCat != null) {
+                                onSelectIcon(firstIconForCat)
+                            }
+                        },
+                        label = {
+                            Text(
+                                text = "${cat.badgeEmoji} ${cat.title}",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
                         modifier = Modifier.testTag("icon_cat_tab_${cat.id}")
                     )
                 }
             }
 
-            // Compact Grid of icons
-            Box(
+            // Quick Row of main icons for the selected category
+            Text(
+                text = "Ícones rápidos de $effectiveCategory:",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.SemiBold
+            )
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 72.dp, max = 148.dp)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column(
+                categoryPrimaryIcons.forEach { entry ->
+                    val isSelected = selectedEmoji == entry.emoji
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isSelected) {
+                            accentColor.copy(alpha = 0.24f)
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .then(
+                                if (isSelected) {
+                                    Modifier.border(2.dp, accentColor, RoundedCornerShape(10.dp))
+                                } else {
+                                    Modifier.border(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                }
+                            )
+                            .clickable { onSelectIcon(entry) }
+                            .testTag("icon_option_${entry.label}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = entry.vector,
+                                contentDescription = entry.label,
+                                tint = if (isSelected) accentColor else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "${entry.emoji} ${entry.label}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
+                                color = if (isSelected) accentColor else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Expandable "Ver todos os ícones ▼" preserving ALL catalog icons grouped by theme
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable { showAllIconsGrouped = !showAllIconsGrouped }
+                    .testTag("toggle_all_task_icons_btn")
+            ) {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    Text(
+                        text = if (showAllIconsGrouped) {
+                            "Ocultar biblioteca completa de ícones ▲"
+                        } else {
+                            "Ver todos os ícones por tema (${StructuredTaskIconCatalog.allIcons.size}) ▼"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = accentColor
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = showAllIconsGrouped) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 120.dp, max = 240.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        filteredIcons.forEach { entry ->
-                            val isSelected = selectedEmoji == entry.emoji
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (isSelected) {
-                                    accentColor.copy(alpha = 0.24f)
-                                } else {
-                                    MaterialTheme.colorScheme.surface
-                                },
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .then(
-                                        if (isSelected) {
-                                            Modifier.border(2.dp, accentColor, RoundedCornerShape(10.dp))
+                        allIconsByGroup.forEach { (groupName, groupEntries) ->
+                            Text(
+                                text = groupName,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = accentColor
+                            )
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                groupEntries.forEach { entry ->
+                                    val isSelected = selectedEmoji == entry.emoji
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (isSelected) {
+                                            accentColor.copy(alpha = 0.24f)
                                         } else {
-                                            Modifier.border(
-                                                1.dp,
-                                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                                                RoundedCornerShape(10.dp)
+                                            MaterialTheme.colorScheme.surface
+                                        },
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .then(
+                                                if (isSelected) {
+                                                    Modifier.border(2.dp, accentColor, RoundedCornerShape(10.dp))
+                                                } else {
+                                                    Modifier.border(
+                                                        1.dp,
+                                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                                                        RoundedCornerShape(10.dp)
+                                                    )
+                                                }
+                                            )
+                                            .clickable { onSelectIcon(entry) }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = entry.vector,
+                                                contentDescription = entry.label,
+                                                tint = if (isSelected) accentColor else MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = "${entry.emoji} ${entry.label}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
+                                                color = if (isSelected) accentColor else MaterialTheme.colorScheme.onSurface
                                             )
                                         }
-                                    )
-                                    .clickable { onSelectIcon(entry) }
-                                    .testTag("icon_option_${entry.label}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = entry.vector,
-                                        contentDescription = entry.label,
-                                        tint = if (isSelected) accentColor else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "${entry.emoji} ${entry.label}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
-                                        color = if (isSelected) accentColor else MaterialTheme.colorScheme.onSurface
-                                    )
+                                    }
                                 }
                             }
                         }
@@ -676,10 +873,6 @@ fun StructuredCategorizedIconPicker(
 
 /**
  * Structured Top Month Header + 7-Day Horizontal Week Strip.
- * Matches screenshots 3, 4, 6, 8:
- * - "novembro " (white/onBackground bold) + "2026" (accentColor bold)
- * - Right side: Calendar modal icon button + Filter/Tools toggle icon + Appearance layout pill
- * - 7-day horizontal strip (seg..dom) with circular selected pill and conditional colored dots in Completo mode.
  */
 @Composable
 fun StructuredAgendaHeader(
@@ -693,7 +886,7 @@ fun StructuredAgendaHeader(
     onSelectEpochDay: (Long) -> Unit,
     onOpenDatePickerModal: () -> Unit,
     onToggleFiltersPanel: () -> Unit,
-    onOpenAppearanceSheet: () -> Unit,
+    onOpenAppearanceSheet: () -> Unit = {},
     onSwitchToInbox: () -> Unit
 ) {
     val selectedDate = remember(selectedEpochDay) { LocalDate.ofEpochDay(selectedEpochDay) }
@@ -717,7 +910,7 @@ fun StructuredAgendaHeader(
             .testTag("structured_agenda_header"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Top Row: "novembro 2026" + action icons
+        // Top Row: "novembro 2026" + action icons (without Palette button, centralized in Profile)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -752,7 +945,7 @@ fun StructuredAgendaHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                // Quick Inbox pill if there are inbox items
+                // Quick Inbox pill
                 Surface(
                     shape = RoundedCornerShape(50),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
@@ -778,18 +971,6 @@ fun StructuredAgendaHeader(
                             fontWeight = FontWeight.Bold
                         )
                     }
-                }
-
-                // Layout mode shortcut button (Completo / Simplificado / Mínimo)
-                IconButton(
-                    onClick = onOpenAppearanceSheet,
-                    modifier = Modifier.testTag("structured_appearance_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Palette,
-                        contentDescription = "Aparência e Layout da Agenda",
-                        tint = accentColor
-                    )
                 }
 
                 // Expandable Filters & Tools toggle button

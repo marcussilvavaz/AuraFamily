@@ -211,7 +211,12 @@ class AuraFirestoreRepository(
                 "id" to item.id.take(64).ifBlank { "mural_" + UUID.randomUUID().toString().take(8) },
                 "title" to item.title.take(240),
                 "notes" to item.notes.take(800),
-                "category" to item.category.take(40).ifBlank { "Compras" },
+                "category" to item.category.take(40).ifBlank { if (item.isNote) "Recados" else "Mercado" },
+                "quantity" to item.quantity.take(32).ifBlank { "1 un" },
+                "importanceLevel" to item.importanceLevel.take(24).ifBlank { "NORMAL" },
+                "dueDateBr" to item.dueDateBr.take(20),
+                "dueTimeHHmm" to item.dueTimeHHmm.take(10),
+                "alarmEnabled" to item.alarmEnabled,
                 "addedBy" to item.addedBy.take(80).ifBlank { "Família" },
                 "addedByColorHex" to item.addedByColorHex,
                 "checkedBy" to item.checkedBy.take(80),
@@ -219,7 +224,9 @@ class AuraFirestoreRepository(
                 "completed" to item.completed,
                 "pinned" to item.pinned,
                 "isNote" to item.isNote,
-                "createdAtEpochMs" to item.createdAtEpochMs
+                "createdAtEpochMs" to item.createdAtEpochMs,
+                "updatedAtEpochMs" to item.updatedAtEpochMs.coerceAtLeast(item.createdAtEpochMs),
+                "updatedBy" to item.updatedBy.take(80).ifBlank { item.addedBy.take(80) }
             )
         }
     }
@@ -993,6 +1000,13 @@ class AuraFirestoreRepository(
                     userId = uid,
                     remoteMemberSettings = remoteHousehold.memberHealthSettings[uid]
                 )
+                runCatching {
+                    val memberDocSnap = houseRef.collection("members").document(uid).get().await()
+                    if (memberDocSnap.exists()) {
+                        val themeMap = memberDocSnap.data
+                        customRepo.syncMemberThemeProfilesFromCloud(uid, themeMap)
+                    }
+                }
                 customRepo.syncSharedPregnancyDetailsFromCloud(
                     dppDate = remoteHousehold.pregnancyDppDate.trim(),
                     comparisonMode = remoteHousehold.pregnancyComparisonMode.trim().uppercase(Locale.ROOT),
@@ -1919,6 +1933,33 @@ class AuraFirestoreRepository(
                 ),
                 SetOptions.merge()
             ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateMemberThemeProfiles(
+        householdId: String,
+        memberUid: String,
+        themePayload: Map<String, Any>
+    ): Result<Unit> {
+        val cleanMemberUid = memberUid.trim()
+        if (isLocalOfflineMode() || householdId.isBlank() || cleanMemberUid.isBlank()) {
+            return Result.success(Unit)
+        }
+        var docPath = "households/$householdId/members/$cleanMemberUid"
+        return try {
+            requireUserId()
+            val memberRef = db.collection("households")
+                .document(householdId)
+                .collection("members")
+                .document(cleanMemberUid)
+            docPath = memberRef.path
+            memberRef.set(themePayload, SetOptions.merge()).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

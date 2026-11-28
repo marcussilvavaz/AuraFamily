@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -229,29 +230,23 @@ fun MedicalDocumentsCenterCard(
             .sortedByDescending { it.dateEpochDay }
     }
 
-    Card(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("medical_documents_center_card"),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
             // Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                ) {
                     Text(
                         text = "📋 Documentos & Exames Médicos",
                         style = MaterialTheme.typography.titleMedium,
@@ -267,6 +262,7 @@ fun MedicalDocumentsCenterCard(
                     onClick = { showCaptureStagingDialog = true },
                     modifier = Modifier.testTag("btn_scan_upload_medical_doc"),
                     shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color(0xFF0B6E4F),
                         contentColor = Color.White
@@ -281,7 +277,9 @@ fun MedicalDocumentsCenterCard(
                     Text(
                         text = "+ Escanear / Enviar",
                         style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -290,7 +288,8 @@ fun MedicalDocumentsCenterCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -349,6 +348,7 @@ fun MedicalDocumentsCenterCard(
             // 4 Sub-tabs: Exames | Ultrassons | Pedidos | Receitas
             LazyRow(
                 modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -555,7 +555,6 @@ fun MedicalDocumentsCenterCard(
                     }
                 }
             }
-        }
     }
 
     // 1. Multi-Page Capture & Staging Modal

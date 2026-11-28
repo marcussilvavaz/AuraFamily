@@ -2,8 +2,6 @@ package com.example.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,21 +21,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Healing
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.MonitorHeart
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SelfImprovement
-import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -57,26 +56,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.IconButton
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
 import com.example.data.AppCustomizationConfig
 import com.example.data.CustomizationRepository
 import com.example.data.DiabetesSlotCatalog
-import com.example.data.EnergyLevel
-import com.example.data.RoutineRhythm
 import com.example.ui.theme.ExpenseCoral
 import com.example.ui.theme.IncomeEmerald
 import com.example.ui.theme.LocalOrganicCardRadius
-import com.example.ui.theme.SavingsGold
 
 /**
- * Full-screen First-Access Onboarding for "Meu Perfil e Módulos" (Passo 1).
- * Can also be opened at any time from Settings/Profile.
+ * Full-screen First-Access Onboarding for "Meu Perfil e Módulos".
  */
 @Composable
 fun ModularProfileOnboardingScreen(
@@ -99,7 +90,6 @@ fun ModularProfileOnboardingScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Welcome Header Card
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -144,7 +134,7 @@ fun ModularProfileOnboardingScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Personalize seu ritmo de rotina, energia, saúde e acolhimento diário",
+                                text = "Personalize seus módulos de saúde, acolhimento diário e IA",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -157,7 +147,7 @@ fun ModularProfileOnboardingScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Configure agora para moldar o Omni ao seu ritmo real. Você pode alterar qualquer opção depois no menu do seu Perfil.",
+                            text = "Configure agora para moldar o Omni à sua rotina real. Você pode alterar qualquer opção depois no menu do seu Perfil.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(12.dp)
@@ -167,7 +157,6 @@ fun ModularProfileOnboardingScreen(
             }
         }
 
-        // Reusable Modular Profile Sections
         item {
             ModularProfileEditorContent(
                 config = config,
@@ -179,7 +168,6 @@ fun ModularProfileOnboardingScreen(
             )
         }
 
-        // Complete Onboarding CTA
         item {
             Button(
                 onClick = {
@@ -211,7 +199,7 @@ fun ModularProfileOnboardingScreen(
 }
 
 /**
- * Reusable Modular Profile & Health Modules Editor (Passo 1)
+ * Reusable Modular Profile & Health Modules Editor
  * Used inside both First-Access Onboarding and the Profile & Settings Screen.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -224,8 +212,6 @@ fun ModularProfileEditorContent(
     onSyncMemberHealthSettingsToCloud: (Map<String, Boolean>) -> Unit = {},
     onSyncGeminiApiKeyToCloud: (String) -> Unit = {}
 ) {
-    var wakeTimeInput by remember(config.fixedWakeTime) { mutableStateOf(config.fixedWakeTime) }
-    var sleepTimeInput by remember(config.fixedSleepTime) { mutableStateOf(config.fixedSleepTime) }
     var dppInput by remember(config.pregnancyDppDate) { mutableStateOf(config.pregnancyDppDate) }
     var babyNameInput by remember(config.babyName) { mutableStateOf(config.babyName) }
     var babyGenderInput by remember(config.babyGender) {
@@ -249,164 +235,7 @@ fun ModularProfileEditorContent(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // =====================================================================
-        // 1. RITMO DA ROTINA ("Fixa" vs "Elástica")
-        // =====================================================================
-        ModularBlockCard(
-            title = "Ritmo da Rotina",
-            subtitle = "Como o seu dia começa na Agenda",
-            icon = Icons.Default.Schedule,
-            accentColor = MaterialTheme.colorScheme.primary
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val isFixa = config.routineRhythm == RoutineRhythm.FIXA
-                    val isElastica = config.routineRhythm == RoutineRhythm.ELASTICA
-
-                    RoutineChoiceCard(
-                        modifier = Modifier.weight(1f),
-                        title = "Rotina Fixa",
-                        description = "Horário padrão para acordar e dormir",
-                        selected = isFixa,
-                        onClick = {
-                            customizationRepo.updateRoutineRhythm(
-                                rhythm = RoutineRhythm.FIXA,
-                                fixedWakeTime = wakeTimeInput,
-                                fixedSleepTime = sleepTimeInput
-                            )
-                        },
-                        testTag = "routine_rhythm_fixa_btn"
-                    )
-
-                    RoutineChoiceCard(
-                        modifier = Modifier.weight(1f),
-                        title = "Rotina Elástica",
-                        description = "O dia começa quando clico em \"Acordei\"",
-                        selected = isElastica,
-                        onClick = {
-                            customizationRepo.updateRoutineRhythm(
-                                rhythm = RoutineRhythm.ELASTICA,
-                                fixedWakeTime = wakeTimeInput,
-                                fixedSleepTime = sleepTimeInput
-                            )
-                        },
-                        testTag = "routine_rhythm_elastica_btn"
-                    )
-                }
-
-                AnimatedVisibility(visible = config.routineRhythm == RoutineRhythm.FIXA) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = wakeTimeInput,
-                                onValueChange = {
-                                    wakeTimeInput = it
-                                    customizationRepo.updateRoutineRhythm(
-                                        rhythm = RoutineRhythm.FIXA,
-                                        fixedWakeTime = it,
-                                        fixedSleepTime = sleepTimeInput
-                                    )
-                                },
-                                label = { Text("Acordar (HH:mm)") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("fixed_wake_time_input")
-                            )
-                            OutlinedTextField(
-                                value = sleepTimeInput,
-                                onValueChange = {
-                                    sleepTimeInput = it
-                                    customizationRepo.updateRoutineRhythm(
-                                        rhythm = RoutineRhythm.FIXA,
-                                        fixedWakeTime = wakeTimeInput,
-                                        fixedSleepTime = it
-                                    )
-                                },
-                                label = { Text("Dormir (HH:mm)") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("fixed_sleep_time_input")
-                            )
-                        }
-                    }
-                }
-
-                AnimatedVisibility(visible = config.routineRhythm == RoutineRhythm.ELASTICA) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.WbSunny,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = "Rotina Elástica ativa: um botão discreto \"Acordei\" ficará no topo da sua Agenda para iniciar o dia no seu próprio ritmo.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // =====================================================================
-        // 2. MAPA DE ENERGIA (Manhã, Tarde e Noite: Baixa, Média ou Alta)
-        // =====================================================================
-        ModularBlockCard(
-            title = "Mapa de Energia",
-            subtitle = "Como costuma ser sua disposição em cada turno do dia",
-            icon = Icons.Default.BatteryChargingFull,
-            accentColor = SavingsGold
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                EnergyShiftSelectorRow(
-                    shiftLabel = "🌅 Manhã",
-                    selectedLevel = config.energyMorning,
-                    onSelectLevel = { level ->
-                        customizationRepo.updateEnergyMap(morning = level)
-                    },
-                    testTagPrefix = "energy_morning"
-                )
-                EnergyShiftSelectorRow(
-                    shiftLabel = "☀️ Tarde",
-                    selectedLevel = config.energyAfternoon,
-                    onSelectLevel = { level ->
-                        customizationRepo.updateEnergyMap(afternoon = level)
-                    },
-                    testTagPrefix = "energy_afternoon"
-                )
-                EnergyShiftSelectorRow(
-                    shiftLabel = "🌙 Noite",
-                    selectedLevel = config.energyNight,
-                    onSelectLevel = { level ->
-                        customizationRepo.updateEnergyMap(night = level)
-                    },
-                    testTagPrefix = "energy_night"
-                )
-            }
-        }
-
-        // =====================================================================
-        // 3. MÓDULOS DE SAÚDE (Gestação, Diabetes/Glicemia, Pressão, Dores/Fadiga)
+        // 1. MÓDULOS DE SAÚDE (Gestação, Diabetes/Glicemia, Pressão, Dores/Fadiga)
         // =====================================================================
         ModularBlockCard(
             title = "Módulos de Saúde",
@@ -415,7 +244,7 @@ fun ModularProfileEditorContent(
             accentColor = ExpenseCoral
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                // 3.1 Gestação (pede Data Prevista do Parto - DPP + Nome e Sexo do Bebê)
+                // 1.1 Gestação (pede Data Prevista do Parto - DPP + Nome e Sexo do Bebê)
                 HealthModuleSwitchCard(
                     title = "Gestação",
                     subtitle = "Visibilidade independente no seu celular • DPP, nome e sexo do bebê sincronizados na família",
@@ -504,7 +333,7 @@ fun ModularProfileEditorContent(
                     }
                 }
 
-                // 3.2 Diabetes / Glicemia (escolher horários/slots de medição)
+                // 1.2 Diabetes / Glicemia (escolher horários/slots de medição)
                 HealthModuleSwitchCard(
                     title = "Diabetes / Glicemia",
                     subtitle = "Visibilidade independente por membro • Desativar oculta glicemia, insulina e timer 1h",
@@ -549,7 +378,7 @@ fun ModularProfileEditorContent(
                     }
                 }
 
-                // 3.3 Pressão Arterial (pedir horário do lembrete, ex: antes de dormir)
+                // 1.3 Pressão Arterial (pedir horário do lembrete, ex: antes de dormir)
                 HealthModuleSwitchCard(
                     title = "Pressão Arterial",
                     subtitle = "Visibilidade independente por membro • Lembrete diário para aferição",
@@ -607,10 +436,10 @@ fun ModularProfileEditorContent(
                     }
                 }
 
-                // 3.4 Dores Físicas / Fadiga (ativa o botão "Modo Dia Difícil")
+                // 1.4 Dores Físicas / Fadiga (ativa o botão "Modo Dia Difícil" e a opção "Tarefa Essencial / Inegociável")
                 HealthModuleSwitchCard(
                     title = "Dores Físicas / Fadiga",
-                    subtitle = "Visibilidade independente por membro • Habilita o botão \"Modo Dia Difícil\" na Agenda",
+                    subtitle = "Visibilidade independente por membro • Habilita o botão \"Modo Dia Difícil\" e tarefas essenciais na Agenda",
                     icon = Icons.Default.Healing,
                     checked = config.chronicPainFatigueEnabled,
                     onCheckedChange = { enabled ->
@@ -625,7 +454,7 @@ fun ModularProfileEditorContent(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Com este módulo ativo, você terá o botão \"Modo Dia Difícil\" no topo da Agenda para ocultar tarefas não essenciais, receber acolhimento e congelar sua sequência (streak) sem penalidade.",
+                            text = "Com este módulo ativo, você terá o botão \"Modo Dia Difícil\" no topo da Agenda e a opção de marcar tarefas como essenciais/inegociáveis.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(10.dp)
@@ -636,7 +465,7 @@ fun ModularProfileEditorContent(
         }
 
         // =====================================================================
-        // 4. DIÁRIO E ACOLHIMENTO (Humor por hora, Frases em 3 turnos, Carta IA)
+        // 2. DIÁRIO E ACOLHIMENTO (Humor por hora, Mensagem Diária, Carta IA)
         // =====================================================================
         ModularBlockCard(
             title = "Diário e Acolhimento",
@@ -655,8 +484,8 @@ fun ModularProfileEditorContent(
                     testTag = "switch_hourly_mood"
                 )
                 SimpleToggleRow(
-                    title = "Frases em 3 turnos",
-                    subtitle = "Mensagens acolhedoras para Manhã, Tarde e Noite",
+                    title = "Mensagem Diária",
+                    subtitle = "Frase inspiradora diária exibida no Hub da Família",
                     checked = config.threeShiftQuotesEnabled,
                     onCheckedChange = {
                         customizationRepo.updateDiaryAndSupportModules(threeShiftQuotesEnabled = it)
@@ -714,7 +543,7 @@ fun ModularProfileEditorContent(
                                         },
                                         label = { Text("PIN Atual") },
                                         singleLine = true,
-                                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                        visualTransformation = PasswordVisualTransformation(),
                                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                                             keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
                                         ),
@@ -822,7 +651,7 @@ fun ModularProfileEditorContent(
                                         },
                                         label = { Text("Novo PIN (4 a 6 dígitos)") },
                                         singleLine = true,
-                                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                        visualTransformation = PasswordVisualTransformation(),
                                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                                             keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
                                         ),
@@ -856,11 +685,11 @@ fun ModularProfileEditorContent(
         }
 
         // =====================================================================
-        // 5. CHAVE API GEMINI (IA SOB DEMANDA — GEMINI 4 HYDROGEN)
+        // 3. INTELIGÊNCIA ARTIFICIAL (GEMINI) — CHAVE API GEMINI SOB DEMANDA
         // =====================================================================
         ModularBlockCard(
-            title = "Chave API Gemini (IA Sob Demanda)",
-            subtitle = "Usada exclusivamente ao tocar em Analisar Exame/Ultrassom ou Gerar Carta de Apoio (${com.example.data.GeminiMedicalExtractor.GEMINI_MODEL})",
+            title = "Inteligência Artificial (Gemini)",
+            subtitle = "Chave API Gemini usada exclusivamente sob demanda em exames/ultrassons e na Carta de Apoio (${com.example.data.GeminiMedicalExtractor.GEMINI_MODEL})",
             icon = Icons.Default.Key,
             accentColor = MaterialTheme.colorScheme.primary
         ) {
@@ -986,116 +815,6 @@ private fun ModularBlockCard(
                 }
             }
             content()
-        }
-    }
-}
-
-@Composable
-private fun RoutineChoiceCard(
-    modifier: Modifier = Modifier,
-    title: String,
-    description: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    testTag: String
-) {
-    val borderColor = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
-    val containerColor = if (selected) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-    }
-
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = containerColor,
-        modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .border(2.dp, borderColor, RoundedCornerShape(20.dp))
-            .clickable { onClick() }
-            .testTag(testTag)
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                )
-                if (selected) {
-                    Icon(
-                        imageVector = Icons.Default.CheckCircle,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-            Text(
-                text = description,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@Composable
-private fun EnergyShiftSelectorRow(
-    shiftLabel: String,
-    selectedLevel: String,
-    onSelectLevel: (String) -> Unit,
-    testTagPrefix: String
-) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = shiftLabel,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.width(88.dp)
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(
-                    EnergyLevel.BAIXA to "Baixa",
-                    EnergyLevel.MEDIA to "Média",
-                    EnergyLevel.ALTA to "Alta"
-                ).forEach { (levelKey, label) ->
-                    val isSelected = selectedLevel == levelKey
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = { onSelectLevel(levelKey) },
-                        label = {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                            )
-                        },
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier.testTag("${testTagPrefix}_$levelKey")
-                    )
-                }
-            }
         }
     }
 }
