@@ -64,10 +64,10 @@ data class AppReleaseMetadata(
         const val GITHUB_LATEST_RELEASE_API_URL = "https://api.github.com/repos/marcussilvavaz/AuraFamily/releases/latest"
         const val GITHUB_DEFAULT_APK_DOWNLOAD_URL = "https://github.com/marcussilvavaz/AuraFamily/releases/latest/download/Omni.apk"
         const val RELEASE_NOTES_SIMPLE =
-            "• Módulos de Saúde independentes por membro da família, rastreador minimalista de Água (+1 copo) e Card de Gestação expansível no Hub\n" +
-            "• Nome e sexo do bebê (Menino, Menina ou Surpresa) sincronizados na família com concordância automática em português\n" +
-            "• Central de Documentos Médicos (Exames, Ultrassons, Pedidos e Receitas) com câmera/galeria/PDF multipágina, comparador evolutivo e integração com Agenda/Maps\n" +
-            "• Leitura sob demanda via Gemini 2.5 Flash (com Chave API Gemini no Perfil), Carta do Diário sincronizada e Relatório Médico PDF unificado"
+            "• Central de Documentos Médicos (Exames, Ultrassons, Pedidos e Receitas) com abas sem quebra de linha, filtro de membros unificado e comparador evolutivo\n" +
+            "• Câmera multipágina, galeria e PDF com leitura sob demanda via Gemini 2.5 Flash (Chave API Gemini no Perfil)\n" +
+            "• Módulos de Saúde independentes por membro, rastreador minimalista de Água (+1 copo), ocultação automática do Dia Difícil e Card de Gestação expansível no Hub\n" +
+            "• Nome e sexo do bebê sincronizados na família, PIN mascarado no Diário Privado, Carta sincronizada e Relatório Médico PDF unificado"
 
         const val DEFAULT_RELEASE_NOTES = RELEASE_NOTES_SIMPLE
     }

@@ -684,7 +684,7 @@ fun PrivateDiaryScreen(
                                         .testTag("btn_diary_security_settings")
                                 ) {
                                     Text(
-                                        text = if (customizationConfig.diaryBiometricLockEnabled) "⚙️ PIN/Bio" else "🔓 Biometria",
+                                        text = if (customizationConfig.diaryBiometricLockEnabled) "🔒 PIN: ••••" else "🔓 Biometria",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,

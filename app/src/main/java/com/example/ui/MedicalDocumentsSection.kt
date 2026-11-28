@@ -167,13 +167,14 @@ fun MedicalDocumentsCenterCard(
     val memberFilterOptions = remember(familyMembers, loggedMemberName) {
         val base = mutableListOf("Todos", "Nathalia", "Marcus")
         familyMembers.forEach { m ->
-            val n = m.displayName.trim()
-            if (n.isNotBlank() && base.none { it.equals(n, ignoreCase = true) }) {
-                base.add(n)
+            val firstName = m.displayName.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+            if (firstName.isNotBlank() && base.none { it.equals(firstName, ignoreCase = true) }) {
+                base.add(firstName)
             }
         }
-        if (loggedMemberName.isNotBlank() && base.none { it.equals(loggedMemberName, ignoreCase = true) }) {
-            base.add(loggedMemberName)
+        val loggedFirstName = loggedMemberName.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+        if (loggedFirstName.isNotBlank() && base.none { it.equals(loggedFirstName, ignoreCase = true) }) {
+            base.add(loggedFirstName)
         }
         base.distinct()
     }
@@ -192,8 +193,11 @@ fun MedicalDocumentsCenterCard(
 
     val filteredByMemberAndSearch = remember(allDocuments, selectedMemberFilter, searchQuery) {
         allDocuments.filter { doc ->
+            val docFirstName = doc.memberName.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+            val filterFirstName = selectedMemberFilter.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
             val matchesMember = selectedMemberFilter == "Todos" ||
-                doc.memberName.equals(selectedMemberFilter, ignoreCase = true)
+                doc.memberName.equals(selectedMemberFilter, ignoreCase = true) ||
+                (docFirstName.isNotBlank() && docFirstName.equals(filterFirstName, ignoreCase = true))
             val q = searchQuery.trim().lowercase(Locale.ROOT)
             val matchesSearch = if (q.isEmpty()) {
                 true
@@ -298,7 +302,10 @@ fun MedicalDocumentsCenterCard(
                             Text(
                                 text = memberOpt,
                                 style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     )
@@ -366,7 +373,10 @@ fun MedicalDocumentsCenterCard(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -1274,23 +1284,26 @@ private fun MultiPageCaptureAndAnalyzeDialog(
             "Marcus" to "mem_marcus"
         )
         familyMembers.forEach { m ->
-            val n = m.displayName.trim()
-            if (n.isNotBlank()) {
-                val idx = list.indexOfFirst { it.first.equals(n, ignoreCase = true) }
+            val firstName = m.displayName.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+            if (firstName.isNotBlank()) {
+                val idx = list.indexOfFirst { it.first.equals(firstName, ignoreCase = true) }
                 if (idx >= 0) {
-                    list[idx] = n to m.userId.ifBlank { list[idx].second }
+                    list[idx] = list[idx].first to m.userId.ifBlank { list[idx].second }
                 } else {
-                    list.add(n to m.userId)
+                    list.add(firstName to m.userId)
                 }
             }
         }
         list
     }
 
+    val defaultFirstName = defaultMemberName.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
     var selectedMemberName by remember {
         mutableStateOf(
-            memberChoices.firstOrNull { it.first.equals(defaultMemberName, ignoreCase = true) }?.first
-                ?: memberChoices.first().first
+            memberChoices.firstOrNull {
+                it.first.equals(defaultFirstName, ignoreCase = true) ||
+                    it.first.equals(defaultMemberName, ignoreCase = true)
+            }?.first ?: memberChoices.first().first
         )
     }
     var selectedMemberId by remember {
@@ -1756,7 +1769,10 @@ private fun ConfirmOrEditMedicalDocumentDialog(
 ) {
     var category by remember(initialRecord) { mutableStateOf(initialRecord.category) }
     var title by remember(initialRecord) { mutableStateOf(initialRecord.title) }
-    var memberName by remember(initialRecord) { mutableStateOf(initialRecord.memberName.ifBlank { "Nathalia" }) }
+    var memberName by remember(initialRecord) {
+        val initFirst = initialRecord.memberName.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+        mutableStateOf(initFirst.ifBlank { "Nathalia" })
+    }
     var dateBr by remember(initialRecord) { mutableStateOf(initialRecord.dateBr) }
     var doctorName by remember(initialRecord) { mutableStateOf(initialRecord.doctorName) }
     var doctorSpecialty by remember(initialRecord) { mutableStateOf(initialRecord.doctorSpecialty) }
