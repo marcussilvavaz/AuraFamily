@@ -64,8 +64,8 @@ data class AppReleaseMetadata(
         const val GITHUB_LATEST_RELEASE_API_URL = "https://api.github.com/repos/marcussilvavaz/AuraFamily/releases/latest"
         const val GITHUB_DEFAULT_APK_DOWNLOAD_URL = "https://github.com/marcussilvavaz/AuraFamily/releases/latest/download/Omni.apk"
         const val RELEASE_NOTES_SIMPLE =
-            "• Central de Documentos Médicos (Exames, Ultrassons, Pedidos e Receitas) com abas sem quebra de linha, filtro de membros unificado e comparador evolutivo\n" +
-            "• Câmera multipágina, galeria e PDF com leitura sob demanda via Gemini 2.5 Flash (Chave API Gemini no Perfil)\n" +
+            "• Atualização do motor de IA sob demanda para Gemini 4 Hydrogen (gemini-4-hydrogen) na Central de Documentos Médicos e na Carta de Apoio do Diário\n" +
+            "• Central de Documentos Médicos (Exames, Ultrassons, Pedidos e Receitas) com abas em LazyRow sem quebra de linha, botão '+ Outra folha' corrigido e filtro de membros unificado\n" +
             "• Módulos de Saúde independentes por membro, rastreador minimalista de Água (+1 copo), ocultação automática do Dia Difícil e Card de Gestação expansível no Hub\n" +
             "• Nome e sexo do bebê sincronizados na família, PIN mascarado no Diário Privado, Carta sincronizada e Relatório Médico PDF unificado"
 

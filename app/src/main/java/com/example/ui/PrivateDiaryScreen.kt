@@ -1733,7 +1733,7 @@ private fun SupportLetterGeneratorCard(
                         )
                         Text(
                             text = if (diaryState.hasLocalApiKeyConfigured || hasProfileApiKey) {
-                                "Gemini 2.5 Flash ativa (sincronizada com o Perfil) • Baseada nos seus humores e sintomas"
+                                "Gemini (${com.example.data.GeminiMedicalExtractor.GEMINI_MODEL}) ativa (sincronizada com o Perfil) • Baseada nos seus humores e sintomas"
                             } else {
                                 "Analisa seu humor e sintomas recentes (configure a Chave Gemini no Perfil ou toque na chave ao lado)"
                             },
@@ -2432,7 +2432,7 @@ private fun LocalGeminiApiKeyDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Esta chave Gemini 2.5 Flash é compartilhada entre a Central de Documentos Médicos e a Carta de Apoio via IA. Caso fique em branco ou offline, o Diário usa o gerador empático local automaticamente.",
+                    text = "Esta chave Gemini (${com.example.data.GeminiMedicalExtractor.GEMINI_MODEL}) é compartilhada entre a Central de Documentos Médicos e a Carta de Apoio via IA. Caso fique em branco ou offline, o Diário usa o gerador empático local automaticamente.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -422,11 +422,11 @@ object MedicalDocumentImageProcessor {
 }
 
 /**
- * Cliente REST sob demanda para o modelo oficial `gemini-2.5-flash`.
+ * Cliente REST sob demanda para o modelo oficial `gemini-4-hydrogen`.
  * NUNCA executa em segundo plano e NUNCA contém chave hardcoded.
  */
 object GeminiMedicalExtractor {
-    private const val GEMINI_MODEL = "gemini-2.5-flash"
+    const val GEMINI_MODEL = "gemini-4-hydrogen"
 
     fun resolveConfiguredGeminiApiKey(context: Context): String {
         val fromProfile = runCatching {
@@ -554,6 +554,7 @@ object GeminiMedicalExtractor {
             )
             val generationConfig = JSONObject()
                 .put("temperature", 0.15)
+                .put("maxOutputTokens", 8192)
                 .put("responseMimeType", "application/json")
 
             val requestBody = JSONObject()
@@ -609,14 +610,27 @@ object GeminiMedicalExtractor {
         fallbackCategory: String?
     ): HealthDocumentRecord {
         val root = JSONObject(responseText)
-        val rawCandidateText = root.optJSONArray("candidates")
+        val partsArray = root.optJSONArray("candidates")
             ?.optJSONObject(0)
             ?.optJSONObject("content")
             ?.optJSONArray("parts")
-            ?.optJSONObject(0)
-            ?.optString("text", "")
-            ?.trim()
-            .orEmpty()
+        var rawCandidateText = ""
+        if (partsArray != null) {
+            for (i in 0 until partsArray.length()) {
+                val partObj = partsArray.optJSONObject(i) ?: continue
+                if (partObj.optBoolean("thought", false)) continue
+                val t = partObj.optString("text", "").trim()
+                if (t.isNotBlank()) {
+                    rawCandidateText = t
+                }
+            }
+            if (rawCandidateText.isBlank() && partsArray.length() > 0) {
+                rawCandidateText = partsArray.optJSONObject(partsArray.length() - 1)
+                    ?.optString("text", "")
+                    ?.trim()
+                    .orEmpty()
+            }
+        }
 
         val cleanedJson = rawCandidateText
             .removePrefix("```json")

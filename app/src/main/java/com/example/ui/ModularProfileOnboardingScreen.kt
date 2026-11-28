@@ -856,11 +856,11 @@ fun ModularProfileEditorContent(
         }
 
         // =====================================================================
-        // 5. CHAVE API GEMINI (IA SOB DEMANDA — GEMINI 2.5 FLASH)
+        // 5. CHAVE API GEMINI (IA SOB DEMANDA — GEMINI 4 HYDROGEN)
         // =====================================================================
         ModularBlockCard(
             title = "Chave API Gemini (IA Sob Demanda)",
-            subtitle = "Usada exclusivamente ao tocar em Analisar Exame/Ultrassom ou Gerar Carta de Apoio (gemini-2.5-flash)",
+            subtitle = "Usada exclusivamente ao tocar em Analisar Exame/Ultrassom ou Gerar Carta de Apoio (${com.example.data.GeminiMedicalExtractor.GEMINI_MODEL})",
             icon = Icons.Default.Key,
             accentColor = MaterialTheme.colorScheme.primary
         ) {
@@ -921,7 +921,7 @@ fun ModularProfileEditorContent(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "✓ Chave API Gemini configurada (${config.geminiApiKey.take(6)}••••••) • Pronta para gemini-2.5-flash sob demanda",
+                            text = "✓ Chave API Gemini configurada (${config.geminiApiKey.take(6)}••••••) • Pronta para ${com.example.data.GeminiMedicalExtractor.GEMINI_MODEL} sob demanda",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.ExtraBold,
                             color = IncomeEmerald,

@@ -746,7 +746,7 @@ class PrivateDiaryRepository(
 
     /**
      * Generates a personalized, empathetic support letter in pt-BR based on recent mood and symptom entries.
-     * Uses the Gemini API (gemini-2.5-flash) on demand if a valid key is available via Profile or BuildConfig,
+     * Uses the Gemini API (gemini-4-hydrogen) on demand if a valid key is available via Profile or BuildConfig,
      * and gracefully falls back to a rich, contextual local empathetic letter generator when offline or unconfigured.
      */
     suspend fun generatePersonalizedSupportLetter(
@@ -896,7 +896,7 @@ class PrivateDiaryRepository(
             4. Feche com uma despedida calorosa e variada (ex.: "Um abraço bem apertado, Omni 🌿", "Tô por aqui com você, Omni ✨", "Com todo carinho, seu cantinho no Omni 💛").
         """.trimIndent()
 
-        val modelsToTry = listOf("gemini-2.5-flash", "gemini-2.0-flash")
+        val modelsToTry = listOf(GeminiMedicalExtractor.GEMINI_MODEL)
         for (modelId in modelsToTry) {
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey"
             val payload = JSONObject().apply {
@@ -920,6 +920,7 @@ class PrivateDiaryRepository(
                     JSONObject().apply {
                         put("temperature", 0.95)
                         put("topP", 0.95)
+                        put("maxOutputTokens", 8192)
                     }
                 )
             }
@@ -938,9 +939,25 @@ class PrivateDiaryRepository(
                         val firstCandidate = candidates?.optJSONObject(0)
                         val content = firstCandidate?.optJSONObject("content")
                         val parts = content?.optJSONArray("parts")
-                        val text = parts?.optJSONObject(0)?.optString("text").orEmpty()
-                        if (text.isNotBlank()) {
-                            return text
+                        var extractedText = ""
+                        if (parts != null) {
+                            for (i in 0 until parts.length()) {
+                                val partObj = parts.optJSONObject(i) ?: continue
+                                if (partObj.optBoolean("thought", false)) continue
+                                val t = partObj.optString("text", "").trim()
+                                if (t.isNotBlank()) {
+                                    extractedText = t
+                                }
+                            }
+                            if (extractedText.isBlank() && parts.length() > 0) {
+                                extractedText = parts.optJSONObject(parts.length() - 1)
+                                    ?.optString("text", "")
+                                    ?.trim()
+                                    .orEmpty()
+                            }
+                        }
+                        if (extractedText.isNotBlank()) {
+                            return extractedText
                         }
                     }
                 }

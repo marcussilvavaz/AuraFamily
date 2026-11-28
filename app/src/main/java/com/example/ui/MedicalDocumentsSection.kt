@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -346,13 +347,12 @@ fun MedicalDocumentsCenterCard(
             )
 
             // 4 Sub-tabs: Exames | Ultrassons | Pedidos | Receitas
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                HealthDocumentCategory.allCategories.forEach { cat ->
+                items(HealthDocumentCategory.allCategories) { cat ->
                     val selected = selectedCategoryTab == cat
                     val count = countsByCategory[cat] ?: 0
                     val labelText = "${HealthDocumentCategory.emojiFor(cat)} ${HealthDocumentCategory.labelFor(cat)} ($count)"
@@ -1545,8 +1545,6 @@ private fun MultiPageCaptureAndAnalyzeDialog(
                                     fontWeight = FontWeight.Bold
                                 )
                                 TextButton(onClick = { launchCameraCapture() }) {
-                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
                                     Text("+ Outra folha", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                                 }
                             }
@@ -1672,7 +1670,7 @@ private fun MultiPageCaptureAndAnalyzeDialog(
                         CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = "Analisando ${stagedPages.size} folha(s) com Gemini 2.5 Flash...",
+                            text = "Analisando ${stagedPages.size} folha(s) com Gemini (${GeminiMedicalExtractor.GEMINI_MODEL})...",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Bold
                         )
