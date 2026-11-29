@@ -7,7 +7,7 @@
     android:orientation="vertical"
     android:padding="10dp">
 
-    <!-- Row 1: Header + Last Reading + Floating Quick Measure Button -->
+    <!-- Row 1: Header + Last Glucose & Insulin + Quick Measure / Insulin Buttons -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -23,34 +23,69 @@
 
             <TextView
                 android:id="@+id/widget_glucose_main_title"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="🩸 Monitoramento de Glicemia"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:singleLine="true"
+                android:text="🩺 Glicemia &amp; Insulina"
                 android:textColor="@color/widget_text_primary"
-                android:textSize="12sp"
+                android:textSize="11.5sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/widget_glucose_last_reading"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Última: -- mg/dL"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:singleLine="true"
+                android:text="🩸 Última: -- mg/dL"
                 android:textColor="@color/widget_accent_blue"
-                android:textSize="11sp"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_insulin_last_applied"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:singleLine="true"
+                android:text="💉 Última insulina: --"
+                android:textColor="@color/widget_accent_emerald"
+                android:textSize="9.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
         <TextView
             android:id="@+id/widget_glucose_btn_quick_measure"
             android:layout_width="wrap_content"
-            android:layout_height="30dp"
+            android:layout_height="28dp"
+            android:layout_marginStart="4dp"
             android:background="@drawable/omni_widget_accent_pill"
             android:gravity="center"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:text="🩸 Medir"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:singleLine="true"
+            android:text="+ Glicemia"
             android:textColor="#FFFFFF"
-            android:textSize="11sp"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_glucose_btn_add_insulin"
+            android:layout_width="wrap_content"
+            android:layout_height="28dp"
+            android:layout_marginStart="4dp"
+            android:background="@drawable/omni_widget_subtle_pill"
+            android:gravity="center"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:singleLine="true"
+            android:text="+ Insulina"
+            android:textColor="@color/widget_accent_emerald"
+            android:textSize="10sp"
             android:textStyle="bold" />
     </LinearLayout>
 

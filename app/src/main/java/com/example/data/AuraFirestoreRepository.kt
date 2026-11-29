@@ -254,6 +254,7 @@ class AuraFirestoreRepository(
                 .map { snapshot ->
                     if (snapshot.exists()) {
                         snapshot.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?.also { prof -> localStore?.syncRemoteProfile(prof) }
                     } else {
                         null
                     }
@@ -506,7 +507,7 @@ class AuraFirestoreRepository(
                     "savingsPercentage" to 20L,
                     "defaultSplitMode" to SplitMode.EQUAL,
                     "members" to memberBadgesToFirestoreList(listOf(myBadge)),
-                    "bankAccounts" to bankAccountsToFirestoreList(BankAccountCatalog.defaultAccounts()),
+                    "bankAccounts" to bankAccountsToFirestoreList(emptyList()),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -525,7 +526,6 @@ class AuraFirestoreRepository(
                         currentRole = finalProfile.memberRole
                     )
                     val sanitizedAccounts = existingHouse.bankAccounts
-                        .ifEmpty { BankAccountCatalog.defaultAccounts() }
                         .map { it.sanitized() }
                     val cleanMural = existingHouse.muralItems.filterNot { it.id.startsWith("mural_seed_") }
                     val isLegacy503020 = existingHouse.needsPercentage == 50L &&
@@ -716,7 +716,6 @@ class AuraFirestoreRepository(
             val existingAccountIds = targetHouse?.bankAccounts.orEmpty().map { it.id }.toSet()
             val mergedAccounts = (targetHouse?.bankAccounts.orEmpty() +
                 dupHouse.bankAccounts.filterNot { it.id in existingAccountIds })
-                .ifEmpty { BankAccountCatalog.defaultAccounts() }
                 .map { it.sanitized() }
             val mergedCategories = (targetHouse?.customCategories.orEmpty() + dupHouse.customCategories)
                 .map { it.trim() }
@@ -847,7 +846,7 @@ class AuraFirestoreRepository(
                 h.copy(
                     id = houseSnap.id,
                     householdId = houseSnap.id,
-                    bankAccounts = h.bankAccounts.ifEmpty { BankAccountCatalog.defaultAccounts() }.map { it.sanitized() },
+                    bankAccounts = h.bankAccounts.map { it.sanitized() },
                     muralItems = h.muralItems.filterNot { it.id.startsWith("mural_seed_") }
                 )
             } ?: Household(id = householdId, householdId = householdId)
@@ -923,46 +922,80 @@ class AuraFirestoreRepository(
                 for (doc in healthSnap?.documents.orEmpty()) {
                     val data = doc.data ?: continue
                     val logType = (data["logType"] as? String).orEmpty()
-                    if (logType == "BLOOD_PRESSURE" || data.containsKey("systolic")) {
+                    if (logType == "BP" || logType == "BLOOD_PRESSURE" || data.containsKey("systolic")) {
                         val systolic = (data["systolic"] as? Number)?.toInt() ?: continue
                         val diastolic = (data["diastolic"] as? Number)?.toInt() ?: continue
-                        val pulse = (data["pulseBpm"] as? Number)?.toInt() ?: 75
+                        val pulse = (data["pulseBpm"] as? Number)?.toInt() ?: 72
+                        val dateEpoch = (data["dateEpochDay"] as? Number)?.toLong()
                         val dateIso = (data["dateIso"] as? String).orEmpty()
-                        val timeFormatted = (data["timeFormatted"] as? String).orEmpty()
+                            .ifBlank { dateEpoch?.let { DateCalendarUtils.formatIsoDate(it) } ?: DateCalendarUtils.todayIsoDate() }
+                        val resolvedEpoch = dateEpoch ?: DateCalendarUtils.parseIsoOrBrDateToEpochDay(dateIso) ?: DateCalendarUtils.todayEpochDay()
+                        val timeHHmm = (data["timeHHmm"] as? String).orEmpty()
+                            .ifBlank { (data["timeFormatted"] as? String).orEmpty() }
+                            .ifBlank { "21:00" }
                         val memberId = (data["memberId"] as? String)?.trim().orEmpty()
+                        val rawMemberName = (data["memberName"] as? String)?.trim().orEmpty()
+                        val resolvedMemberName = if (HealthModuleState.isPlaceholderMember(memberId, rawMemberName)) {
+                            profile.displayName.ifBlank { "Marcus" }
+                        } else {
+                            rawMemberName
+                        }
                         val notes = (data["notes"] as? String).orEmpty()
-                        val epochMs = (data["timestampEpochMillis"] as? Number)?.toLong() ?: System.currentTimeMillis()
+                        val privacyScope = (data["privacyScope"] as? String).orEmpty().ifBlank { PrivacyScope.FAMILY }
+                        val epochMs = (data["createdAtMillis"] as? Number)?.toLong()
+                            ?: (data["timestampEpochMillis"] as? Number)?.toLong()
+                            ?: System.currentTimeMillis()
                         remoteBp.add(
                             BloodPressureRecord(
                                 id = doc.id,
-                                dateIso = dateIso.ifBlank { DateCalendarUtils.todayIsoDate() },
-                                timeFormatted = timeFormatted.ifBlank { "08:00" },
+                                dateIso = dateIso,
+                                dateEpochDay = resolvedEpoch,
+                                timeHHmm = timeHHmm,
                                 systolic = systolic,
                                 diastolic = diastolic,
                                 pulseBpm = pulse,
-                                memberId = memberId.ifBlank { profile.displayName.ifBlank { "Marcus" } },
                                 notes = notes,
-                                timestampEpochMillis = epochMs
+                                privacyScope = privacyScope,
+                                memberId = memberId,
+                                memberName = resolvedMemberName,
+                                createdAtMillis = epochMs
                             )
                         )
                     } else if (data.containsKey("valueMgDl")) {
                         val valueMgDl = (data["valueMgDl"] as? Number)?.toInt() ?: continue
                         val rawSlot = (data["slot"] as? String).orEmpty()
+                        val dateEpoch = (data["dateEpochDay"] as? Number)?.toLong()
                         val dateIso = (data["dateIso"] as? String).orEmpty()
-                        val timeFormatted = (data["timeFormatted"] as? String).orEmpty()
+                            .ifBlank { dateEpoch?.let { DateCalendarUtils.formatIsoDate(it) } ?: DateCalendarUtils.todayIsoDate() }
+                        val resolvedEpoch = dateEpoch ?: DateCalendarUtils.parseIsoOrBrDateToEpochDay(dateIso) ?: DateCalendarUtils.todayEpochDay()
+                        val timeHHmm = (data["timeHHmm"] as? String).orEmpty()
+                            .ifBlank { (data["timeFormatted"] as? String).orEmpty() }
+                            .ifBlank { "08:00" }
                         val memberId = (data["memberId"] as? String)?.trim().orEmpty()
+                        val rawMemberName = (data["memberName"] as? String)?.trim().orEmpty()
+                        val resolvedMemberName = if (HealthModuleState.isPlaceholderMember(memberId, rawMemberName)) {
+                            profile.displayName.ifBlank { "Marcus" }
+                        } else {
+                            rawMemberName
+                        }
                         val notes = (data["notes"] as? String).orEmpty()
-                        val epochMs = (data["timestampEpochMillis"] as? Number)?.toLong() ?: System.currentTimeMillis()
+                        val privacyScope = (data["privacyScope"] as? String).orEmpty().ifBlank { PrivacyScope.FAMILY }
+                        val epochMs = (data["createdAtMillis"] as? Number)?.toLong()
+                            ?: (data["timestampEpochMillis"] as? Number)?.toLong()
+                            ?: System.currentTimeMillis()
                         remoteGlucose.add(
                             GlucoseRecord(
                                 id = doc.id,
-                                dateIso = dateIso.ifBlank { DateCalendarUtils.todayIsoDate() },
-                                timeFormatted = timeFormatted.ifBlank { "08:00" },
+                                dateIso = dateIso,
+                                dateEpochDay = resolvedEpoch,
+                                timeHHmm = timeHHmm,
                                 slot = DiabetesSlotCatalog.normalizeSlot(rawSlot),
                                 valueMgDl = valueMgDl,
-                                memberId = memberId.ifBlank { profile.displayName.ifBlank { "Marcus" } },
                                 notes = notes,
-                                timestampEpochMillis = epochMs
+                                privacyScope = privacyScope,
+                                memberId = memberId,
+                                memberName = resolvedMemberName,
+                                createdAtMillis = epochMs
                             )
                         )
                     }
@@ -971,24 +1004,43 @@ class AuraFirestoreRepository(
                 val insulinSnap = runCatching { houseRef.collection("insulin_records").get().await() }.getOrNull()
                 val remoteInsulin = insulinSnap?.documents.orEmpty().mapNotNull { doc ->
                     val data = doc.data ?: return@mapNotNull null
-                    val units = (data["units"] as? Number)?.toInt() ?: return@mapNotNull null
+                    val doseUnits = (data["doseUnits"] as? Number)?.toInt()
+                        ?: (data["units"] as? Number)?.toInt()
+                        ?: return@mapNotNull null
                     val insulinType = (data["insulinType"] as? String)?.trim().orEmpty()
-                    val site = (data["injectionSite"] as? String)?.trim().orEmpty()
+                    val site = (data["site"] as? String)?.trim().orEmpty()
+                        .ifBlank { (data["injectionSite"] as? String)?.trim().orEmpty() }
+                    val dateEpoch = (data["dateEpochDay"] as? Number)?.toLong()
                     val dateIso = (data["dateIso"] as? String)?.trim().orEmpty()
-                    val timeFormatted = (data["timeFormatted"] as? String)?.trim().orEmpty()
+                        .ifBlank { dateEpoch?.let { DateCalendarUtils.formatIsoDate(it) } ?: DateCalendarUtils.todayIsoDate() }
+                    val resolvedEpoch = dateEpoch ?: DateCalendarUtils.parseIsoOrBrDateToEpochDay(dateIso) ?: DateCalendarUtils.todayEpochDay()
+                    val timeHHmm = (data["timeHHmm"] as? String)?.trim().orEmpty()
+                        .ifBlank { (data["timeFormatted"] as? String)?.trim().orEmpty() }
+                        .ifBlank { "08:00" }
                     val memberId = (data["memberId"] as? String)?.trim().orEmpty()
+                    val rawMemberName = (data["memberName"] as? String)?.trim().orEmpty()
+                    val resolvedMemberName = if (HealthModuleState.isPlaceholderMember(memberId, rawMemberName)) {
+                        profile.displayName.ifBlank { "Marcus" }
+                    } else {
+                        rawMemberName
+                    }
                     val notes = (data["notes"] as? String)?.trim().orEmpty()
-                    val epochMs = (data["timestampEpochMillis"] as? Number)?.toLong() ?: System.currentTimeMillis()
+                    val epochMs = (data["createdAtMillis"] as? Number)?.toLong()
+                        ?: (data["timestampEpochMillis"] as? Number)?.toLong()
+                        ?: System.currentTimeMillis()
                     InsulinRecord(
                         id = doc.id,
-                        dateIso = dateIso.ifBlank { DateCalendarUtils.todayIsoDate() },
-                        timeFormatted = timeFormatted.ifBlank { "08:00" },
-                        insulinType = insulinType.ifBlank { "Basal / Glargina" },
-                        units = units,
-                        injectionSite = site.ifBlank { InsulinSiteCatalog.ABDOMEN_ESQ },
-                        memberId = memberId.ifBlank { profile.displayName.ifBlank { "Marcus" } },
+                        householdId = householdId,
+                        dateIso = dateIso,
+                        dateEpochDay = resolvedEpoch,
+                        timeHHmm = timeHHmm,
+                        insulinType = insulinType.ifBlank { InsulinTypeCatalog.BASAL },
+                        doseUnits = doseUnits,
+                        site = InsulinSiteCatalog.normalizeSite(site.ifBlank { InsulinSiteCatalog.ABDOMEN_ESQ }),
                         notes = notes,
-                        timestampEpochMillis = epochMs
+                        memberId = memberId,
+                        memberName = resolvedMemberName,
+                        createdAtMillis = epochMs
                     )
                 }
 
@@ -1384,7 +1436,7 @@ class AuraFirestoreRepository(
                     "savingsPercentage" to 20L,
                     "defaultSplitMode" to SplitMode.EQUAL,
                     "members" to memberBadgesToFirestoreList(listOf(myMemberBadge)),
-                    "bankAccounts" to bankAccountsToFirestoreList(BankAccountCatalog.defaultAccounts()),
+                    "bankAccounts" to bankAccountsToFirestoreList(emptyList()),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -1564,7 +1616,7 @@ class AuraFirestoreRepository(
                 institution = account.institution.trim().take(60).ifBlank { "Banco" },
                 iconEmoji = account.iconEmoji.trim().take(16).ifBlank { "🏦" }
             )
-            val baseAccounts = currentHousehold?.bankAccounts.orEmpty().ifEmpty { BankAccountCatalog.defaultAccounts() }.toMutableList()
+            val baseAccounts = currentHousehold?.bankAccounts.orEmpty().toMutableList()
             val idx = baseAccounts.indexOfFirst { it.id == cleanId }
             if (idx >= 0) {
                 baseAccounts[idx] = cleanAcc
@@ -1579,6 +1631,8 @@ class AuraFirestoreRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            localStore?.saveBankAccount(cleanAcc)
+            appContext?.let { com.example.widget.OmniHomeWidgetProvider.requestUpdate(it) }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1600,8 +1654,8 @@ class AuraFirestoreRepository(
         var docPath = "households/$householdId"
         return try {
             requireUserId()
-            val baseAccounts = currentHousehold?.bankAccounts.orEmpty().ifEmpty { BankAccountCatalog.defaultAccounts() }
-            val remaining = baseAccounts.filterNot { it.id == accountId }.ifEmpty { BankAccountCatalog.defaultAccounts() }
+            val baseAccounts = currentHousehold?.bankAccounts.orEmpty()
+            val remaining = baseAccounts.filterNot { it.id == accountId }
             val ref = db.collection("households").document(householdId)
             docPath = ref.path
             ref.update(
@@ -1610,6 +1664,8 @@ class AuraFirestoreRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            localStore?.deleteBankAccount(accountId)
+            appContext?.let { com.example.widget.OmniHomeWidgetProvider.requestUpdate(it) }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1635,13 +1691,13 @@ class AuraFirestoreRepository(
                     if (snapshot.exists()) {
                         val loaded = snapshot.toObject(Household::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         if (loaded != null) {
-                            val sanitizedAccounts = loaded.bankAccounts
-                                .ifEmpty { BankAccountCatalog.defaultAccounts() }
-                                .map { it.sanitized() }
+                            val sanitizedAccounts = loaded.bankAccounts.map { it.sanitized() }
                             loaded.copy(
                                 bankAccounts = sanitizedAccounts,
                                 muralItems = loaded.muralItems.filterNot { it.id.startsWith("mural_seed_") }
-                            )
+                            ).also { clean ->
+                                localStore?.syncRemoteHousehold(clean)
+                            }
                         } else {
                             null
                         }
@@ -1801,6 +1857,7 @@ class AuraFirestoreRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            appContext?.let { com.example.widget.OmniHomeWidgetProvider.requestUpdate(it) }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2043,6 +2100,7 @@ class AuraFirestoreRepository(
                             )
                         }
                         .sortedWith(compareBy<TaskItem> { it.completed }.thenBy { it.dateEpochDay }.thenBy { it.alarmHour })
+                        .also { tasks -> localStore?.syncRemoteTasks(tasks) }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -2207,6 +2265,7 @@ class AuraFirestoreRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             docRef.set(payload).await()
+            appContext?.let { com.example.widget.OmniHomeWidgetProvider.requestUpdate(it) }
             Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -2314,6 +2373,7 @@ class AuraFirestoreRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            appContext?.let { com.example.widget.OmniHomeWidgetProvider.requestUpdate(it) }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2535,7 +2595,9 @@ class AuraFirestoreRepository(
                     ).await()
                 }
             }
-            Result.success(Unit)
+            Result.success(Unit).also {
+                appContext?.let { ctx -> com.example.widget.OmniHomeWidgetProvider.requestUpdate(ctx) }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -2556,6 +2618,7 @@ class AuraFirestoreRepository(
             val ref = db.collection("households").document(householdId).collection("tasks").document(taskId)
             docPath = ref.path
             ref.delete().await()
+            appContext?.let { com.example.widget.OmniHomeWidgetProvider.requestUpdate(it) }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2610,6 +2673,7 @@ class AuraFirestoreRepository(
                             )
                         }
                         .sortedByDescending { it.dateEpochDay }
+                        .also { txs -> localStore?.syncRemoteTransactions(txs) }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -2818,8 +2882,8 @@ class AuraFirestoreRepository(
                     "splitShares" to splitSharesToFirestoreList(splitShares),
                     "linkedTaskId" to (if (idx == 0) linkedTaskId.take(128) else ""),
                     "generateCalendarTask" to (if (idx == 0) generateCalendarTask else false),
-                    "accountId" to accountId.take(64).ifBlank { "acc_nubank" },
-                    "accountName" to accountName.take(80).ifBlank { "Nubank" },
+                    "accountId" to accountId.take(64),
+                    "accountName" to accountName.take(80),
                     "destinationAccountId" to destinationAccountId.take(64),
                     "destinationAccountName" to destinationAccountName.take(80),
                     "isRecurring" to isRecurring,
@@ -2873,6 +2937,7 @@ class AuraFirestoreRepository(
                     }
                 }
             }
+            appContext?.let { com.example.widget.OmniHomeWidgetProvider.requestUpdate(it) }
             Result.success(firstDocId)
         } catch (e: CancellationException) {
             throw e
@@ -2956,8 +3021,8 @@ class AuraFirestoreRepository(
                     "dateEpochDay" to dateEpochDay.coerceIn(0L, 100000L),
                     "yearMonth" to ym,
                     "privacyScope" to validScope,
-                    "accountId" to accountId.take(64).ifBlank { "acc_nubank" },
-                    "accountName" to accountName.take(80).ifBlank { "Nubank" },
+                    "accountId" to accountId.take(64),
+                    "accountName" to accountName.take(80),
                     "destinationAccountId" to destinationAccountId.take(64),
                     "destinationAccountName" to destinationAccountName.take(80),
                     "isRecurring" to isRecurring,
@@ -2966,6 +3031,7 @@ class AuraFirestoreRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            appContext?.let { com.example.widget.OmniHomeWidgetProvider.requestUpdate(it) }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2994,11 +3060,12 @@ class AuraFirestoreRepository(
             ref.update(
                 mapOf(
                     "isPaid" to isPaid,
-                    "accountId" to accountId.take(64).ifBlank { "acc_nubank" },
-                    "accountName" to accountName.take(80).ifBlank { "Nubank" },
+                    "accountId" to accountId.take(64),
+                    "accountName" to accountName.take(80),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            appContext?.let { com.example.widget.OmniHomeWidgetProvider.requestUpdate(it) }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -3020,6 +3087,7 @@ class AuraFirestoreRepository(
             val ref = db.collection("households").document(householdId).collection("transactions").document(transactionId)
             docPath = ref.path
             ref.delete().await()
+            appContext?.let { com.example.widget.OmniHomeWidgetProvider.requestUpdate(it) }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

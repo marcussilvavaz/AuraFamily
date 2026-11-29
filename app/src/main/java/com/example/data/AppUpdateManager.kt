@@ -64,10 +64,10 @@ data class AppReleaseMetadata(
         const val GITHUB_LATEST_RELEASE_API_URL = "https://api.github.com/repos/marcussilvavaz/AuraFamily/releases/latest"
         const val GITHUB_DEFAULT_APK_DOWNLOAD_URL = "https://github.com/marcussilvavaz/AuraFamily/releases/latest/download/Omni.apk"
         const val RELEASE_NOTES_SIMPLE =
-            "• Estúdio de Cores Independente por Modo (Claro, Escuro e AMOLED) e por Membro, com 4 camadas de cor, paleta expandida e pré-visualização ao vivo\n" +
-            "• Cabeçalho superior unificado com busca no Hub, botão '+' (Criação Rápida) e Microfone em 1 toque (sem botão flutuante inferior)\n" +
-            "• Hub, Agenda, Saúde (3 sub-abas), Diário e Mural refinados: Lista de Compras e Recados separados com níveis de importância e estado recolhível salvo\n" +
-            "• Comando de Voz Inteligente aprimorado: despesas pagas debitam direto em Finanças sem tarefa/alarme retroativo na Agenda e múltiplos gastos na mesma frase"
+            "• Widgets Interativos na Tela Inicial: Agenda de Hoje com '+' flutuante e conclusão em 1 toque sincronizada na nuvem\n" +
+            "• Widget Finanças & Contas 100% real (sem contas fictícias), botão de privacidade e '+ Gasto' direto da tela inicial\n" +
+            "• Widget Lista & Mural da Família com itens de compras e recados fixados (📌) sincronizados no Firestore em tempo real\n" +
+            "• Widget Saúde: Glicemia & Insulina com último registro de ambos, botão '+ Insulina' com rodízio automático de local e pré-visualização real no seletor de widgets"
 
         const val DEFAULT_RELEASE_NOTES = RELEASE_NOTES_SIMPLE
     }

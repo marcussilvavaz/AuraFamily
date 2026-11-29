@@ -94,11 +94,11 @@
                 android:resource="@xml/omni_agenda_widget_info" />
         </receiver>
 
-        <!-- 2. Widget Independente: Omni • Monitoramento de Glicemia -->
+        <!-- 2. Widget Independente: Omni • Glicemia & Insulina -->
         <receiver
             android:name=".widget.OmniGlucoseWidgetProvider"
             android:exported="true"
-            android:label="Omni • Monitoramento de Glicemia">
+            android:label="Omni • Glicemia &amp; Insulina">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.auramanager.app.ACTION_GLUCOSE_WIDGET_TIMER_TOGGLE" />

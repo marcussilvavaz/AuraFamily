@@ -22,6 +22,7 @@ import com.example.data.HealthRepository
 import com.example.data.LocalOfflineStore
 import com.example.data.OmniBackupAndMigrationManager
 import com.example.data.formatCurrencyBrl
+import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -53,7 +54,7 @@ object OmniCategoryWidgetsUpdater {
             }
         }
 
-        // 2. Glucose Monitoring Widget
+        // 2. Glucose & Insulin Monitoring Widget
         runCatching {
             val comp = ComponentName(appContext, OmniGlucoseWidgetProvider::class.java)
             val ids = manager.getAppWidgetIds(comp)
@@ -124,6 +125,54 @@ object OmniCategoryWidgetsUpdater {
         )
     }
 
+    fun buildQuickInsulinDialogPendingIntent(
+        context: Context,
+        requestCode: Int
+    ): PendingIntent {
+        val intent = Intent(context, QuickGlucoseWidgetDialogActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(QuickGlucoseWidgetDialogActivity.EXTRA_DIALOG_MODE, QuickGlucoseWidgetDialogActivity.MODE_INSULIN)
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    fun buildQuickNewTaskDialogPendingIntent(
+        context: Context,
+        requestCode: Int
+    ): PendingIntent {
+        val intent = Intent(context, QuickGlucoseWidgetDialogActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(QuickGlucoseWidgetDialogActivity.EXTRA_DIALOG_MODE, QuickGlucoseWidgetDialogActivity.MODE_NEW_TASK)
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    fun buildQuickNewExpenseDialogPendingIntent(
+        context: Context,
+        requestCode: Int
+    ): PendingIntent {
+        val intent = Intent(context, QuickGlucoseWidgetDialogActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(QuickGlucoseWidgetDialogActivity.EXTRA_DIALOG_MODE, QuickGlucoseWidgetDialogActivity.MODE_NEW_EXPENSE)
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
     fun buildQuickFamilyMuralDialogPendingIntent(
         context: Context,
         requestCode: Int
@@ -143,7 +192,8 @@ object OmniCategoryWidgetsUpdater {
 
 /**
  * Widget 1/4: "Omni • Agenda & Tarefas"
- * Compact 2x2 resizable widget with scrollable ListView of all today's personal & family tasks and 1-tap completion.
+ * Resizable 4x2 widget with scrollable ListView of today's real personal & family tasks, 1-tap completion,
+ * quick "+ Tarefa" translucent modal, and cloud/local sync refresh.
  */
 class OmniAgendaWidgetProvider : AppWidgetProvider() {
 
@@ -157,27 +207,69 @@ class OmniAgendaWidgetProvider : AppWidgetProvider() {
                 if (taskId.isNotBlank()) {
                     val todayIso = DateCalendarUtils.formatIsoDate(DateCalendarUtils.todayEpochDay())
                     val localStore = LocalOfflineStore(appContext)
+                    val targetTask = localStore.tasksFlow.value.firstOrNull { it.id == taskId }
+                    val loggedBadge = localStore.resolveLoggedMemberBadge()
                     localStore.toggleTaskCompleted(
                         taskId = taskId,
                         completed = newCompleted,
+                        completedByUserId = loggedBadge.userId,
+                        completedByName = loggedBadge.displayName,
                         targetDateIso = todayIso
                     )
-                    val houseId = localStore.userProfileFlow.value.householdId
-                    CoroutineScope(Dispatchers.IO).launch {
-                        runCatching {
-                            AuraFirestoreRepository(appContext).toggleTaskCompleted(
-                                householdId = houseId,
-                                taskId = taskId,
-                                completed = newCompleted,
-                                targetDateIso = todayIso
+                    if (targetTask != null) {
+                        if (newCompleted && !targetTask.isRecurringOrMultiDay) {
+                            AlarmScheduler.cancelTaskAlarm(appContext, taskId)
+                        } else if (!newCompleted && targetTask.alarmEnabled) {
+                            AlarmScheduler.scheduleTaskAlarm(
+                                context = appContext,
+                                taskId = targetTask.id,
+                                title = targetTask.title,
+                                category = targetTask.category,
+                                dateEpochDay = targetTask.dateEpochDay,
+                                hour = targetTask.alarmHour.toInt(),
+                                minute = targetTask.alarmMinute.toInt(),
+                                ringtoneCategory = targetTask.ringtoneCategory
                             )
                         }
                     }
                     OmniHomeWidgetProvider.requestUpdate(appContext)
+
+                    val houseId = localStore.userProfileFlow.value.householdId
+                        .ifBlank { localStore.householdFlow.value.householdId }
+                    if (houseId.isNotBlank() && FirebaseAuth.getInstance().currentUser != null) {
+                        val pendingResult = goAsync()
+                        CoroutineScope(Dispatchers.IO).launch {
+                            try {
+                                AuraFirestoreRepository(appContext).toggleTaskCompleted(
+                                    householdId = houseId,
+                                    taskId = taskId,
+                                    completed = newCompleted,
+                                    targetDateIso = todayIso,
+                                    completedByUserId = loggedBadge.userId,
+                                    completedByName = loggedBadge.displayName,
+                                    taskForAutoExpense = targetTask
+                                )
+                                OmniHomeWidgetProvider.requestUpdate(appContext)
+                            } finally {
+                                pendingResult.finish()
+                            }
+                        }
+                    }
                 }
             }
             OmniHomeWidgetProvider.ACTION_WIDGET_REFRESH -> {
                 OmniHomeWidgetProvider.requestUpdate(appContext)
+                if (FirebaseAuth.getInstance().currentUser != null) {
+                    val pendingResult = goAsync()
+                    CoroutineScope(Dispatchers.IO).launch {
+                        try {
+                            AuraFirestoreRepository(appContext).forceFullCloudSyncNow()
+                            OmniHomeWidgetProvider.requestUpdate(appContext)
+                        } finally {
+                            pendingResult.finish()
+                        }
+                    }
+                }
             }
         }
     }
@@ -202,10 +294,11 @@ class OmniAgendaWidgetProvider : AppWidgetProvider() {
                 .map { it.withCompletedForDate(todayEpoch) }
             val pendingCount = todayTasks.count { !it.completed }
             val doneCount = todayTasks.count { it.completed }
+            val dateShort = DateCalendarUtils.formatEpochDayPt(todayEpoch).substringBefore(",")
             val subtitle = when {
-                todayTasks.isEmpty() -> "Livre hoje • ${DateCalendarUtils.formatEpochDayPt(todayEpoch)}"
-                pendingCount == 0 -> "✓ $doneCount concluída(s) hoje"
-                else -> "$pendingCount pendente(s) • $doneCount feita(s)"
+                todayTasks.isEmpty() -> "Livre hoje • $dateShort"
+                pendingCount == 0 -> "✓ $doneCount feita(s) • $dateShort"
+                else -> "$pendingCount pendente(s) • $dateShort"
             }
             views.setTextViewText(R.id.widget_agenda_subtitle, subtitle)
 
@@ -219,11 +312,7 @@ class OmniAgendaWidgetProvider : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(
                 R.id.widget_agenda_btn_add,
-                OmniCategoryWidgetsUpdater.buildMainActivityIntent(
-                    context,
-                    9202,
-                    OmniHomeWidgetProvider.WIDGET_ACTION_OPEN_AGENDA
-                )
+                OmniCategoryWidgetsUpdater.buildQuickNewTaskDialogPendingIntent(context, 9202)
             )
             views.setOnClickPendingIntent(
                 R.id.widget_agenda_btn_voice,
@@ -280,9 +369,9 @@ class OmniAgendaWidgetProvider : AppWidgetProvider() {
 }
 
 /**
- * Widget 2/4: "Omni • Monitoramento de Glicemia"
- * Compact resizable widget showing latest reading, period selector chips, post-meal timer,
- * and "🩸 Medir" button launching QuickGlucoseWidgetDialogActivity over the home screen.
+ * Widget 2/4: "Omni • Glicemia & Insulina"
+ * Resizable 4x2 widget showing latest glucose reading & latest insulin application,
+ * 6 official period chips, post-meal 1h timer, "+ Glicemia" and "+ Insulina" quick modal buttons.
  */
 class OmniGlucoseWidgetProvider : AppWidgetProvider() {
 
@@ -375,20 +464,37 @@ class OmniGlucoseWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.omni_widget_glucose)
             val healthRepo = HealthRepository(context)
             val state = healthRepo.stateFlow.value
-            val latest = state.glucoseRecords.firstOrNull()
+            val activeBadge = LocalOfflineStore(context).resolveLoggedMemberBadge()
+            val todayIso = DateCalendarUtils.todayIsoDate()
+
+            val latest = state.glucoseRecords.firstOrNull { rec ->
+                rec.memberName.equals(activeBadge.displayName, ignoreCase = true) ||
+                    rec.memberId == activeBadge.userId
+            } ?: state.glucoseRecords.firstOrNull()
 
             if (latest != null) {
-                val memTag = if (latest.memberName.isNotBlank()) " • ${latest.memberName}" else ""
+                val memName = latest.memberName.trim().let { raw ->
+                    if (raw.isBlank() || raw.equals("Você", true) || raw.equals("Família", true)) {
+                        activeBadge.displayName
+                    } else raw
+                }
                 views.setTextViewText(
                     R.id.widget_glucose_last_reading,
-                    "Última: ${latest.valueMgDl} mg/dL (${latest.slot}$memTag • ${latest.timeHHmm})"
+                    "🩸 ${latest.valueMgDl} mg/dL (${latest.slot} • $memName • ${latest.timeHHmm})"
                 )
             } else {
                 views.setTextViewText(
                     R.id.widget_glucose_last_reading,
-                    "Nenhuma medição hoje • Toque em Medir"
+                    "🩸 Sem medição (${activeBadge.displayName}) • Toque + Glicemia"
                 )
             }
+
+            val insulinBanner = state.formatLatestInsulinBanner(
+                memberId = activeBadge.userId,
+                memberName = activeBadge.displayName,
+                todayIso = todayIso
+            )
+            views.setTextViewText(R.id.widget_insulin_last_applied, "💉 $insulinBanner")
 
             views.setOnClickPendingIntent(
                 R.id.widget_glucose_header_click,
@@ -412,6 +518,13 @@ class OmniGlucoseWidgetProvider : AppWidgetProvider() {
                     context,
                     9302,
                     defaultDialogSlot
+                )
+            )
+            views.setOnClickPendingIntent(
+                R.id.widget_glucose_btn_add_insulin,
+                OmniCategoryWidgetsUpdater.buildQuickInsulinDialogPendingIntent(
+                    context,
+                    9311
                 )
             )
             views.setOnClickPendingIntent(
@@ -541,8 +654,8 @@ class OmniGlucoseWidgetProvider : AppWidgetProvider() {
 
 /**
  * Widget 3/4: "Omni • Finanças & Cartões"
- * Compact 2x2 resizable widget with consolidated balance, privacy eye toggle, "+ Gasto" button,
- * and scrollable ListView of all bank accounts & cards with balance/limit progress bars.
+ * Resizable 4x3 widget with consolidated real balance, privacy eye toggle, "+ Gasto" floating dialog,
+ * and scrollable ListView of real bank accounts & cards (or empty state when none exist).
  */
 class OmniFinanceWidgetProvider : AppWidgetProvider() {
 
@@ -597,11 +710,7 @@ class OmniFinanceWidgetProvider : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(
                 R.id.widget_finance_btn_add_tx,
-                OmniCategoryWidgetsUpdater.buildMainActivityIntent(
-                    context,
-                    9402,
-                    OmniHomeWidgetProvider.WIDGET_ACTION_OPEN_NEW_TRANSACTION
-                )
+                OmniCategoryWidgetsUpdater.buildQuickNewExpenseDialogPendingIntent(context, 9402)
             )
 
             val eyeIntent = Intent(context, OmniFinanceWidgetProvider::class.java).apply {
@@ -644,7 +753,7 @@ class OmniFinanceWidgetProvider : AppWidgetProvider() {
 
 /**
  * Widget 4/4: "Omni • Lista & Mural da Família"
- * Compact 2x2 resizable widget with scrollable shared family shopping list & mural checklist.
+ * Resizable 4x2 widget with scrollable shared family shopping list & pinned mural notes + real-time Firestore sync.
  */
 class OmniFamilyListWidgetProvider : AppWidgetProvider() {
 
@@ -654,7 +763,27 @@ class OmniFamilyListWidgetProvider : AppWidgetProvider() {
         if (intent.action == OmniCategoryWidgetsUpdater.ACTION_TOGGLE_MURAL_ITEM) {
             val itemId = intent.getStringExtra(OmniWidgetsRemoteViewsService.EXTRA_CLICKED_MURAL_ID).orEmpty()
             if (itemId.isNotBlank()) {
-                OmniBackupAndMigrationManager.toggleFamilyMuralItem(appContext, itemId)
+                val localStore = LocalOfflineStore(appContext)
+                val badge = localStore.resolveLoggedMemberBadge()
+                val updatedList = OmniBackupAndMigrationManager.toggleFamilyMuralItem(
+                    context = appContext,
+                    itemId = itemId,
+                    checkedByName = badge.displayName,
+                    checkedByColorHex = badge.colorHex
+                )
+                val houseId = localStore.userProfileFlow.value.householdId
+                    .ifBlank { localStore.householdFlow.value.householdId }
+                if (houseId.isNotBlank() && FirebaseAuth.getInstance().currentUser != null) {
+                    val pendingResult = goAsync()
+                    CoroutineScope(Dispatchers.IO).launch {
+                        try {
+                            AuraFirestoreRepository(appContext).syncHouseholdMuralItems(houseId, updatedList)
+                            OmniHomeWidgetProvider.requestUpdate(appContext)
+                        } finally {
+                            pendingResult.finish()
+                        }
+                    }
+                }
             }
         }
     }
@@ -673,13 +802,17 @@ class OmniFamilyListWidgetProvider : AppWidgetProvider() {
             appWidgetId: Int
         ) {
             val views = RemoteViews(context.packageName, R.layout.omni_widget_family_list)
-            val items = OmniBackupAndMigrationManager.getFamilyMuralItems(context)
-            val pending = items.count { !it.completed }
-            val done = items.count { it.completed }
-            views.setTextViewText(
-                R.id.widget_family_list_subtitle,
-                "$pending pendente(s) • $done marcado(s)"
-            )
+            val allVisible = OmniBackupAndMigrationManager.getFamilyMuralItems(context)
+                .filter { !it.isNote || it.pinned }
+            val pending = allVisible.count { !it.completed && !it.isNote }
+            val pinnedNotes = allVisible.count { it.isNote && it.pinned && !it.completed }
+            val done = allVisible.count { it.completed }
+            val subtitle = buildString {
+                append("$pending item(ns)")
+                if (pinnedNotes > 0) append(" • $pinnedNotes fixado(s)")
+                if (done > 0) append(" • $done marcado(s)")
+            }
+            views.setTextViewText(R.id.widget_family_list_subtitle, subtitle)
 
             views.setOnClickPendingIntent(
                 R.id.widget_family_list_header_click,

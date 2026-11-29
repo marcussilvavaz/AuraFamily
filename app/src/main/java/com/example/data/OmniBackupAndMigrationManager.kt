@@ -251,8 +251,8 @@ object OmniBackupAndMigrationManager {
     }
 
     fun syncMuralItemsFromRemote(context: Context, remoteItems: List<FamilyMuralItem>) {
-        if (remoteItems.isEmpty()) return
-        saveFamilyMuralItems(context, remoteItems, notifyWidgets = true)
+        val clean = remoteItems.filterNot { it.id.startsWith("mural_seed_") }
+        saveFamilyMuralItems(context, clean, notifyWidgets = true)
     }
 
     fun addFamilyMuralItem(

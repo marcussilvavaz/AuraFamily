@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="250dp"
+    android:height="120dp"
+    android:viewportWidth="250"
+    android:viewportHeight="120">
+    <path
+        android:fillColor="#F7F9FC"
+        android:pathData="M18,2 L232,2 A16,16 0 0 1 248,18 L248,102 A16,16 0 0 1 232,118 L18,118 A16,16 0 0 1 2,102 L2,18 A16,16 0 0 1 18,2 Z"
+        android:strokeWidth="2"
+        android:strokeColor="#D5DFEE" />
+    <!-- Header -->
+    <path
+        android:fillColor="#121622"
+        android:pathData="M16,14 L138,14 A3,3 0 0 1 138,20 L16,20 A3,3 0 0 1 16,14 Z" />
+    <path
+        android:fillColor="#335CFF"
+        android:pathData="M188,10 L236,10 A8,8 0 0 1 236,24 L188,24 A8,8 0 0 1 188,10 Z" />
+    <!-- Pinned Note Row -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M18,34 L232,34 A10,10 0 0 1 240,42 L240,66 A10,10 0 0 1 232,72 L18,72 A10,10 0 0 1 10,66 L10,42 A10,10 0 0 1 18,34 Z"
+        android:strokeWidth="1"
+        android:strokeColor="#E1E8F4" />
+    <path
+        android:fillColor="#D9383A"
+        android:pathData="M26,52 m-6,0 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0" />
+    <path
+        android:fillColor="#121622"
+        android:pathData="M42,46 L176,46 A2.5,2.5 0 0 1 176,51 L42,51 A2.5,2.5 0 0 1 42,46 Z" />
+    <path
+        android:fillColor="#53607A"
+        android:pathData="M42,56 L124,56 A2,2 0 0 1 124,60 L42,60 A2,2 0 0 1 42,56 Z" />
+    <!-- Shopping Item Row -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M18,78 L232,78 A10,10 0 0 1 240,86 L240,104 A10,10 0 0 1 232,110 L18,110 A10,10 0 0 1 10,104 L10,86 A10,10 0 0 1 18,78 Z"
+        android:strokeWidth="1"
+        android:strokeColor="#E1E8F4" />
+    <path
+        android:fillColor="#335CFF"
+        android:pathData="M21,87 L33,87 A3,3 0 0 1 33,99 L21,99 A3,3 0 0 1 21,87 Z" />
+    <path
+        android:fillColor="#121622"
+        android:pathData="M42,91 L148,91 A2.5,2.5 0 0 1 148,96 L42,96 A2.5,2.5 0 0 1 42,91 Z" />
+</vector>

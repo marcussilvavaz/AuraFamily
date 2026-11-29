@@ -23,8 +23,11 @@
 
             <TextView
                 android:id="@+id/widget_family_list_title"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:singleLine="true"
                 android:text="🛒 Lista &amp; Mural da Família"
                 android:textColor="@color/widget_text_primary"
                 android:textSize="12sp"
@@ -32,8 +35,11 @@
 
             <TextView
                 android:id="@+id/widget_family_list_subtitle"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:singleLine="true"
                 android:text="Toque nos itens para marcar"
                 android:textColor="@color/widget_text_secondary"
                 android:textSize="10sp" />

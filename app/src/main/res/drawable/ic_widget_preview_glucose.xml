@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="250dp"
+    android:height="120dp"
+    android:viewportWidth="250"
+    android:viewportHeight="120">
+    <path
+        android:fillColor="#F7F9FC"
+        android:pathData="M18,2 L232,2 A16,16 0 0 1 248,18 L248,102 A16,16 0 0 1 232,118 L18,118 A16,16 0 0 1 2,102 L2,18 A16,16 0 0 1 18,2 Z"
+        android:strokeWidth="2"
+        android:strokeColor="#D5DFEE" />
+    <!-- Glucose (Blue) + Insulin (Emerald) status indicators -->
+    <path
+        android:fillColor="#121622"
+        android:pathData="M14,12 L106,12 A2.5,2.5 0 0 1 106,17 L14,17 A2.5,2.5 0 0 1 14,12 Z" />
+    <path
+        android:fillColor="#335CFF"
+        android:pathData="M14,22 L116,22 A2,2 0 0 1 116,26 L14,26 A2,2 0 0 1 14,22 Z" />
+    <path
+        android:fillColor="#0B6E4F"
+        android:pathData="M14,30 L108,30 A2,2 0 0 1 108,34 L14,34 A2,2 0 0 1 14,30 Z" />
+    <!-- + Glicemia & + Insulina Pills -->
+    <path
+        android:fillColor="#335CFF"
+        android:pathData="M146,12 L190,12 A7,7 0 0 1 190,26 L146,26 A7,7 0 0 1 146,12 Z" />
+    <path
+        android:fillColor="#EAF0FF"
+        android:pathData="M196,12 L238,12 A7,7 0 0 1 238,26 L196,26 A7,7 0 0 1 196,12 Z"
+        android:strokeWidth="1"
+        android:strokeColor="#0B6E4F" />
+    <!-- 6 Period Chips Grid -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M14,44 L82,44 A6,6 0 0 1 82,60 L14,60 A6,6 0 0 1 14,44 Z"
+        android:strokeWidth="1"
+        android:strokeColor="#E1E8F4" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M90,44 L160,44 A6,6 0 0 1 160,60 L90,60 A6,6 0 0 1 90,44 Z"
+        android:strokeWidth="1"
+        android:strokeColor="#E1E8F4" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M168,44 L236,44 A6,6 0 0 1 236,60 L168,60 A6,6 0 0 1 168,44 Z"
+        android:strokeWidth="1"
+        android:strokeColor="#E1E8F4" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M14,65 L82,65 A6,6 0 0 1 82,81 L14,81 A6,6 0 0 1 14,65 Z"
+        android:strokeWidth="1"
+        android:strokeColor="#E1E8F4" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M90,65 L160,65 A6,6 0 0 1 160,81 L90,81 A6,6 0 0 1 90,65 Z"
+        android:strokeWidth="1"
+        android:strokeColor="#E1E8F4" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M168,65 L236,65 A6,6 0 0 1 236,81 L168,81 A6,6 0 0 1 168,65 Z"
+        android:strokeWidth="1"
+        android:strokeColor="#E1E8F4" />
+    <!-- 1h Timer Bar -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M14,88 L236,88 A8,8 0 0 1 236,108 L14,108 A8,8 0 0 1 14,88 Z"
+        android:strokeWidth="1"
+        android:strokeColor="#E1E8F4" />
+    <path
+        android:fillColor="#335CFF"
+        android:pathData="M188,92 L228,92 A6,6 0 0 1 228,104 L188,104 A6,6 0 0 1 188,92 Z" />
+</vector>

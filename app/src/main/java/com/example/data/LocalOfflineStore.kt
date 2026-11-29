@@ -235,12 +235,7 @@ class LocalOfflineStore(context: Context) {
     }
 
     private fun loadBankAccounts(): List<BankAccount> {
-        val raw = prefs.getString(KEY_BANK_ACCOUNTS_JSON, null)
-        if (raw == null) {
-            val defaults = BankAccountCatalog.defaultAccounts().map { it.sanitized() }
-            saveBankAccounts(defaults)
-            return defaults
-        }
+        val raw = prefs.getString(KEY_BANK_ACCOUNTS_JSON, null) ?: return emptyList()
         return try {
             val arr = JSONArray(raw)
             var dirtyCashAccount = false
@@ -267,13 +262,12 @@ class LocalOfflineStore(context: Context) {
                     }
                 }
             }
-            val result = loaded.ifEmpty { BankAccountCatalog.defaultAccounts().map { it.sanitized() } }
             if (dirtyCashAccount) {
-                saveBankAccounts(result)
+                saveBankAccounts(loaded)
             }
-            result
+            loaded
         } catch (_: Exception) {
-            BankAccountCatalog.defaultAccounts().map { it.sanitized() }
+            emptyList()
         }
     }
 
@@ -315,13 +309,14 @@ class LocalOfflineStore(context: Context) {
         }
         saveBankAccounts(current)
         _householdFlow.value = loadHousehold()
+        com.example.widget.OmniHomeWidgetProvider.requestUpdate(appContext)
     }
 
     fun deleteBankAccount(accountId: String) {
         val current = loadBankAccounts().filterNot { it.id == accountId }
-        val safeList = current.ifEmpty { BankAccountCatalog.defaultAccounts().map { it.sanitized() } }
-        saveBankAccounts(safeList)
+        saveBankAccounts(current)
         _householdFlow.value = loadHousehold()
+        com.example.widget.OmniHomeWidgetProvider.requestUpdate(appContext)
     }
 
     private fun loadHousehold(): Household {
@@ -1097,6 +1092,7 @@ class LocalOfflineStore(context: Context) {
             )
         }
         prefs.edit().putString(KEY_TX_JSON, arr.toString()).apply()
+        com.example.widget.OmniHomeWidgetProvider.requestUpdate(appContext)
     }
 
     fun addTransaction(
@@ -1760,6 +1756,136 @@ class LocalOfflineStore(context: Context) {
     }
 
     /**
+     * Resolve o ID e o nome real do membro conectado atualmente (ex.: Marcus ou Nathalia),
+     * evitando placeholders genéricos como "Você" ou "Família".
+     */
+    fun resolveLoggedMemberBadge(fallbackName: String = "Marcus"): FamilyMemberBadge {
+        val profile = _userProfileFlow.value
+        val household = _householdFlow.value
+        fun isBad(raw: String): Boolean {
+            val clean = raw.trim().lowercase()
+            return clean.isBlank() ||
+                clean == "você" ||
+                clean == "voce" ||
+                clean == "vo" ||
+                clean == "família" ||
+                clean == "familia" ||
+                clean == "família omni" ||
+                clean == "membro"
+        }
+        val cleanProfileName = profile.displayName.trim().takeIf { !isBad(it) }
+        val matchedMember = household.members.firstOrNull { m ->
+            !isBad(m.displayName) && (
+                (profile.email.isNotBlank() && m.email.equals(profile.email, ignoreCase = true)) ||
+                    (cleanProfileName != null && m.displayName.equals(cleanProfileName, ignoreCase = true)) ||
+                    m.isCurrentUser
+                )
+        } ?: household.members.firstOrNull { !isBad(it.displayName) }
+
+        val resolvedName = cleanProfileName
+            ?: matchedMember?.displayName?.trim()
+            ?: fallbackName.trim().takeIf { !isBad(it) }
+            ?: "Marcus"
+        val resolvedId = matchedMember?.userId?.takeIf { it.isNotBlank() }
+            ?: profile.userId.takeIf { it.isNotBlank() && it != LOCAL_USER_ID }
+            ?: "mem_${resolvedName.lowercase()}"
+        val resolvedColor = profile.memberColorHex.takeIf { it != 0L }
+            ?: matchedMember?.colorHex?.takeIf { it != 0L }
+            ?: 0xFF0E7C5BL
+        return FamilyMemberBadge(
+            userId = resolvedId,
+            displayName = resolvedName,
+            email = profile.email.ifBlank { matchedMember?.email.orEmpty() },
+            avatarBase64 = profile.avatarBase64.ifBlank { matchedMember?.avatarBase64.orEmpty() },
+            colorHex = resolvedColor,
+            avatarEmoji = profile.avatarEmoji.ifBlank { matchedMember?.avatarEmoji ?: "🌿" },
+            role = profile.memberRole.ifBlank { matchedMember?.role ?: "ADMIN" },
+            isCurrentUser = true
+        )
+    }
+
+    fun syncRemoteProfile(profile: UserProfile) {
+        val current = _userProfileFlow.value
+        if (current.displayName == profile.displayName &&
+            current.householdId == profile.householdId &&
+            current.email == profile.email &&
+            current.themeMode == profile.themeMode &&
+            current.memberColorHex == profile.memberColorHex &&
+            current.avatarEmoji == profile.avatarEmoji
+        ) {
+            return
+        }
+        val cleanHouseId = profile.householdId.ifBlank { current.householdId }.ifBlank { "FAM_OMNI2448" }
+        prefs.edit()
+            .putString(KEY_HOUSEHOLD_ID, cleanHouseId)
+            .putString(KEY_THEME_MODE, profile.themeMode.ifBlank { "SYSTEM" })
+            .putString(KEY_MEMBER_NAME, profile.displayName)
+            .putString(KEY_MEMBER_EMAIL, profile.email)
+            .putString(KEY_MEMBER_AVATAR_BASE64, profile.avatarBase64)
+            .putLong(KEY_MEMBER_COLOR_HEX, profile.memberColorHex)
+            .putString(KEY_MEMBER_EMOJI, profile.avatarEmoji)
+            .putString(KEY_MEMBER_INITIALS, profile.avatarInitials)
+            .putString(KEY_MEMBER_ROLE, profile.memberRole)
+            .putFloat(KEY_MEMBER_SPLIT_PCT, profile.defaultSplitPercentage.toFloat())
+            .apply()
+        _userProfileFlow.value = loadUserProfile()
+        _householdFlow.value = loadHousehold()
+        com.example.widget.OmniHomeWidgetProvider.requestUpdate(appContext)
+    }
+
+    fun syncRemoteHousehold(household: Household) {
+        val cleanHouseholdId = household.householdId.ifBlank { household.id }.ifBlank { "FAM_OMNI2448" }
+        val sanitizedAccounts = household.bankAccounts.map { it.sanitized() }
+        val cleanMural = household.muralItems.filterNot { it.id.startsWith("mural_seed_") }
+        val prevHouse = _householdFlow.value
+        val changed = prevHouse.householdId != cleanHouseholdId ||
+            prevHouse.bankAccounts != sanitizedAccounts ||
+            prevHouse.muralItems != cleanMural ||
+            prevHouse.members != household.members ||
+            prevHouse.name != household.name
+
+        saveBankAccounts(sanitizedAccounts)
+        saveExtraMembers(household.members)
+        prefs.edit()
+            .putString(KEY_HOUSEHOLD_ID, cleanHouseholdId)
+            .putString(KEY_HOUSEHOLD_NAME, household.name.ifBlank { "Família Omni" })
+            .putFloat(KEY_MONTHLY_INCOME, household.monthlyIncomeBrl.toFloat())
+            .putInt(KEY_NEEDS_PCT, household.needsPercentage.toInt())
+            .putInt(KEY_WANTS_PCT, household.wantsPercentage.toInt())
+            .putInt(KEY_SAVINGS_PCT, household.savingsPercentage.toInt())
+            .putString(KEY_DEFAULT_SPLIT_MODE, household.defaultSplitMode.ifBlank { SplitMode.EQUAL })
+            .putBoolean(KEY_INVITE_OPEN, household.inviteOpen)
+            .putString(KEY_PREGNANCY_DPP, household.pregnancyDppDate)
+            .putString(KEY_PREGNANCY_COMP_MODE, household.pregnancyComparisonMode.ifBlank { "TODOS" })
+            .putString(KEY_BABY_NAME, household.babyName)
+            .putString(KEY_BABY_GENDER, household.babyGender.ifBlank { "SURPRESA" })
+            .putString(KEY_GEMINI_API_KEY, household.geminiApiKey)
+            .putString(KEY_CATEGORY_BUDGETS_JSON, serializeDoubleMap(household.categoryBudgetsBrl).toString())
+            .putString(KEY_CUSTOM_CATEGORIES_JSON, serializeStringList(household.customCategories).toString())
+            .apply()
+
+        OmniBackupAndMigrationManager.saveFamilyMuralItems(appContext, cleanMural, notifyWidgets = false)
+        _householdFlow.value = loadHousehold()
+        if (changed) {
+            com.example.widget.OmniHomeWidgetProvider.requestUpdate(appContext)
+        }
+    }
+
+    fun syncRemoteTasks(tasks: List<TaskItem>) {
+        val cleanTasks = tasks.filterNot { it.id.startsWith("task_demo_") }
+        if (cleanTasks == _tasksFlow.value) return
+        saveTasks(cleanTasks)
+        _tasksFlow.value = cleanTasks
+    }
+
+    fun syncRemoteTransactions(transactions: List<FinanceTransaction>) {
+        val cleanTx = transactions.filterNot { it.id.startsWith("tx_demo_") }
+        if (cleanTx == _transactionsFlow.value) return
+        saveTransactions(cleanTx)
+        _transactionsFlow.value = cleanTx
+    }
+
+    /**
      * Substitui o cache local pelos dados reais baixados do Firestore ("Nuvem Primeiro"),
      * garantindo que os widgets da tela inicial e o modo offline reflitam exatamente a família na nuvem.
      */
@@ -1772,7 +1898,7 @@ class LocalOfflineStore(context: Context) {
         savingsGoals: List<SavingsGoal>
     ) {
         val cleanHouseholdId = household.householdId.ifBlank { household.id }.ifBlank { "FAM_OMNI2448" }
-        val sanitizedAccounts = household.bankAccounts.ifEmpty { BankAccountCatalog.defaultAccounts() }.map { it.sanitized() }
+        val sanitizedAccounts = household.bankAccounts.map { it.sanitized() }
         saveBankAccounts(sanitizedAccounts)
         saveExtraMembers(household.members)
         prefs.edit()
@@ -1803,9 +1929,8 @@ class LocalOfflineStore(context: Context) {
             .putString(KEY_CUSTOM_CATEGORIES_JSON, serializeStringList(household.customCategories).toString())
             .apply()
 
-        if (household.muralItems.isNotEmpty()) {
-            OmniBackupAndMigrationManager.saveFamilyMuralItems(appContext, household.muralItems, notifyWidgets = false)
-        }
+        val cleanMural = household.muralItems.filterNot { it.id.startsWith("mural_seed_") }
+        OmniBackupAndMigrationManager.saveFamilyMuralItems(appContext, cleanMural, notifyWidgets = false)
 
         val cleanTasks = tasks.filterNot { it.id.startsWith("task_demo_") }
         val cleanTx = transactions.filterNot { it.id.startsWith("tx_demo_") }
@@ -1823,6 +1948,7 @@ class LocalOfflineStore(context: Context) {
         _transactionsFlow.value = cleanTx
         _subscriptionsFlow.value = cleanSubs
         _savingsGoalsFlow.value = cleanGoals
+        com.example.widget.OmniHomeWidgetProvider.requestUpdate(appContext)
     }
 
     companion object {

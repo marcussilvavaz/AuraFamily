@@ -11,6 +11,7 @@ import com.example.data.BankAccountCatalog
 import com.example.data.DateCalendarUtils
 import com.example.data.FamilyMuralItem
 import com.example.data.LocalOfflineStore
+import com.example.data.MuralImportanceLevel
 import com.example.data.OmniBackupAndMigrationManager
 import com.example.data.PrivacyScope
 import com.example.data.TaskItem
@@ -40,11 +41,28 @@ class OmniWidgetsRemoteViewsService : RemoteViewsService() {
     }
 }
 
+private fun sanitizeMemberDisplayName(raw: String, fallback: String): String {
+    val clean = raw.trim()
+    val lower = clean.lowercase()
+    return if (clean.isBlank() ||
+        lower == "você" ||
+        lower == "voce" ||
+        lower == "vo" ||
+        lower == "você (omni)" ||
+        lower == "família omni"
+    ) {
+        fallback
+    } else {
+        clean
+    }
+}
+
 private class AgendaTasksRemoteViewsFactory(
     private val context: Context
 ) : RemoteViewsService.RemoteViewsFactory {
 
     private var todayTasks: List<TaskItem> = emptyList()
+    private var loggedMemberName: String = "Marcus"
 
     override fun onCreate() {
         reloadData()
@@ -57,6 +75,7 @@ private class AgendaTasksRemoteViewsFactory(
     private fun reloadData() {
         val todayEpoch = DateCalendarUtils.todayEpochDay()
         val store = LocalOfflineStore(context)
+        loggedMemberName = store.resolveLoggedMemberBadge().displayName
         todayTasks = store.tasksFlow.value
             .filter { !it.isInbox && it.occursOnEpochDay(todayEpoch) }
             .map { it.withCompletedForDate(todayEpoch) }
@@ -89,9 +108,9 @@ private class AgendaTasksRemoteViewsFactory(
         val startStr = DateCalendarUtils.formatTime(startMin / 60, startMin % 60)
         val endStr = DateCalendarUtils.formatTime(endMin / 60, endMin % 60)
         val scopeLabel = if (task.privacyScope == PrivacyScope.PERSONAL) {
-            "Individual"
+            "Só ${sanitizeMemberDisplayName(task.assignedMemberName, loggedMemberName)}"
         } else {
-            task.assignedMemberName.ifBlank { "Família" }
+            sanitizeMemberDisplayName(task.assignedMemberName, "Família")
         }
         val locPart = if (task.location.isNotBlank()) " • 📍${task.location}" else ""
         views.setTextViewText(
@@ -157,7 +176,12 @@ private class FinanceAccountsRemoteViewsFactory(
         views.setTextViewText(R.id.widget_item_title, acc.name)
 
         val scopeLabel = if (acc.privacyScope == PrivacyScope.PERSONAL) "Individual" else "Familiar"
-        views.setTextViewText(R.id.widget_item_subtitle, "${acc.institution} • $scopeLabel")
+        val creditInfo = if (!acc.isCashOrWallet() && acc.creditLimitBrl > 0.0 && !hideBalances) {
+            " • Lim. ${formatCurrencyBrl(acc.availableCreditLimitBrl)}"
+        } else {
+            ""
+        }
+        views.setTextViewText(R.id.widget_item_subtitle, "${acc.institution} • $scopeLabel$creditInfo")
 
         val valueText = if (hideBalances) {
             "R$ ••••"
@@ -167,9 +191,12 @@ private class FinanceAccountsRemoteViewsFactory(
         views.setTextViewText(R.id.widget_item_right_value, valueText)
         views.setViewVisibility(R.id.widget_item_right_value, View.VISIBLE)
 
-        // Show visual balance/limit utilization bar
-        val baseRef = maxOf(abs(acc.initialBalanceBrl), abs(acc.currentBalanceBrl), 1000.0)
-        val pct = ((acc.currentBalanceBrl.coerceAtLeast(0.0) / baseRef) * 100.0).toInt().coerceIn(8, 100)
+        val pct = if (!acc.isCashOrWallet() && acc.creditLimitBrl > 0.0 && acc.usedCreditLimitBrl > 0.0) {
+            ((acc.usedCreditLimitBrl / acc.creditLimitBrl) * 100.0).toInt().coerceIn(5, 100)
+        } else {
+            val baseRef = maxOf(abs(acc.initialBalanceBrl), abs(acc.currentBalanceBrl), 1000.0)
+            ((acc.currentBalanceBrl.coerceAtLeast(0.0) / baseRef) * 100.0).toInt().coerceIn(6, 100)
+        }
         views.setViewVisibility(R.id.widget_item_progress_bar, View.VISIBLE)
         views.setProgressBar(R.id.widget_item_progress_bar, 100, pct, false)
 
@@ -189,6 +216,7 @@ private class FamilyMuralRemoteViewsFactory(
 ) : RemoteViewsService.RemoteViewsFactory {
 
     private var muralItems: List<FamilyMuralItem> = emptyList()
+    private var loggedMemberName: String = "Marcus"
 
     override fun onCreate() {
         reloadData()
@@ -199,7 +227,10 @@ private class FamilyMuralRemoteViewsFactory(
     }
 
     private fun reloadData() {
+        loggedMemberName = LocalOfflineStore(context).resolveLoggedMemberBadge().displayName
+        // Exibe itens de compras e recados do mural (com recados fixados destacados no topo)
         muralItems = OmniBackupAndMigrationManager.getFamilyMuralItems(context)
+            .filter { !it.isNote || it.pinned }
     }
 
     override fun onDestroy() {
@@ -212,10 +243,30 @@ private class FamilyMuralRemoteViewsFactory(
         val item = muralItems.getOrNull(position) ?: return null
         val views = RemoteViews(context.packageName, R.layout.omni_widget_list_item_row)
 
-        val checkIcon = if (item.completed) "✅" else "⬜"
-        views.setTextViewText(R.id.widget_item_check_badge, checkIcon)
-        views.setTextViewText(R.id.widget_item_title, item.title)
-        views.setTextViewText(R.id.widget_item_subtitle, "${item.category} • ${item.addedBy}")
+        val badgeIcon = when {
+            item.completed -> "✅"
+            item.isNote && item.pinned -> "📌"
+            item.isNote -> "📝"
+            else -> "⬜"
+        }
+        views.setTextViewText(R.id.widget_item_check_badge, badgeIcon)
+
+        val author = sanitizeMemberDisplayName(item.addedBy, loggedMemberName)
+        if (item.isNote) {
+            val impPrefix = when (item.importanceLevel.uppercase()) {
+                MuralImportanceLevel.MUITO_IMPORTANTE -> "🚨 "
+                MuralImportanceLevel.IMPORTANTE -> "⭐ "
+                else -> ""
+            }
+            views.setTextViewText(R.id.widget_item_title, "$impPrefix${item.title}")
+            val datePart = if (item.dueDateBr.isNotBlank()) " • ${item.dueDateBr}" else ""
+            val impLabel = MuralImportanceLevel.labelPt(item.importanceLevel)
+            views.setTextViewText(R.id.widget_item_subtitle, "Recado ($impLabel) • $author$datePart")
+        } else {
+            views.setTextViewText(R.id.widget_item_title, item.title)
+            val qtyPart = if (item.quantity.isNotBlank() && item.quantity != "1 un") " (${item.quantity})" else ""
+            views.setTextViewText(R.id.widget_item_subtitle, "${item.category}$qtyPart • $author")
+        }
 
         views.setViewVisibility(R.id.widget_item_right_value, View.GONE)
         views.setViewVisibility(R.id.widget_item_progress_bar, View.GONE)

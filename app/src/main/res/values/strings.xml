@@ -12,7 +12,7 @@
     <string name="alarm_channel_desc">Notificações e alarmes exatos de tarefas, cronômetro de glicemia e vencimentos</string>
     <string name="omni_widget_description">Omni Hub: Resumo geral de Tarefas, Glicemia e Comando de Voz</string>
     <string name="omni_widget_agenda_desc">Lista rolável de todas as tarefas do dia (pessoais e da família) com conclusão rápida na tela inicial</string>
-    <string name="omni_widget_glucose_desc">Monitoramento de Glicemia com última medição, seletor de período, cronômetro pós-refeição e modal rápido</string>
+    <string name="omni_widget_glucose_desc">Monitoramento de Glicemia &amp; Insulina com última medição, dose aplicada, + Glicemia, + Insulina, 6 períodos e cronômetro de 1h</string>
     <string name="omni_widget_finance_desc">Saldo consolidado com botão de privacidade (olhinho), lista rolável de contas/cartões e + Gasto rápido</string>
     <string name="omni_widget_family_list_desc">Checklist compartilhado rolável (lista de compras e mural da família) para marcar itens direto na tela inicial</string>
 </resources>

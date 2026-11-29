@@ -519,7 +519,8 @@ object BankAccountCatalog {
         accounts: List<BankAccount>,
         transactions: List<FinanceTransaction>
     ): List<BankAccount> {
-        val effectiveAccounts = accounts.ifEmpty { defaultAccounts() }.map { it.sanitized() }
+        if (accounts.isEmpty()) return emptyList()
+        val effectiveAccounts = accounts.map { it.sanitized() }
         return effectiveAccounts.map { acc ->
             var balance = acc.initialBalanceBrl
             var usedCredit = 0.0
