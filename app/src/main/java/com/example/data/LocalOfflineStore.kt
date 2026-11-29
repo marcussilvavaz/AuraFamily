@@ -2090,6 +2090,20 @@ class LocalOfflineStore(context: Context) {
         _transactionsFlow.value = cleanTx
     }
 
+    fun syncRemoteSubscriptions(subscriptions: List<SubscriptionBill>) {
+        val cleanSubs = subscriptions.filterNot { it.id.startsWith("sub_demo_") }
+        if (cleanSubs == _subscriptionsFlow.value) return
+        saveSubscriptions(cleanSubs)
+        _subscriptionsFlow.value = cleanSubs
+    }
+
+    fun syncRemoteSavingsGoals(goals: List<SavingsGoal>) {
+        val cleanGoals = goals.filterNot { it.id.startsWith("goal_demo_") }
+        if (cleanGoals == _savingsGoalsFlow.value) return
+        saveSavingsGoals(cleanGoals)
+        _savingsGoalsFlow.value = cleanGoals
+    }
+
     // Loans & Financiamentos (A Pagar e A Receber)
     private fun loadLoans(): List<LoanRecord> {
         val raw = prefs.getString(KEY_LOANS_JSON, null) ?: return emptyList()

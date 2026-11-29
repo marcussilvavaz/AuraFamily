@@ -185,7 +185,6 @@ object HubWidgetIds {
     val defaultOrder: List<String> = listOf(
         TASKS_TODAY,
         HEALTH_SUMMARY,
-        WATER_TRACKER,
         SHOPPING_LIST,
         MURAL_NOTES,
         BALANCE_RING,
@@ -276,7 +275,7 @@ data class AppCustomizationConfig(
     val energyAfternoon: String = EnergyLevel.MEDIA,
     val energyNight: String = EnergyLevel.BAIXA,
     val activeMemberUserId: String = "",
-    val waterGoalEnabled: Boolean = true,
+    val waterGoalEnabled: Boolean = false,
     val pregnancyEnabled: Boolean = false,
     val pregnancyDppDate: String = "",
     val pregnancyNotes: String = "",
@@ -385,11 +384,6 @@ object CustomizationCatalog {
             id = HubWidgetIds.HEALTH_SUMMARY,
             title = "Saúde, Glicemia & Insulina",
             subtitle = "Resumo compacto de glicemia, insulina e botões rápidos + Medir / + Insulina"
-        ),
-        HubWidgetCatalogItem(
-            id = HubWidgetIds.WATER_TRACKER,
-            title = "Água (Hidratação Diária)",
-            subtitle = "Card recolhível de copos de água do dia com marcação rápida +1"
         ),
         HubWidgetCatalogItem(
             id = HubWidgetIds.SHOPPING_LIST,
@@ -849,9 +843,6 @@ class CustomizationRepository(context: Context) {
                 .filter { it in HubWidgetIds.defaultOrder }
                 .toMutableSet()
             // Garantir que os novos cards separados apareçam ativos por padrão na migração
-            if (savedOrderRaw != null && !savedOrderRaw.contains(HubWidgetIds.WATER_TRACKER)) {
-                baseSet.add(HubWidgetIds.WATER_TRACKER)
-            }
             if (savedOrderRaw != null && !savedOrderRaw.contains(HubWidgetIds.SHOPPING_LIST)) {
                 baseSet.add(HubWidgetIds.SHOPPING_LIST)
             }

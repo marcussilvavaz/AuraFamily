@@ -237,8 +237,16 @@ class AuraFirestoreRepository(
     }
 
     fun defaultHouseholdIdForUser(userId: String): String {
+        val localSaved = localStore?.userProfileFlow?.value?.householdId?.takeIf {
+            it.isNotBlank() && it != "FAM_OMNI_LOCAL" && it != LEGACY_DUPLICATE_HOUSEHOLD_ID
+        } ?: localStore?.householdFlow?.value?.householdId?.takeIf {
+            it.isNotBlank() && it != "FAM_OMNI_LOCAL" && it != LEGACY_DUPLICATE_HOUSEHOLD_ID
+        }
         if (isLocalOfflineMode()) {
-            return localStore?.userProfileFlow?.value?.householdId ?: "FAM_OMNI_LOCAL"
+            return localSaved ?: localStore?.userProfileFlow?.value?.householdId ?: "FAM_OMNI_LOCAL"
+        }
+        if (!localSaved.isNullOrBlank()) {
+            return localSaved
         }
         val suffix = userId.replace(Regex("[^a-zA-Z0-9]"), "").take(8).uppercase(Locale.ROOT)
         return "FAM_${suffix.ifBlank { "OMNI01" }}"
@@ -246,8 +254,13 @@ class AuraFirestoreRepository(
 
     // 1. UserProfile Stream & Initialization
     fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
-        if (isLocalOfflineMode()) {
-            emitAll(localStore!!.userProfileFlow)
+        if (isLocalOfflineMode() || auth.currentUser == null || userId.isBlank()) {
+            val localFlow = localStore?.userProfileFlow
+            if (localFlow != null) {
+                emitAll(localFlow)
+            } else {
+                emit(null)
+            }
             return@flow
         }
         val uid = requireUserId()
@@ -1691,12 +1704,16 @@ class AuraFirestoreRepository(
 
     // 2. Household Observation & Budget 50/30/20 Settings
     fun observeHousehold(householdId: String): Flow<Household?> = flow {
-        if (isLocalOfflineMode()) {
-            emitAll(localStore!!.householdFlow)
+        if (isLocalOfflineMode() || auth.currentUser == null || householdId.isBlank()) {
+            val localFlow = localStore?.householdFlow
+            if (localFlow != null) {
+                emitAll(localFlow)
+            } else {
+                emit(null)
+            }
             return@flow
         }
         val uid = requireUserId()
-        require(householdId.isNotBlank()) { "Household ID inválido." }
         val path = "households/$householdId"
         emitAll(
             db.collection("households").document(householdId)
@@ -2073,24 +2090,28 @@ class AuraFirestoreRepository(
     // 3. Tasks Observation & Mutations
     fun observeHouseholdTasks(householdId: String): Flow<List<TaskItem>> = flow {
         val currentUid = currentEffectiveUserId()
-        if (isLocalOfflineMode()) {
-            emitAll(
-                localStore!!.tasksFlow.map { list ->
-                    list.filter { task ->
-                        isVisibleForMember(
-                            currentUserId = currentUid,
-                            ownerUserId = task.userId,
-                            assignedOrResponsibleMemberId = task.assignedMemberId,
-                            privacyScope = task.privacyScope,
-                            visibleToMemberIds = task.visibleToMemberIds
-                        )
+        if (isLocalOfflineMode() || auth.currentUser == null || householdId.isBlank()) {
+            val localFlow = localStore?.tasksFlow
+            if (localFlow != null) {
+                emitAll(
+                    localFlow.map { list ->
+                        list.filter { task ->
+                            isVisibleForMember(
+                                currentUserId = currentUid,
+                                ownerUserId = task.userId,
+                                assignedOrResponsibleMemberId = task.assignedMemberId,
+                                privacyScope = task.privacyScope,
+                                visibleToMemberIds = task.visibleToMemberIds
+                            )
+                        }
                     }
-                }
-            )
+                )
+            } else {
+                emit(emptyList())
+            }
             return@flow
         }
         val uid = requireUserId()
-        require(householdId.isNotBlank()) { "Household ID inválido." }
         val path = "households/$householdId/tasks"
         emitAll(
             db.collection("households").document(householdId).collection("tasks")
@@ -2645,24 +2666,28 @@ class AuraFirestoreRepository(
     // 4. Finance Transactions Observation & Mutations
     fun observeHouseholdTransactions(householdId: String): Flow<List<FinanceTransaction>> = flow {
         val currentUid = currentEffectiveUserId()
-        if (isLocalOfflineMode()) {
-            emitAll(
-                localStore!!.transactionsFlow.map { list ->
-                    list.filter { tx ->
-                        isVisibleForMember(
-                            currentUserId = currentUid,
-                            ownerUserId = tx.userId,
-                            assignedOrResponsibleMemberId = tx.responsibleMemberId,
-                            privacyScope = tx.privacyScope,
-                            visibleToMemberIds = tx.visibleToMemberIds
-                        )
+        if (isLocalOfflineMode() || auth.currentUser == null || householdId.isBlank()) {
+            val localFlow = localStore?.transactionsFlow
+            if (localFlow != null) {
+                emitAll(
+                    localFlow.map { list ->
+                        list.filter { tx ->
+                            isVisibleForMember(
+                                currentUserId = currentUid,
+                                ownerUserId = tx.userId,
+                                assignedOrResponsibleMemberId = tx.responsibleMemberId,
+                                privacyScope = tx.privacyScope,
+                                visibleToMemberIds = tx.visibleToMemberIds
+                            )
+                        }
                     }
-                }
-            )
+                )
+            } else {
+                emit(emptyList())
+            }
             return@flow
         }
         val uid = requireUserId()
-        require(householdId.isNotBlank()) { "Household ID inválido." }
         val path = "households/$householdId/transactions"
         emitAll(
             db.collection("households").document(householdId).collection("transactions")
@@ -3244,6 +3269,7 @@ class AuraFirestoreRepository(
         if (isLocalOfflineMode() || householdId.isBlank()) {
             return Result.success(Unit)
         }
+        var docPath = "households/$householdId/transactions"
         return try {
             val openItems = allTransactions
                 .filter { it.yearMonth == yearMonth && it.type == "EXPENSE" && it.isCreditCard && !it.isPaid && it.accountId == cardAccount.id }
@@ -3274,12 +3300,14 @@ class AuraFirestoreRepository(
                 val txCol = db.collection("households").document(householdId).collection("transactions")
                 for (tx in openItems) {
                     if (toReduce <= 0.009) break
+                    val ref = txCol.document(tx.id)
+                    docPath = ref.path
                     if (tx.amountBrl <= toReduce + 0.009) {
-                        txCol.document(tx.id).delete().await()
+                        ref.delete().await()
                         toReduce = (Math.round((toReduce - tx.amountBrl) * 100.0) / 100.0).coerceAtLeast(0.0)
                     } else {
                         val newAmt = (Math.round((tx.amountBrl - toReduce) * 100.0) / 100.0).coerceAtLeast(0.01)
-                        txCol.document(tx.id).update(
+                        ref.update(
                             mapOf(
                                 "amountBrl" to newAmt,
                                 "amountOriginal" to newAmt,
@@ -3294,6 +3322,7 @@ class AuraFirestoreRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }
@@ -3323,24 +3352,28 @@ class AuraFirestoreRepository(
     // 5. Subscriptions & Fixed Bills Observation & Mutations
     fun observeHouseholdSubscriptions(householdId: String): Flow<List<SubscriptionBill>> = flow {
         val currentUid = currentEffectiveUserId()
-        if (isLocalOfflineMode()) {
-            emitAll(
-                localStore!!.subscriptionsFlow.map { list ->
-                    list.filter { sub ->
-                        isVisibleForMember(
-                            currentUserId = currentUid,
-                            ownerUserId = sub.userId,
-                            assignedOrResponsibleMemberId = sub.responsibleMemberId,
-                            privacyScope = sub.privacyScope,
-                            visibleToMemberIds = sub.visibleToMemberIds
-                        )
+        if (isLocalOfflineMode() || auth.currentUser == null || householdId.isBlank()) {
+            val localFlow = localStore?.subscriptionsFlow
+            if (localFlow != null) {
+                emitAll(
+                    localFlow.map { list ->
+                        list.filter { sub ->
+                            isVisibleForMember(
+                                currentUserId = currentUid,
+                                ownerUserId = sub.userId,
+                                assignedOrResponsibleMemberId = sub.responsibleMemberId,
+                                privacyScope = sub.privacyScope,
+                                visibleToMemberIds = sub.visibleToMemberIds
+                            )
+                        }
                     }
-                }
-            )
+                )
+            } else {
+                emit(emptyList())
+            }
             return@flow
         }
         val uid = requireUserId()
-        require(householdId.isNotBlank()) { "Household ID inválido." }
         val path = "households/$householdId/subscriptions"
         emitAll(
             db.collection("households").document(householdId).collection("subscriptions")
@@ -3357,6 +3390,7 @@ class AuraFirestoreRepository(
                             )
                         }
                         .sortedBy { it.dueDayOfMonth }
+                        .also { subs -> localStore?.syncRemoteSubscriptions(subs) }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -3714,24 +3748,28 @@ class AuraFirestoreRepository(
     // 6. Savings Goals Observation & Mutations
     fun observeHouseholdSavingsGoals(householdId: String): Flow<List<SavingsGoal>> = flow {
         val currentUid = currentEffectiveUserId()
-        if (isLocalOfflineMode()) {
-            emitAll(
-                localStore!!.savingsGoalsFlow.map { list ->
-                    list.filter { goal ->
-                        isVisibleForMember(
-                            currentUserId = currentUid,
-                            ownerUserId = goal.userId,
-                            assignedOrResponsibleMemberId = goal.responsibleMemberId,
-                            privacyScope = goal.privacyScope,
-                            visibleToMemberIds = emptyList()
-                        )
+        if (isLocalOfflineMode() || auth.currentUser == null || householdId.isBlank()) {
+            val localFlow = localStore?.savingsGoalsFlow
+            if (localFlow != null) {
+                emitAll(
+                    localFlow.map { list ->
+                        list.filter { goal ->
+                            isVisibleForMember(
+                                currentUserId = currentUid,
+                                ownerUserId = goal.userId,
+                                assignedOrResponsibleMemberId = goal.responsibleMemberId,
+                                privacyScope = goal.privacyScope,
+                                visibleToMemberIds = emptyList()
+                            )
+                        }
                     }
-                }
-            )
+                )
+            } else {
+                emit(emptyList())
+            }
             return@flow
         }
         val uid = requireUserId()
-        require(householdId.isNotBlank()) { "Household ID inválido." }
         val path = "households/$householdId/savings_goals"
         emitAll(
             db.collection("households").document(householdId).collection("savings_goals")
@@ -3748,6 +3786,7 @@ class AuraFirestoreRepository(
                             )
                         }
                         .sortedByDescending { it.incomePercentage }
+                        .also { goals -> localStore?.syncRemoteSavingsGoals(goals) }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -4116,24 +4155,28 @@ class AuraFirestoreRepository(
 
     fun observeHouseholdLoans(householdId: String): Flow<List<LoanRecord>> = flow {
         val currentUid = currentEffectiveUserId()
-        if (isLocalOfflineMode()) {
-            emitAll(
-                localStore!!.loansFlow.map { list ->
-                    list.filter { loan ->
-                        isVisibleForMember(
-                            currentUserId = currentUid,
-                            ownerUserId = loan.createdByUserId,
-                            assignedOrResponsibleMemberId = loan.createdByUserId,
-                            privacyScope = loan.privacyScope,
-                            visibleToMemberIds = emptyList()
-                        )
+        if (isLocalOfflineMode() || auth.currentUser == null || householdId.isBlank()) {
+            val localFlow = localStore?.loansFlow
+            if (localFlow != null) {
+                emitAll(
+                    localFlow.map { list ->
+                        list.filter { loan ->
+                            isVisibleForMember(
+                                currentUserId = currentUid,
+                                ownerUserId = loan.createdByUserId,
+                                assignedOrResponsibleMemberId = loan.createdByUserId,
+                                privacyScope = loan.privacyScope,
+                                visibleToMemberIds = emptyList()
+                            )
+                        }
                     }
-                }
-            )
+                )
+            } else {
+                emit(emptyList())
+            }
             return@flow
         }
         val uid = requireUserId()
-        require(householdId.isNotBlank()) { "Household ID inválido." }
         val collectionPath = "households/$householdId/loans"
         val remoteFlow = callbackFlow {
             val registration = db.collection("households")

@@ -250,8 +250,9 @@ test("Transactions, Subscriptions, and SavingsGoals CRUD and subcollection list 
   await assertSucceeds(houseRef.collection("transactions").get());
   await assertSucceeds(houseRef.collection("subscriptions").get());
   await assertSucceeds(houseRef.collection("savings_goals").get());
+  await assertSucceeds(houseRef.collection("loans").get());
 
-  // Create multi-currency expense transaction (USD converted to BRL)
+  // Create transaction with full payload including paymentMethod and digitableLine
   await assertSucceeds(
     houseRef.collection("transactions").doc("tx_1").set({
       userId: ALICE_UID,
@@ -268,8 +269,29 @@ test("Transactions, Subscriptions, and SavingsGoals CRUD and subcollection list 
       yearMonth: "2026-11",
       recurringSourceId: "",
       createdByName: "Alice Silva",
+      accountId: "acc_nubank",
+      accountName: "Nubank",
+      destinationAccountId: "",
+      destinationAccountName: "",
+      isRecurring: false,
+      paymentMethod: "PIX",
+      digitableLine: "23793381286008301352856000063307789840000011600",
+      isCreditCard: false,
+      installmentCount: 1,
+      installmentIndex: 1,
+      parentTransactionId: "",
+      isPaid: true,
       createdAt: now,
       updatedAt: now,
+    })
+  );
+
+  // Update transaction including paymentMethod and digitableLine
+  await assertSucceeds(
+    houseRef.collection("transactions").doc("tx_1").update({
+      paymentMethod: "DEBIT",
+      digitableLine: "",
+      updatedAt: new Date(Date.now() - 500),
     })
   );
 
@@ -299,7 +321,7 @@ test("Transactions, Subscriptions, and SavingsGoals CRUD and subcollection list 
 
   await assertSucceeds(houseRef.collection("subscriptions").get());
 
-  // Create custom family savings goal
+  // Create custom family savings goal with linked Caixinha fields
   await assertSucceeds(
     houseRef.collection("savings_goals").doc("goal_1").set({
       userId: ALICE_UID,
@@ -310,6 +332,10 @@ test("Transactions, Subscriptions, and SavingsGoals CRUD and subcollection list 
       incomePercentage: 15,
       category: "Reserva",
       targetYearMonth: "2027-06",
+      purposeOrInstitution: "Caixinha Nubank RDB 100% CDI",
+      linkedAccountId: "acc_nubank",
+      linkedAccountName: "Nubank",
+      monthlyTargetContributionBrl: 1200.0,
       createdAt: now,
       updatedAt: now,
     })
@@ -318,15 +344,42 @@ test("Transactions, Subscriptions, and SavingsGoals CRUD and subcollection list 
   await assertSucceeds(
     houseRef.collection("savings_goals").doc("goal_1").update({
       currentAmountBrl: 9500.0,
+      purposeOrInstitution: "Tesouro Selic / Nubank",
+      linkedAccountId: "acc_nubank",
+      linkedAccountName: "Nubank",
+      monthlyTargetContributionBrl: 1500.0,
       updatedAt: new Date(Date.now() - 500),
     })
   );
 
   await assertSucceeds(houseRef.collection("savings_goals").get());
 
+  // Create and update a loan in households/{householdId}/loans/{loanId}
+  await assertSucceeds(
+    houseRef.collection("loans").doc("loan_1").set({
+      id: "loan_1",
+      householdId: HOUSEHOLD_ID,
+      title: "Financiamento Carro",
+      counterpartyName: "Itaú",
+      type: "A_PAGAR",
+      principalAmountBrl: 24000.0,
+      totalFinalAmountBrl: 28000.0,
+      installmentCount: 24,
+      paidInstallments: 2,
+      paidAmountBrl: 2333.33,
+      dueDayOfMonth: 10,
+      privacyScope: "FAMILY",
+      createdByUserId: ALICE_UID,
+      createdByName: "Alice Silva",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(houseRef.collection("loans").get());
+
   // Cross-user isolation on subcollections
   const charlieHouseRef = charlieDb.collection("households").doc(HOUSEHOLD_ID);
   await assertFails(charlieHouseRef.collection("transactions").get());
   await assertFails(charlieHouseRef.collection("subscriptions").get());
   await assertFails(charlieHouseRef.collection("savings_goals").get());
+  await assertFails(charlieHouseRef.collection("loans").get());
 });

@@ -1081,21 +1081,7 @@ fun ModularProfileOnboardingScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        // 1. Meta de Água
-                                        OnboardingRoutineModuleToggleCard(
-                                            emojiLabel = "💧 Meta de Água",
-                                            subtitle = "Contador rápido de copos de água no Hub para manter a hidratação em dia",
-                                            selected = config.waterGoalEnabled,
-                                            onToggle = {
-                                                val next = !config.waterGoalEnabled
-                                                customizationRepo.updateWaterGoalModule(next)
-                                                onSyncMemberHealthSettingsToCloud(customizationRepo.currentMemberHealthSettingsMap())
-                                                onSyncMemberThemeProfilesToCloud()
-                                            },
-                                            testTag = "onboarding_chip_water_goal"
-                                        )
-
-                                        // 2. Gestação (+ revelação suave inline de DPP e Nome/Gênero do bebê)
+                                        // 1. Gestação (+ revelação suave inline de DPP e Nome/Gênero do bebê)
                                         OnboardingRoutineModuleToggleCard(
                                             emojiLabel = "🤰 Gestação",
                                             subtitle = "Acompanhamento semanal do bebê, DPP e contagem afetuosa no seu celular",
@@ -1687,18 +1673,6 @@ fun ModularProfileEditorContent(
             accentColor = ExpenseCoral
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                // 1.0 Meta de Água
-                SimpleToggleRow(
-                    title = "💧 Meta de Água",
-                    subtitle = "Exibe o contador rápido de hidratação diária no Hub",
-                    checked = config.waterGoalEnabled,
-                    onCheckedChange = { enabled ->
-                        customizationRepo.updateWaterGoalModule(enabled)
-                        onSyncMemberHealthSettingsToCloud(customizationRepo.currentMemberHealthSettingsMap())
-                    },
-                    testTag = "switch_water_goal_module"
-                )
-
                 // 1.1 Gestação (pede Data Prevista do Parto - DPP + Nome e Sexo do Bebê)
                 HealthModuleSwitchCard(
                     title = "Gestação",

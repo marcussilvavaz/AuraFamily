@@ -64,9 +64,9 @@ data class AppReleaseMetadata(
         const val GITHUB_LATEST_RELEASE_API_URL = "https://api.github.com/repos/marcussilvavaz/AuraFamily/releases/latest"
         const val GITHUB_DEFAULT_APK_DOWNLOAD_URL = "https://github.com/marcussilvavaz/AuraFamily/releases/latest/download/Omni.apk"
         const val RELEASE_NOTES_SIMPLE =
-            "• Projeção dos Próximos 6 Meses & Assinaturas (v1.12.10): Parcelamento direto no crédito (1x a 24x), tag de despesa recorrente/assinatura mensal e projeção 6 meses com barras e modal de detalhamento\n" +
-            "• Leitura Inteligente via IA (gemini-4-hydrogen): Importação de comprovantes Pix, boletos (com linha digitável e agendamento de conta pendente) e extratos/faturas em PDF ou print com revisão em lote e detector de duplicados\n" +
-            "• Relatório Mensal em PDF / CSV & Controle Diário: Exportação nativa PDF/CSV em Resumo, Caixinhas vinculadas a contas com estimativa de conclusão em meses, alertas de limite/fechamento do cartão, filtro por meio de pagamento e botão 'Repetir' lançamento"
+            "• Correção de Permissões Firestore em Finanças & Cartões (v1.12.12): Regras sincronizadas para forma de pagamento, linha digitável, caixinhas/metas vinculadas e empréstimos (/households/{familyId}/loans), além de ajuste visual na pílula 'Saídas'\n" +
+            "• Limpeza Visual em Saúde & Hub: Remoção do card avulso duplicado de Água (mantendo a hidratação concentrada apenas nos Trackers Diários)\n" +
+            "• Projeção 6 Meses, Leitura via IA (gemini-4-hydrogen) & Relatório Mensal PDF/CSV: Importação inteligente de comprovantes/boletos/extratos, exportação PDF/CSV e botão 'Repetir' lançamento"
 
         const val DEFAULT_RELEASE_NOTES = RELEASE_NOTES_SIMPLE
     }

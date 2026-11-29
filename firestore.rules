@@ -344,7 +344,8 @@ service cloud.firestore {
                            'responsibleMemberColorHex', 'responsibleMemberEmoji', 'splitMode', 'splitWithMemberIds',
                            'splitShares', 'splitSharesMap', 'linkedTaskId', 'generateCalendarTask',
                            'accountId', 'accountName', 'destinationAccountId', 'destinationAccountName',
-                           'isRecurring', 'isCreditCard', 'installmentCount', 'installmentIndex',
+                           'isRecurring', 'paymentMethod', 'digitableLine',
+                           'isCreditCard', 'installmentCount', 'installmentIndex',
                            'parentTransactionId', 'isPaid',
                            'createdAt', 'updatedAt'
                          ]) &&
@@ -366,7 +367,8 @@ service cloud.firestore {
                            'responsibleMemberColorHex', 'responsibleMemberEmoji', 'splitMode', 'splitWithMemberIds',
                            'splitShares', 'splitSharesMap', 'linkedTaskId', 'generateCalendarTask',
                            'accountId', 'accountName', 'destinationAccountId', 'destinationAccountName',
-                           'isRecurring', 'isCreditCard', 'installmentCount', 'installmentIndex',
+                           'isRecurring', 'paymentMethod', 'digitableLine',
+                           'isCreditCard', 'installmentCount', 'installmentIndex',
                            'parentTransactionId', 'isPaid',
                            'updatedAt'
                          ]);
@@ -429,6 +431,7 @@ service cloud.firestore {
                          incoming().keys().hasOnly([
                            'userId', 'householdId', 'title', 'targetAmountBrl', 'currentAmountBrl',
                            'incomePercentage', 'category', 'targetYearMonth',
+                           'purposeOrInstitution', 'linkedAccountId', 'linkedAccountName', 'monthlyTargetContributionBrl',
                            'privacyScope', 'visibleToMemberIds', 'responsibleMemberId', 'responsibleMemberName',
                            'responsibleMemberColorHex', 'responsibleMemberEmoji', 'splitMode', 'splitWithMemberIds',
                            'memberContributionsMap', 'linkedTaskId',
@@ -447,6 +450,7 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'title', 'targetAmountBrl', 'currentAmountBrl', 'incomePercentage',
                            'category', 'targetYearMonth',
+                           'purposeOrInstitution', 'linkedAccountId', 'linkedAccountName', 'monthlyTargetContributionBrl',
                            'privacyScope', 'visibleToMemberIds', 'responsibleMemberId', 'responsibleMemberName',
                            'responsibleMemberColorHex', 'responsibleMemberEmoji', 'splitMode', 'splitWithMemberIds',
                            'memberContributionsMap', 'linkedTaskId',
@@ -454,6 +458,12 @@ service cloud.firestore {
                          ]);
 
         allow delete: if isSignedIn() && isValidId(goalId) && isHouseholdMember(householdId);
+      }
+
+      // Subcollection: Loans & Financiamentos (A Pagar / A Receber)
+      match /loans/{loanId} {
+        allow get, list: if isSignedIn() && isHouseholdMember(householdId);
+        allow create, update, delete: if isSignedIn() && isValidId(loanId) && isHouseholdMember(householdId);
       }
 
       // Subcollection: HealthLogs

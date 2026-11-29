@@ -557,7 +557,7 @@ fun DashboardScreen(
                             modifier = Modifier.weight(1f)
                         )
                         SummaryStatPill(
-                            label = "Saídas à Vista",
+                            label = "Saídas",
                             value = formatNonBreakingBrl(immediateAndPaidExpensesBrl, hideValues),
                             icon = Icons.Default.ArrowDownward,
                             accent = Color(0xFFDC2626),

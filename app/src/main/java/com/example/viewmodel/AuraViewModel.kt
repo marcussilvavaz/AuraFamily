@@ -71,6 +71,8 @@ class AuraViewModel(
     private val _isRestoringFromCloud = MutableStateFlow(true)
     val isRestoringFromCloud: StateFlow<Boolean> = _isRestoringFromCloud.asStateFlow()
 
+    private val _resolvedServerHouseholdId = MutableStateFlow<String?>(null)
+
     // 1. User Profile StateFlow
     val userProfileState: StateFlow<UiState<UserProfile?>> = repository.observeUserProfile(currentUserId)
         .map<UserProfile?, UiState<UserProfile?>> { UiState.Success(it) }
@@ -89,12 +91,14 @@ class AuraViewModel(
 
     private val activeHouseholdIdFlow: Flow<String> = combine(
         userProfileState,
-        _isProfileServerReady
-    ) { state, isReady ->
+        _isProfileServerReady,
+        _resolvedServerHouseholdId
+    ) { state, isReady, serverHouseId ->
         if (!isReady) {
             null
         } else {
             (state as? UiState.Success)?.data?.householdId?.takeIf { it.isNotBlank() }
+                ?: serverHouseId?.takeIf { it.isNotBlank() }
         }
     }
         .filterNotNull()
@@ -217,9 +221,28 @@ class AuraViewModel(
     init {
         viewModelScope.launch {
             _isRestoringFromCloud.value = true
-            repository.ensureUserProfileAndHousehold(initialDisplayName)
+            val ensured = repository.ensureUserProfileAndHousehold(initialDisplayName).getOrNull()
+            val resolvedHouseId = ensured?.householdId?.takeIf { it.isNotBlank() }
+            if (!resolvedHouseId.isNullOrBlank()) {
+                _resolvedServerHouseholdId.value = resolvedHouseId
+            }
             _isProfileServerReady.value = true
             _isRestoringFromCloud.value = false
+        }
+        viewModelScope.launch {
+            activeHouseholdIdFlow.collect { resolvedHouseId ->
+                if (resolvedHouseId.isNotBlank()) {
+                    _resolvedServerHouseholdId.value = resolvedHouseId
+                    val prof = (userProfileState.value as? UiState.Success)?.data
+                        ?: UserProfile(id = currentUserId, userId = currentUserId, householdId = resolvedHouseId, displayName = currentUserName())
+                    runCatching {
+                        repository.pullFullHouseholdSnapshotToLocal(
+                            householdId = resolvedHouseId,
+                            profile = prof
+                        )
+                    }
+                }
+            }
         }
         refreshExchangeRates()
     }
@@ -272,7 +295,10 @@ class AuraViewModel(
 
     private fun currentHouseholdId(): String {
         val profile = (userProfileState.value as? UiState.Success)?.data
+        val loadedHouse = (householdState.value as? UiState.Success)?.data
         return profile?.householdId?.takeIf { it.isNotBlank() }
+            ?: loadedHouse?.householdId?.takeIf { it.isNotBlank() }
+            ?: _resolvedServerHouseholdId.value?.takeIf { it.isNotBlank() }
             ?: repository.defaultHouseholdIdForUser(currentUserId)
     }
 
@@ -445,6 +471,7 @@ class AuraViewModel(
             )
             _isBusy.value = false
             result.onSuccess { code ->
+                _resolvedServerHouseholdId.value = code
                 _statusBannerMessage.value = "Família ativa: ${familyName.ifBlank { "Família Omni" }} • Código: $code"
             }.onFailure { err ->
                 _statusBannerMessage.value = err.message
