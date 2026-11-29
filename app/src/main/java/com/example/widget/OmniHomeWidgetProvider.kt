@@ -198,7 +198,7 @@ class OmniHomeWidgetProvider : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(
                 R.id.widget_btn_new_tx,
-                buildActivityPendingIntent(context, 9104, WIDGET_ACTION_OPEN_NEW_TRANSACTION)
+                OmniCategoryWidgetsUpdater.buildQuickNewExpenseDialogPendingIntent(context, 9104)
             )
             views.setOnClickPendingIntent(
                 R.id.widget_btn_refresh,
