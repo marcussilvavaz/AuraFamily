@@ -290,7 +290,8 @@ class AuraFirestoreRepository(
             val userDocRef = db.collection("users").document(uid)
             currentPath = userDocRef.path
             val userSnap = userDocRef.get().await()
-            val existingUserProfile = if (userSnap.exists()) {
+            val wasExistingCloudUser = userSnap.exists()
+            val existingUserProfile = if (wasExistingCloudUser) {
                 userSnap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             } else null
 
@@ -559,7 +560,11 @@ class AuraFirestoreRepository(
             }
 
             // 5. Realizar download completo (Pull Inicial) das subcoleções antes de abrir o Hub
-            pullFullHouseholdSnapshotToLocal(primaryHouseholdId, finalProfile)
+            pullFullHouseholdSnapshotToLocal(
+                householdId = primaryHouseholdId,
+                profile = finalProfile,
+                isExistingCloudUser = wasExistingCloudUser
+            )
 
             Result.success(finalProfile)
         } catch (e: CancellationException) {
@@ -830,7 +835,8 @@ class AuraFirestoreRepository(
      */
     suspend fun pullFullHouseholdSnapshotToLocal(
         householdId: String,
-        profile: UserProfile
+        profile: UserProfile,
+        isExistingCloudUser: Boolean = false
     ) {
         if (householdId.isBlank()) return
         val uid = auth.currentUser?.uid ?: profile.uid
@@ -1000,11 +1006,35 @@ class AuraFirestoreRepository(
                     userId = uid,
                     remoteMemberSettings = remoteHousehold.memberHealthSettings[uid]
                 )
+                var hasRemoteMemberDoc = false
+                var remoteOnboardingFlag: Boolean? = null
                 runCatching {
                     val memberDocSnap = houseRef.collection("members").document(uid).get().await()
                     if (memberDocSnap.exists()) {
+                        hasRemoteMemberDoc = true
+                        remoteOnboardingFlag = memberDocSnap.getBoolean("onboardingCompleted")
                         val themeMap = memberDocSnap.data
                         customRepo.syncMemberThemeProfilesFromCloud(uid, themeMap)
+                    }
+                }
+                val hasConfiguredFamilyData = isExistingCloudUser ||
+                    hasRemoteMemberDoc ||
+                    remoteHousehold.memberHealthSettings.containsKey(uid) ||
+                    remoteTasks.isNotEmpty() ||
+                    remoteTx.isNotEmpty() ||
+                    remoteSubs.isNotEmpty() ||
+                    remoteGoals.isNotEmpty() ||
+                    remoteHousehold.muralItems.isNotEmpty() ||
+                    remoteGlucose.isNotEmpty() ||
+                    remoteBp.isNotEmpty()
+                if ((remoteOnboardingFlag == true || (remoteOnboardingFlag == null && hasConfiguredFamilyData)) &&
+                    !customRepo.configFlow.value.hasCompletedModularOnboarding
+                ) {
+                    customRepo.completeModularOnboarding()
+                    runCatching {
+                        houseRef.collection("members").document(uid)
+                            .set(mapOf("onboardingCompleted" to true), SetOptions.merge())
+                            .await()
                     }
                 }
                 customRepo.syncSharedPregnancyDetailsFromCloud(

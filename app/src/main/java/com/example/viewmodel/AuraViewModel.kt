@@ -346,11 +346,18 @@ class AuraViewModel(
         val tasks = (tasksState.value as? UiState.Success)?.data.orEmpty()
         val subs = (subscriptionsState.value as? UiState.Success)?.data.orEmpty()
         val todayEpoch = DateCalendarUtils.todayEpochDay()
+        val nowMs = System.currentTimeMillis()
         for (task in tasks) {
+            val targetDate = if (task.dateEpochDay >= todayEpoch) task.dateEpochDay else todayEpoch
+            val alarmMillis = DateCalendarUtils.epochMillisForAlarm(
+                targetDate,
+                task.alarmHour.toInt(),
+                task.alarmMinute.toInt()
+            )
             if (!task.isInbox && task.alarmEnabled && !task.completed &&
-                (task.dateEpochDay >= todayEpoch || task.isRecurringOrMultiDay)
+                (task.dateEpochDay >= todayEpoch || task.isRecurringOrMultiDay) &&
+                alarmMillis > nowMs
             ) {
-                val targetDate = if (task.dateEpochDay >= todayEpoch) task.dateEpochDay else todayEpoch
                 AlarmScheduler.scheduleTaskAlarm(
                     context = context,
                     taskId = task.id,
@@ -529,6 +536,29 @@ class AuraViewModel(
             }.onFailure { err ->
                 _statusBannerMessage.value = err.localizedMessage ?: "Falha ao atualizar orçamento."
             }
+        }
+    }
+
+    fun updateHouseholdBaseIncomeOnly(monthlyIncomeBrl: Double) {
+        viewModelScope.launch {
+            val house = currentHousehold()
+            val safeIncome = monthlyIncomeBrl.coerceAtLeast(0.0)
+            val needs = (house?.needsPercentage?.toInt() ?: 60).takeIf { it in 0..100 } ?: 60
+            val wants = (house?.wantsPercentage?.toInt() ?: 20).takeIf { it in 0..100 } ?: 20
+            val savings = (house?.savingsPercentage?.toInt() ?: 20).takeIf { it in 0..100 } ?: 20
+            val (finalNeeds, finalWants, finalSavings) = if (needs + wants + savings == 100) {
+                Triple(needs, wants, savings)
+            } else {
+                Triple(60, 20, 20)
+            }
+            repository.updateHouseholdBudgetPlan(
+                householdId = currentHouseholdId(),
+                name = house?.name?.ifBlank { "Orçamento Familiar" } ?: "Orçamento Familiar",
+                monthlyIncomeBrl = safeIncome,
+                needsPct = finalNeeds,
+                wantsPct = finalWants,
+                savingsPct = finalSavings
+            )
         }
     }
 
@@ -905,7 +935,7 @@ class AuraViewModel(
                     generateCalendarTask ->
                         "Despesa ($scopeBadge) debitada de $accountName e criada na Agenda!"
                     else ->
-                        "Despesa ($scopeBadge) registrada na conta $accountName!"
+                        "Despesa ($scopeBadge) debitada de $accountName!"
                 }
             }.onFailure { err ->
                 _statusBannerMessage.value = err.localizedMessage ?: "Falha ao registrar lançamento."

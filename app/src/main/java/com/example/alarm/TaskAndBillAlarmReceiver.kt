@@ -351,14 +351,12 @@ object AlarmScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val effectiveTime = if (triggerAtMillis > System.currentTimeMillis()) {
-            triggerAtMillis
-        } else {
-            System.currentTimeMillis() + 5_000L
+        if (triggerAtMillis <= System.currentTimeMillis()) {
+            return false
         }
 
         return try {
-            scheduleExactOrFallback(alarmManager, effectiveTime, pendingIntent)
+            scheduleExactOrFallback(alarmManager, triggerAtMillis, pendingIntent)
             true
         } catch (_: Exception) {
             false

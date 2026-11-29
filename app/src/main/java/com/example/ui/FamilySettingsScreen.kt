@@ -234,6 +234,7 @@ fun FamilySettingsScreen(
     onSyncBabyIdentityToCloud: (babyName: String, babyGender: String) -> Unit = { _, _ -> },
     onSyncMemberHealthSettingsToCloud: (Map<String, Boolean>) -> Unit = {},
     onSyncGeminiApiKeyToCloud: (String) -> Unit = {},
+    onReplayGuidedOnboarding: () -> Unit = {},
     onBackToHub: () -> Unit,
     onShowMessage: (String) -> Unit,
     onSignOut: () -> Unit
@@ -420,8 +421,8 @@ fun FamilySettingsScreen(
                         )
                     }
 
-                    // Discrete Expandable Bar combining Cloud Status + App Version ("☁️ FAM_OMNI2448 sincronizada • v1.12.5 ✓")
-                    val installedVer = updateState?.localVersionName?.ifBlank { "1.12.5" } ?: "1.12.5"
+                    // Discrete Expandable Bar combining Cloud Status + App Version ("☁️ FAM_OMNI2448 sincronizada • v1.12.6 ✓")
+                    val installedVer = updateState?.localVersionName?.ifBlank { "1.12.6" } ?: "1.12.6"
                     val hasUpdate = updateState?.isUpdateAvailable == true
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -808,7 +809,8 @@ fun FamilySettingsScreen(
                     onSyncPregnancyConfigToCloud = onSyncPregnancyConfigToCloud,
                     onSyncBabyIdentityToCloud = onSyncBabyIdentityToCloud,
                     onSyncMemberHealthSettingsToCloud = onSyncMemberHealthSettingsToCloud,
-                    onSyncGeminiApiKeyToCloud = onSyncGeminiApiKeyToCloud
+                    onSyncGeminiApiKeyToCloud = onSyncGeminiApiKeyToCloud,
+                    onReplayGuidedOnboarding = onReplayGuidedOnboarding
                 )
             }
         }
@@ -1501,6 +1503,19 @@ fun FamilySettingsScreen(
                         }
                     }
 
+                    OutlinedButton(
+                        onClick = onReplayGuidedOnboarding,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("section7_replay_onboarding_btn")
+                    ) {
+                        Text(
+                            text = "✨ Rever Boas-Vindas (Onboarding)",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
                     if (!userEmail.isNullOrBlank()) {
                         OutlinedButton(
                             onClick = { showSignOutConfirmDialog = true },
@@ -1538,6 +1553,29 @@ fun FamilySettingsScreen(
                             Text("Entrar com Conta Google")
                         }
                     }
+                }
+            }
+        }
+
+        // Discreet footer action to replay Guided Welcome Onboarding anytime without cluttering the top
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                TextButton(
+                    onClick = onReplayGuidedOnboarding,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.testTag("replay_guided_onboarding_btn")
+                ) {
+                    Text(
+                        text = "✨ Rever Boas-Vindas (Onboarding)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
         }

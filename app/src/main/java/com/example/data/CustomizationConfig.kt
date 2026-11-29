@@ -276,6 +276,7 @@ data class AppCustomizationConfig(
     val energyAfternoon: String = EnergyLevel.MEDIA,
     val energyNight: String = EnergyLevel.BAIXA,
     val activeMemberUserId: String = "",
+    val waterGoalEnabled: Boolean = true,
     val pregnancyEnabled: Boolean = false,
     val pregnancyDppDate: String = "",
     val pregnancyNotes: String = "",
@@ -941,7 +942,7 @@ class CustomizationRepository(context: Context) {
             enabledHubWidgets = enabledSet,
             hubExpandedCards = expandedCardsSet,
             hubBusyDayFocusMode = prefs.getBoolean(KEY_HUB_BUSY_DAY_FOCUS, false),
-            hasCompletedModularOnboarding = prefs.getBoolean(KEY_HAS_COMPLETED_ONBOARDING, false),
+            hasCompletedModularOnboarding = readMemberBool(KEY_HAS_COMPLETED_ONBOARDING, false),
             routineRhythm = prefs.getString(KEY_ROUTINE_RHYTHM, RoutineRhythm.ELASTICA) ?: RoutineRhythm.ELASTICA,
             fixedWakeTime = prefs.getString(KEY_FIXED_WAKE_TIME, "07:00") ?: "07:00",
             fixedSleepTime = prefs.getString(KEY_FIXED_SLEEP_TIME, "22:30") ?: "22:30",
@@ -949,6 +950,7 @@ class CustomizationRepository(context: Context) {
             energyAfternoon = prefs.getString(KEY_ENERGY_AFTERNOON, EnergyLevel.MEDIA) ?: EnergyLevel.MEDIA,
             energyNight = prefs.getString(KEY_ENERGY_NIGHT, EnergyLevel.BAIXA) ?: EnergyLevel.BAIXA,
             activeMemberUserId = activeMemberUid,
+            waterGoalEnabled = readMemberBool(KEY_WATER_GOAL_ENABLED, HubWidgetIds.WATER_TRACKER in enabledSet),
             pregnancyEnabled = readMemberBool(KEY_PREGNANCY_ENABLED, false),
             pregnancyDppDate = prefs.getString(KEY_PREGNANCY_DPP, "") ?: "",
             pregnancyNotes = prefs.getString(KEY_PREGNANCY_NOTES, "") ?: "",
@@ -963,7 +965,7 @@ class CustomizationRepository(context: Context) {
             chronicPainFatigueEnabled = readMemberBool(KEY_PAIN_FATIGUE_ENABLED, false),
             geminiApiKey = (prefs.getString(KEY_GEMINI_API_KEY, "") ?: "").trim(),
             hourlyMoodEnabled = prefs.getBoolean(KEY_HOURLY_MOOD_ENABLED, true),
-            threeShiftQuotesEnabled = prefs.getBoolean(KEY_THREE_SHIFT_QUOTES_ENABLED, true),
+            threeShiftQuotesEnabled = readMemberBool(KEY_THREE_SHIFT_QUOTES_ENABLED, true),
             aiSupportLetterEnabled = prefs.getBoolean(KEY_AI_SUPPORT_LETTER_ENABLED, true),
             diaryBiometricLockEnabled = prefs.getBoolean(KEY_DIARY_BIOMETRIC_LOCK_ENABLED, false),
             diaryBackupPin = prefs.getString(KEY_DIARY_BACKUP_PIN, "1234") ?: "1234",
@@ -1115,13 +1117,18 @@ class CustomizationRepository(context: Context) {
         writeModeProfileToEditor(editor, activeUid, updated.darkProfile)
         writeModeProfileToEditor(editor, activeUid, updated.amoledProfile)
 
+        editor.putBoolean(KEY_WATER_GOAL_ENABLED, updated.waterGoalEnabled)
+
         if (activeUid.isNotBlank()) {
             editor
                 .putString("${KEY_THEME_MODE}_$activeUid", updated.themeMode)
+                .putBoolean("${KEY_HAS_COMPLETED_ONBOARDING}_$activeUid", updated.hasCompletedModularOnboarding)
+                .putBoolean("${KEY_WATER_GOAL_ENABLED}_$activeUid", updated.waterGoalEnabled)
                 .putBoolean("${KEY_PREGNANCY_ENABLED}_$activeUid", updated.pregnancyEnabled)
                 .putBoolean("${KEY_DIABETES_ENABLED}_$activeUid", updated.diabetesEnabled)
                 .putBoolean("${KEY_BP_ENABLED}_$activeUid", updated.bloodPressureEnabled)
                 .putBoolean("${KEY_PAIN_FATIGUE_ENABLED}_$activeUid", updated.chronicPainFatigueEnabled)
+                .putBoolean("${KEY_THREE_SHIFT_QUOTES_ENABLED}_$activeUid", updated.threeShiftQuotesEnabled)
         }
         editor.apply()
 
@@ -1273,10 +1280,18 @@ class CustomizationRepository(context: Context) {
     fun currentMemberThemeProfilesPayload(): Map<String, Any> {
         val c = _configFlow.value
         return mapOf(
+            "onboardingCompleted" to c.hasCompletedModularOnboarding,
             "themeMode" to c.themeMode,
             "LIGHT" to c.lightProfile.toMap(),
             "DARK" to c.darkProfile.toMap(),
             "AMOLED" to c.amoledProfile.toMap(),
+            "waterGoalEnabled" to c.waterGoalEnabled,
+            "pregnancyEnabled" to c.pregnancyEnabled,
+            "diabetesEnabled" to c.diabetesEnabled,
+            "bloodPressureEnabled" to c.bloodPressureEnabled,
+            "chronicPainFatigueEnabled" to c.chronicPainFatigueEnabled,
+            "threeShiftQuotesEnabled" to c.threeShiftQuotesEnabled,
+            "healthSettings" to currentMemberHealthSettingsMap(),
             "updatedAtEpochMs" to System.currentTimeMillis()
         )
     }
@@ -1294,17 +1309,42 @@ class CustomizationRepository(context: Context) {
         val remoteMode = (remoteData["themeMode"] as? String)?.uppercase()?.takeIf {
             it in setOf("LIGHT", "DARK", "AMOLED", "SYSTEM")
         }
+        val remoteOnboarding = remoteData["onboardingCompleted"] as? Boolean
+        val remoteWater = remoteData["waterGoalEnabled"] as? Boolean
+        val remotePregnancy = remoteData["pregnancyEnabled"] as? Boolean
+        val remoteDiabetes = remoteData["diabetesEnabled"] as? Boolean
+        val remoteBp = remoteData["bloodPressureEnabled"] as? Boolean
+        val remotePain = remoteData["chronicPainFatigueEnabled"] as? Boolean
+        val remoteQuotes = remoteData["threeShiftQuotesEnabled"] as? Boolean
 
         val nextLight = remoteLight ?: current.lightProfile
         val nextDark = remoteDark ?: current.darkProfile
         val nextAmoled = remoteAmoled ?: current.amoledProfile
         val nextMode = remoteMode ?: current.themeMode
+        val nextOnboarding = if (remoteOnboarding == true) true else current.hasCompletedModularOnboarding
+        val nextWater = remoteWater ?: current.waterGoalEnabled
+        val nextEnabledWidgets = current.enabledHubWidgets.toMutableSet().apply {
+            if (nextWater) add(HubWidgetIds.WATER_TRACKER) else if (size > 1) remove(HubWidgetIds.WATER_TRACKER)
+        }
+        val nextPregnancy = remotePregnancy ?: current.pregnancyEnabled
+        val nextDiabetes = remoteDiabetes ?: current.diabetesEnabled
+        val nextBp = remoteBp ?: current.bloodPressureEnabled
+        val nextPain = remotePain ?: current.chronicPainFatigueEnabled
+        val nextQuotes = remoteQuotes ?: current.threeShiftQuotesEnabled
 
         if (current.activeMemberUserId == cleanUid &&
             current.lightProfile == nextLight &&
             current.darkProfile == nextDark &&
             current.amoledProfile == nextAmoled &&
-            current.themeMode == nextMode
+            current.themeMode == nextMode &&
+            current.hasCompletedModularOnboarding == nextOnboarding &&
+            current.waterGoalEnabled == nextWater &&
+            current.enabledHubWidgets == nextEnabledWidgets &&
+            current.pregnancyEnabled == nextPregnancy &&
+            current.diabetesEnabled == nextDiabetes &&
+            current.bloodPressureEnabled == nextBp &&
+            current.chronicPainFatigueEnabled == nextPain &&
+            current.threeShiftQuotesEnabled == nextQuotes
         ) {
             return
         }
@@ -1315,7 +1355,15 @@ class CustomizationRepository(context: Context) {
                 themeMode = nextMode,
                 lightProfile = nextLight,
                 darkProfile = nextDark,
-                amoledProfile = nextAmoled
+                amoledProfile = nextAmoled,
+                hasCompletedModularOnboarding = nextOnboarding,
+                waterGoalEnabled = nextWater,
+                enabledHubWidgets = nextEnabledWidgets,
+                pregnancyEnabled = nextPregnancy,
+                diabetesEnabled = nextDiabetes,
+                bloodPressureEnabled = nextBp,
+                chronicPainFatigueEnabled = nextPain,
+                threeShiftQuotesEnabled = nextQuotes
             )
         )
     }
@@ -1536,6 +1584,23 @@ class CustomizationRepository(context: Context) {
         saveAndEmit(current.copy(geminiApiKey = cleanKey))
     }
 
+    fun updateWaterGoalModule(enabled: Boolean) {
+        val current = _configFlow.value
+        val updatedWidgets = current.enabledHubWidgets.toMutableSet().apply {
+            if (enabled) {
+                add(HubWidgetIds.WATER_TRACKER)
+            } else if (size > 1) {
+                remove(HubWidgetIds.WATER_TRACKER)
+            }
+        }
+        saveAndEmit(
+            current.copy(
+                waterGoalEnabled = enabled,
+                enabledHubWidgets = updatedWidgets
+            )
+        )
+    }
+
     fun bindActiveMemberAndSyncHealthSettings(
         userId: String,
         remoteMemberSettings: Map<String, Boolean>? = null
@@ -1546,8 +1611,16 @@ class CustomizationRepository(context: Context) {
         val hasLocalScopedKeys = prefs.contains("${KEY_PREGNANCY_ENABLED}_$cleanUid") ||
             prefs.contains("${KEY_DIABETES_ENABLED}_$cleanUid") ||
             prefs.contains("${KEY_BP_ENABLED}_$cleanUid") ||
-            prefs.contains("${KEY_PAIN_FATIGUE_ENABLED}_$cleanUid")
+            prefs.contains("${KEY_PAIN_FATIGUE_ENABLED}_$cleanUid") ||
+            prefs.contains("${KEY_WATER_GOAL_ENABLED}_$cleanUid")
 
+        val nextWater = when {
+            remoteMemberSettings != null && "waterGoalEnabled" in remoteMemberSettings ->
+                remoteMemberSettings["waterGoalEnabled"] == true
+            prefs.contains("${KEY_WATER_GOAL_ENABLED}_$cleanUid") ->
+                prefs.getBoolean("${KEY_WATER_GOAL_ENABLED}_$cleanUid", current.waterGoalEnabled)
+            else -> current.waterGoalEnabled
+        }
         val nextPregnancy = when {
             remoteMemberSettings != null && "pregnancyEnabled" in remoteMemberSettings ->
                 remoteMemberSettings["pregnancyEnabled"] == true
@@ -1576,6 +1649,25 @@ class CustomizationRepository(context: Context) {
                 prefs.getBoolean("${KEY_PAIN_FATIGUE_ENABLED}_$cleanUid", current.chronicPainFatigueEnabled)
             else -> current.chronicPainFatigueEnabled
         }
+        val nextQuotes = when {
+            remoteMemberSettings != null && "threeShiftQuotesEnabled" in remoteMemberSettings ->
+                remoteMemberSettings["threeShiftQuotesEnabled"] == true
+            prefs.contains("${KEY_THREE_SHIFT_QUOTES_ENABLED}_$cleanUid") ->
+                prefs.getBoolean("${KEY_THREE_SHIFT_QUOTES_ENABLED}_$cleanUid", current.threeShiftQuotesEnabled)
+            else -> current.threeShiftQuotesEnabled
+        }
+        val nextOnboarding = when {
+            remoteMemberSettings != null && remoteMemberSettings["onboardingCompleted"] == true -> true
+            prefs.contains("${KEY_HAS_COMPLETED_ONBOARDING}_$cleanUid") ->
+                prefs.getBoolean("${KEY_HAS_COMPLETED_ONBOARDING}_$cleanUid", false)
+            prefs.getBoolean(KEY_HAS_COMPLETED_ONBOARDING, false) -> true
+            remoteMemberSettings != null && remoteMemberSettings.isNotEmpty() -> true
+            else -> current.hasCompletedModularOnboarding
+        }
+
+        val nextEnabledWidgets = current.enabledHubWidgets.toMutableSet().apply {
+            if (nextWater) add(HubWidgetIds.WATER_TRACKER) else if (size > 1) remove(HubWidgetIds.WATER_TRACKER)
+        }
 
         val memberLight = readModeProfileFromPrefs(cleanUid, "LIGHT")
         val memberDark = readModeProfileFromPrefs(cleanUid, "DARK")
@@ -1587,10 +1679,14 @@ class CustomizationRepository(context: Context) {
         }
 
         if (current.activeMemberUserId == cleanUid &&
+            current.waterGoalEnabled == nextWater &&
+            current.enabledHubWidgets == nextEnabledWidgets &&
             current.pregnancyEnabled == nextPregnancy &&
             current.diabetesEnabled == nextDiabetes &&
             current.bloodPressureEnabled == nextBp &&
             current.chronicPainFatigueEnabled == nextPain &&
+            current.threeShiftQuotesEnabled == nextQuotes &&
+            current.hasCompletedModularOnboarding == nextOnboarding &&
             current.lightProfile == memberLight &&
             current.darkProfile == memberDark &&
             current.amoledProfile == memberAmoled &&
@@ -1602,10 +1698,14 @@ class CustomizationRepository(context: Context) {
         saveAndEmit(
             current.copy(
                 activeMemberUserId = cleanUid,
+                waterGoalEnabled = nextWater,
+                enabledHubWidgets = nextEnabledWidgets,
                 pregnancyEnabled = nextPregnancy,
                 diabetesEnabled = nextDiabetes,
                 bloodPressureEnabled = nextBp,
                 chronicPainFatigueEnabled = nextPain,
+                threeShiftQuotesEnabled = nextQuotes,
+                hasCompletedModularOnboarding = nextOnboarding,
                 themeMode = memberThemeMode,
                 lightProfile = memberLight,
                 darkProfile = memberDark,
@@ -1617,10 +1717,13 @@ class CustomizationRepository(context: Context) {
     fun currentMemberHealthSettingsMap(): Map<String, Boolean> {
         val c = _configFlow.value
         return mapOf(
+            "waterGoalEnabled" to c.waterGoalEnabled,
             "pregnancyEnabled" to c.pregnancyEnabled,
             "diabetesEnabled" to c.diabetesEnabled,
             "bloodPressureEnabled" to c.bloodPressureEnabled,
-            "chronicPainFatigueEnabled" to c.chronicPainFatigueEnabled
+            "chronicPainFatigueEnabled" to c.chronicPainFatigueEnabled,
+            "threeShiftQuotesEnabled" to c.threeShiftQuotesEnabled,
+            "onboardingCompleted" to c.hasCompletedModularOnboarding
         )
     }
 
@@ -2137,6 +2240,7 @@ class CustomizationRepository(context: Context) {
         private const val KEY_BABY_NAME = "pregnancy_baby_name"
         private const val KEY_BABY_GENDER = "pregnancy_baby_gender"
         private const val KEY_GEMINI_API_KEY = "family_gemini_api_key"
+        private const val KEY_WATER_GOAL_ENABLED = "water_goal_enabled"
 
         fun normalizeBabyGender(raw: String): String {
             return when (raw.trim().uppercase()) {

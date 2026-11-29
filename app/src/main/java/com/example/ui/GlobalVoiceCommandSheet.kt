@@ -9,6 +9,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -36,15 +37,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -52,6 +53,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -65,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -76,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.data.BankAccount
 import com.example.data.BankAccountCatalog
+import com.example.data.DateCalendarUtils
 import com.example.data.PrivacyScope
 import com.example.data.PrivateDiaryCatalog
 import com.example.data.VoiceCommandInterpreter
@@ -83,6 +87,13 @@ import com.example.data.VoiceIntentType
 import java.time.LocalDate
 import java.time.LocalTime
 import java.util.Locale
+
+data class EditableVoiceExpenseDraft(
+    val id: String,
+    val title: String,
+    val amountInput: String,
+    val category: String
+)
 
 /**
  * Único Botão Flutuante Inteligente (Toque curto = Criar; Segurar = Comando de Voz).
@@ -197,6 +208,16 @@ fun GlobalVoiceCommandBottomSheet(
         accountId: String,
         accountName: String
     ) -> Unit,
+    onSavePendingExpenseTask: (
+        title: String,
+        amountBrl: Double,
+        category: String,
+        epochDay: Long,
+        hour: Int,
+        minute: Int,
+        privacyScope: String,
+        accountName: String
+    ) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onSaveIncome: (
         title: String,
         amountBrl: Double,
@@ -232,8 +253,9 @@ fun GlobalVoiceCommandBottomSheet(
     }
 
     var isListening by remember { mutableStateOf(false) }
+    var isManualTypingActive by remember { mutableStateOf(false) }
     var recognizerStatusText by remember {
-        mutableStateOf("Toque no microfone para falar em português (pt-BR) ou escolha um exemplo rápido.")
+        mutableStateOf("Toque no microfone para falar em português (pt-BR) ou digite abaixo.")
     }
     var transcriptText by remember { mutableStateOf("") }
 
@@ -244,10 +266,24 @@ fun GlobalVoiceCommandBottomSheet(
         mutableStateOf(availableAccounts.firstOrNull()?.id ?: "")
     }
 
-    // Expense pre-filled states
-    var expenseTitle by remember { mutableStateOf("Farmácia") }
-    var expenseAmountInput by remember { mutableStateOf("45.00") }
-    var expenseCategory by remember { mutableStateOf("Farmácia") }
+    // Expense pre-filled states (supports 1 or multiple items detected in the same phrase)
+    val expenseDrafts = remember {
+        mutableStateListOf(
+            EditableVoiceExpenseDraft(
+                id = "exp_0",
+                title = "Farmácia",
+                amountInput = "45.00",
+                category = "Farmácia"
+            )
+        )
+    }
+    var expenseIsPending by remember { mutableStateOf(false) }
+    var expensePendingEpochDay by remember { mutableLongStateOf(referenceEpochDay) }
+    var expensePendingHour by remember {
+        val nowHour = LocalTime.now().hour
+        mutableIntStateOf(if (nowHour >= 9) (nowHour + 1).coerceIn(10, 21) else 9)
+    }
+    var expensePendingMinute by remember { mutableIntStateOf(0) }
 
     // Income pre-filled states
     var incomeTitle by remember { mutableStateOf("Salário") }
@@ -284,13 +320,34 @@ fun GlobalVoiceCommandBottomSheet(
         sendTaskToFamilyMural = isMuralShoppingCommand
         privacyScope = if (isMuralShoppingCommand) PrivacyScope.FAMILY else parsed.privacyScope
 
-        expenseTitle = parsed.expenseTitle
-        expenseAmountInput = if (parsed.expenseAmountBrl > 0.0) {
-            String.format(Locale.US, "%.2f", parsed.expenseAmountBrl)
-        } else {
-            ""
+        expenseDrafts.clear()
+        val parsedItems = parsed.expenseItems.ifEmpty {
+            listOf(
+                com.example.data.ParsedVoiceExpenseItem(
+                    title = parsed.expenseTitle,
+                    amountBrl = parsed.expenseAmountBrl,
+                    category = parsed.expenseCategory
+                )
+            )
         }
-        expenseCategory = parsed.expenseCategory
+        parsedItems.forEachIndexed { index, item ->
+            expenseDrafts.add(
+                EditableVoiceExpenseDraft(
+                    id = "exp_${index}_${System.nanoTime()}",
+                    title = item.title,
+                    amountInput = if (item.amountBrl > 0.0) {
+                        String.format(Locale.US, "%.2f", item.amountBrl)
+                    } else {
+                        ""
+                    },
+                    category = item.category
+                )
+            )
+        }
+        expenseIsPending = parsed.expenseIsPending
+        expensePendingEpochDay = parsed.expensePendingEpochDay
+        expensePendingHour = parsed.expensePendingHour
+        expensePendingMinute = parsed.expensePendingMinute
 
         incomeTitle = parsed.incomeTitle
         incomeAmountInput = if (parsed.incomeAmountBrl > 0.0) {
@@ -340,6 +397,21 @@ fun GlobalVoiceCommandBottomSheet(
         }.getOrNull()
     }
 
+    fun stopSpeechListening(forManualTyping: Boolean = false) {
+        val wasListening = isListening
+        if (forManualTyping) {
+            isManualTypingActive = true
+        }
+        isListening = false
+        runCatching {
+            speechRecognizer?.stopListening()
+            speechRecognizer?.cancel()
+        }
+        if (forManualTyping && wasListening) {
+            recognizerStatusText = "⌨️ Escuta pausada para digitação manual."
+        }
+    }
+
     fun startSpeechListening() {
         val hasPerm = ContextCompat.checkSelfPermission(
             context,
@@ -357,6 +429,7 @@ fun GlobalVoiceCommandBottomSheet(
             return
         }
 
+        isManualTypingActive = false
         runCatching {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(
@@ -377,21 +450,16 @@ fun GlobalVoiceCommandBottomSheet(
         }
     }
 
-    fun stopSpeechListening() {
-        runCatching {
-            speechRecognizer?.stopListening()
-        }
-        isListening = false
-    }
-
     DisposableEffect(speechRecognizer) {
         val listener = object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
+                if (isManualTypingActive) return
                 isListening = true
                 recognizerStatusText = "🎙️ Microfone pronto! Pode falar (Despesa, Receita, Tarefa ou Diário)..."
             }
 
             override fun onBeginningOfSpeech() {
+                if (isManualTypingActive) return
                 isListening = true
                 recognizerStatusText = "🎙️ Capturando sua voz..."
             }
@@ -400,16 +468,26 @@ fun GlobalVoiceCommandBottomSheet(
             override fun onBufferReceived(buffer: ByteArray?) {}
 
             override fun onEndOfSpeech() {
+                if (isManualTypingActive) {
+                    isListening = false
+                    return
+                }
                 isListening = false
                 recognizerStatusText = "Processando comando de voz..."
             }
 
             override fun onError(error: Int) {
                 isListening = false
-                recognizerStatusText = "Microfone aguardando. Toque para falar novamente ou revise os campos abaixo."
+                if (!isManualTypingActive) {
+                    recognizerStatusText = "Microfone aguardando. Toque para falar novamente ou digite abaixo."
+                }
             }
 
             override fun onResults(results: Bundle?) {
+                if (isManualTypingActive) {
+                    isListening = false
+                    return
+                }
                 isListening = false
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 val best = matches?.firstOrNull().orEmpty()
@@ -417,11 +495,12 @@ fun GlobalVoiceCommandBottomSheet(
                     applyParsedTranscript(best)
                     recognizerStatusText = "✅ Comando interpretado! Revise os campos pré-preenchidos e toque em Salvar."
                 } else {
-                    recognizerStatusText = "Nenhuma fala detectada. Tente novamente ou escolha um exemplo."
+                    recognizerStatusText = "Nenhuma fala detectada. Tente novamente ou digite no campo abaixo."
                 }
             }
 
             override fun onPartialResults(partialResults: Bundle?) {
+                if (isManualTypingActive || !isListening) return
                 val partial = partialResults
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull()
@@ -520,7 +599,7 @@ fun GlobalVoiceCommandBottomSheet(
                 }
             }
 
-            // Quick voice preset chips (great for testing all 4 classifications in 1 tap)
+            // Quick voice preset chips
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = "Exemplos rápidos (toque para preencher e testar a classificação):",
@@ -535,7 +614,8 @@ fun GlobalVoiceCommandBottomSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(
-                        "💸 \"Gastei 45 reais na farmácia\"" to "Gastei 45 reais na farmácia",
+                        "💸 \"Comprei 20 reais de pão na padaria hoje\"" to "Comprei 20 reais de pão na padaria hoje",
+                        "🧾 \"Compra na padaria de 23 e outra no mercado de 32\"" to "Compra na padaria de 23 e outra no mercado de 32",
                         "💰 \"Recebi 1500 reais de salário no Nubank\"" to "Recebi 1500 reais de salário no Nubank",
                         "🛒 \"Adicionar leite e pão na lista de compras\"" to "Adicionar leite e pão na lista de compras",
                         "📅 \"Lembrar de pagar a conta de luz amanhã às 10h\"" to "Lembrar de pagar a conta de luz amanhã às 10h",
@@ -546,6 +626,7 @@ fun GlobalVoiceCommandBottomSheet(
                             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
                             modifier = Modifier
                                 .clickable {
+                                    stopSpeechListening(forManualTyping = true)
                                     applyParsedTranscript(samplePhrase)
                                     recognizerStatusText = "✅ Exemplo aplicado e classificado automaticamente!"
                                 }
@@ -563,14 +644,22 @@ fun GlobalVoiceCommandBottomSheet(
                 }
             }
 
-            // Transcript field (editable in real time)
+            // Transcript field (editable in real time; focusing or typing immediately stops SpeechRecognizer)
             OutlinedTextField(
                 value = transcriptText,
-                onValueChange = { applyParsedTranscript(it) },
+                onValueChange = {
+                    stopSpeechListening(forManualTyping = true)
+                    applyParsedTranscript(it)
+                },
                 label = { Text("Fala capturada / Comando (pt-BR)") },
-                placeholder = { Text("Ex.: Recebi 1500 reais de salário ou Gastei 45 reais...") },
+                placeholder = { Text("Ex.: Comprei 20 reais de pão na padaria ou 2 gastos na mesma frase...") },
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onFocusChanged { focusState ->
+                        if (focusState.isFocused) {
+                            stopSpeechListening(forManualTyping = true)
+                        }
+                    }
                     .testTag("input_voice_transcript")
             )
 
@@ -654,53 +743,165 @@ fun GlobalVoiceCommandBottomSheet(
                 ) {
                     when (selectedIntent) {
                         VoiceIntentType.EXPENSE -> {
+                            val isMultiExpense = expenseDrafts.size > 1
                             Text(
-                                text = "💸 Revisar Nova Despesa Financeira",
+                                text = if (isMultiExpense) {
+                                    "💸 ${expenseDrafts.size} Despesas Detectadas (revise cada item)"
+                                } else {
+                                    "💸 Revisar Nova Despesa Financeira"
+                                },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = MaterialTheme.colorScheme.primary
                             )
-                            OutlinedTextField(
-                                value = expenseTitle,
-                                onValueChange = { expenseTitle = it },
-                                label = { Text("Descrição da Despesa") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = expenseAmountInput,
-                                    onValueChange = { expenseAmountInput = it },
-                                    label = { Text("Valor (R$)") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OutlinedTextField(
-                                    value = expenseCategory,
-                                    onValueChange = { expenseCategory = it },
-                                    label = { Text("Categoria") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf("Farmácia", "Alimentação", "Exames", "Consultas", "Moradia", "Transporte", "Lazer", "Outros").forEach { cat ->
-                                    FilterChip(
-                                        selected = expenseCategory.equals(cat, ignoreCase = true),
-                                        onClick = { expenseCategory = cat },
-                                        label = { Text(cat) }
-                                    )
+
+                            expenseDrafts.forEachIndexed { idx, draft ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isMultiExpense) {
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(if (isMultiExpense) 10.dp else 0.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (isMultiExpense) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "Lançamento #${idx + 1}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                IconButton(
+                                                    onClick = {
+                                                        if (expenseDrafts.size > 1) {
+                                                            expenseDrafts.removeAt(idx)
+                                                        }
+                                                    },
+                                                    modifier = Modifier.size(28.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.DeleteOutline,
+                                                        contentDescription = "Remover item",
+                                                        tint = MaterialTheme.colorScheme.error,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        OutlinedTextField(
+                                            value = draft.title,
+                                            onValueChange = { newTitle ->
+                                                stopSpeechListening(forManualTyping = true)
+                                                expenseDrafts[idx] = draft.copy(title = newTitle)
+                                            },
+                                            label = { Text("Descrição da Despesa") },
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .onFocusChanged {
+                                                    if (it.isFocused) stopSpeechListening(forManualTyping = true)
+                                                }
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            OutlinedTextField(
+                                                value = draft.amountInput,
+                                                onValueChange = { newAmt ->
+                                                    stopSpeechListening(forManualTyping = true)
+                                                    expenseDrafts[idx] = draft.copy(amountInput = newAmt)
+                                                },
+                                                label = { Text("Valor (R$)") },
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                                singleLine = true,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .onFocusChanged {
+                                                        if (it.isFocused) stopSpeechListening(forManualTyping = true)
+                                                    }
+                                            )
+                                            OutlinedTextField(
+                                                value = draft.category,
+                                                onValueChange = { newCat ->
+                                                    stopSpeechListening(forManualTyping = true)
+                                                    expenseDrafts[idx] = draft.copy(category = newCat)
+                                                },
+                                                label = { Text("Categoria") },
+                                                singleLine = true,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .onFocusChanged {
+                                                        if (it.isFocused) stopSpeechListening(forManualTyping = true)
+                                                    }
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState())
+                                                .padding(horizontal = 4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            listOf(
+                                                "Farmácia",
+                                                "Alimentação",
+                                                "Exames",
+                                                "Consultas",
+                                                "Moradia",
+                                                "Transporte",
+                                                "Lazer",
+                                                "Outros"
+                                            ).forEach { cat ->
+                                                FilterChip(
+                                                    selected = draft.category.equals(cat, ignoreCase = true),
+                                                    onClick = {
+                                                        expenseDrafts[idx] = draft.copy(category = cat)
+                                                    },
+                                                    label = { Text(cat) }
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
+                            }
+
+                            TextButton(
+                                onClick = {
+                                    stopSpeechListening(forManualTyping = true)
+                                    expenseDrafts.add(
+                                        EditableVoiceExpenseDraft(
+                                            id = "exp_${expenseDrafts.size}_${System.nanoTime()}",
+                                            title = "",
+                                            amountInput = "",
+                                            category = "Outros"
+                                        )
+                                    )
+                                },
+                                modifier = Modifier.testTag("btn_add_another_voice_expense")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Adicionar outro gasto nesta confirmação",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
 
                             Text(
@@ -723,6 +924,107 @@ fun GlobalVoiceCommandBottomSheet(
                                     )
                                 }
                             }
+
+                            // Optional switch (OFF by default): "Ainda vou pagar (agendar na Agenda)"
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Ainda vou pagar (agendar na Agenda)",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                            Text(
+                                                text = if (expenseIsPending) {
+                                                    "Salva como conta pendente na Agenda sem debitar o saldo agora."
+                                                } else {
+                                                    "Gasto já realizado: debita apenas em Finanças (sem tarefa/alarme na Agenda)."
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Switch(
+                                            checked = expenseIsPending,
+                                            onCheckedChange = { expenseIsPending = it },
+                                            modifier = Modifier.testTag("switch_voice_expense_pending")
+                                        )
+                                    }
+
+                                    AnimatedVisibility(visible = expenseIsPending) {
+                                        val todayEpoch = remember { LocalDate.now().toEpochDay() }
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                FilterChip(
+                                                    selected = expensePendingEpochDay == todayEpoch,
+                                                    onClick = {
+                                                        expensePendingEpochDay = todayEpoch
+                                                        val nowHour = LocalTime.now().hour
+                                                        if (expensePendingHour <= nowHour) {
+                                                            expensePendingHour = (nowHour + 1).coerceIn(10, 21)
+                                                            expensePendingMinute = 0
+                                                        }
+                                                    },
+                                                    label = { Text("Hoje") }
+                                                )
+                                                FilterChip(
+                                                    selected = expensePendingEpochDay == todayEpoch + 1L,
+                                                    onClick = { expensePendingEpochDay = todayEpoch + 1L },
+                                                    label = { Text("Amanhã") }
+                                                )
+                                                FilterChip(
+                                                    selected = expensePendingHour == 10 && expensePendingMinute == 0,
+                                                    onClick = {
+                                                        expensePendingHour = 10
+                                                        expensePendingMinute = 0
+                                                    },
+                                                    label = { Text("10:00") }
+                                                )
+                                                FilterChip(
+                                                    selected = expensePendingHour == 14 && expensePendingMinute == 0,
+                                                    onClick = {
+                                                        expensePendingHour = 14
+                                                        expensePendingMinute = 0
+                                                    },
+                                                    label = { Text("14:00") }
+                                                )
+                                                FilterChip(
+                                                    selected = expensePendingHour == 18 && expensePendingMinute == 0,
+                                                    onClick = {
+                                                        expensePendingHour = 18
+                                                        expensePendingMinute = 0
+                                                    },
+                                                    label = { Text("18:00") }
+                                                )
+                                            }
+                                            Text(
+                                                text = "Lembrete na Agenda: ${DateCalendarUtils.formatEpochDayPt(expensePendingEpochDay)} às ${String.format(Locale.US, "%02d:%02d", expensePendingHour, expensePendingMinute)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         VoiceIntentType.INCOME -> {
@@ -734,11 +1036,17 @@ fun GlobalVoiceCommandBottomSheet(
                             )
                             OutlinedTextField(
                                 value = incomeTitle,
-                                onValueChange = { incomeTitle = it },
+                                onValueChange = {
+                                    stopSpeechListening(forManualTyping = true)
+                                    incomeTitle = it
+                                },
                                 label = { Text("Descrição da Receita") },
                                 singleLine = true,
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .onFocusChanged {
+                                        if (it.isFocused) stopSpeechListening(forManualTyping = true)
+                                    }
                                     .testTag("voice_income_title_input")
                             )
                             Row(
@@ -747,20 +1055,33 @@ fun GlobalVoiceCommandBottomSheet(
                             ) {
                                 OutlinedTextField(
                                     value = incomeAmountInput,
-                                    onValueChange = { incomeAmountInput = it },
+                                    onValueChange = {
+                                        stopSpeechListening(forManualTyping = true)
+                                        incomeAmountInput = it
+                                    },
                                     label = { Text("Valor Recebido (R$)") },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     singleLine = true,
                                     modifier = Modifier
                                         .weight(1f)
+                                        .onFocusChanged {
+                                            if (it.isFocused) stopSpeechListening(forManualTyping = true)
+                                        }
                                         .testTag("voice_income_amount_input")
                                 )
                                 OutlinedTextField(
                                     value = incomeCategory,
-                                    onValueChange = { incomeCategory = it },
+                                    onValueChange = {
+                                        stopSpeechListening(forManualTyping = true)
+                                        incomeCategory = it
+                                    },
                                     label = { Text("Categoria") },
                                     singleLine = true,
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .onFocusChanged {
+                                            if (it.isFocused) stopSpeechListening(forManualTyping = true)
+                                        }
                                 )
                             }
 
@@ -848,10 +1169,17 @@ fun GlobalVoiceCommandBottomSheet(
                             }
                             OutlinedTextField(
                                 value = taskTitle,
-                                onValueChange = { taskTitle = it },
+                                onValueChange = {
+                                    stopSpeechListening(forManualTyping = true)
+                                    taskTitle = it
+                                },
                                 label = { Text(if (sendTaskToFamilyMural) "Itens (separe por 'e' ou vírgula)" else "Título da Tarefa") },
                                 singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onFocusChanged {
+                                        if (it.isFocused) stopSpeechListening(forManualTyping = true)
+                                    }
                             )
                             if (!sendTaskToFamilyMural) {
                                 Row(
@@ -954,10 +1282,17 @@ fun GlobalVoiceCommandBottomSheet(
                             }
                             OutlinedTextField(
                                 value = diaryFreeText,
-                                onValueChange = { diaryFreeText = it },
+                                onValueChange = {
+                                    stopSpeechListening(forManualTyping = true)
+                                    diaryFreeText = it
+                                },
                                 label = { Text("Relato no Diário") },
                                 minLines = 2,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onFocusChanged {
+                                        if (it.isFocused) stopSpeechListening(forManualTyping = true)
+                                    }
                             )
                         }
                     }
@@ -1015,15 +1350,43 @@ fun GlobalVoiceCommandBottomSheet(
 
                         when (selectedIntent) {
                             VoiceIntentType.EXPENSE -> {
-                                val amount = expenseAmountInput.replace(",", ".").toDoubleOrNull() ?: 45.0
-                                onSaveExpense(
-                                    expenseTitle.ifBlank { "Despesa por Voz" },
-                                    amount.coerceAtLeast(0.01),
-                                    expenseCategory.ifBlank { "Outros" },
-                                    privacyScope,
-                                    accId,
-                                    accName
-                                )
+                                val itemsToSave = expenseDrafts.ifEmpty {
+                                    listOf(
+                                        EditableVoiceExpenseDraft(
+                                            id = "exp_fallback",
+                                            title = "Despesa por Voz",
+                                            amountInput = "45.00",
+                                            category = "Outros"
+                                        )
+                                    )
+                                }
+                                itemsToSave.forEach { draft ->
+                                    val cleanTitle = draft.title.trim().ifBlank { "Despesa por Voz" }
+                                    val amount = (draft.amountInput.replace(",", ".").toDoubleOrNull() ?: 45.0)
+                                        .coerceAtLeast(0.01)
+                                    val cleanCategory = draft.category.trim().ifBlank { "Outros" }
+                                    if (expenseIsPending) {
+                                        onSavePendingExpenseTask(
+                                            cleanTitle,
+                                            amount,
+                                            cleanCategory,
+                                            expensePendingEpochDay,
+                                            expensePendingHour,
+                                            expensePendingMinute,
+                                            privacyScope,
+                                            accName
+                                        )
+                                    } else {
+                                        onSaveExpense(
+                                            cleanTitle,
+                                            amount,
+                                            cleanCategory,
+                                            privacyScope,
+                                            accId,
+                                            accName
+                                        )
+                                    }
+                                }
                             }
 
                             VoiceIntentType.INCOME -> {
@@ -1085,8 +1448,13 @@ fun GlobalVoiceCommandBottomSheet(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
+                    val saveBtnLabel = if (selectedIntent == VoiceIntentType.EXPENSE && expenseDrafts.size > 1) {
+                        "Confirmar (${expenseDrafts.size})"
+                    } else {
+                        "Confirmar e Salvar"
+                    }
                     Text(
-                        text = "Confirmar e Salvar",
+                        text = saveBtnLabel,
                         fontWeight = FontWeight.ExtraBold
                     )
                 }

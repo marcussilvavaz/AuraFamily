@@ -64,10 +64,10 @@ data class AppReleaseMetadata(
         const val GITHUB_LATEST_RELEASE_API_URL = "https://api.github.com/repos/marcussilvavaz/AuraFamily/releases/latest"
         const val GITHUB_DEFAULT_APK_DOWNLOAD_URL = "https://github.com/marcussilvavaz/AuraFamily/releases/latest/download/Omni.apk"
         const val RELEASE_NOTES_SIMPLE =
-            "• Estúdio de Cores independente por membro com 3 perfis salvos na nuvem (Claro, Escuro e AMOLED) e botões '+' e Microfone no cabeçalho superior\n" +
-            "• Limpeza visual no Hub, Agenda e Perfil (remoção de gamificação/medalhas, câmbio nas Contas Fixas e duplicações)\n" +
-            "• Mural dividido em 2 sub-abas ('🛒 Lista de Compras' com quantidade/carrinho e '📌 Recados' com nível de importância, borda colorida e alarme)\n" +
-            "• Saúde organizada em 3 sub-abas ('Rotina', 'Documentos' e 'Consultas & Dúvidas' com opção 'Tirada na consulta') e Diário com leitura Compacta/Expandida"
+            "• Estúdio de Cores Independente por Modo (Claro, Escuro e AMOLED) e por Membro, com 4 camadas de cor, paleta expandida e pré-visualização ao vivo\n" +
+            "• Cabeçalho superior unificado com busca no Hub, botão '+' (Criação Rápida) e Microfone em 1 toque (sem botão flutuante inferior)\n" +
+            "• Hub, Agenda, Saúde (3 sub-abas), Diário e Mural refinados: Lista de Compras e Recados separados com níveis de importância e estado recolhível salvo\n" +
+            "• Comando de Voz Inteligente aprimorado: despesas pagas debitam direto em Finanças sem tarefa/alarme retroativo na Agenda e múltiplos gastos na mesma frase"
 
         const val DEFAULT_RELEASE_NOTES = RELEASE_NOTES_SIMPLE
     }

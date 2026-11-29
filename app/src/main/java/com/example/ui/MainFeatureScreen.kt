@@ -260,9 +260,6 @@ fun MainFeatureScreen(
                     colorHex = userProfile?.memberColorHex ?: customizationConfig.profileColorHex
                 )
             }
-            if (!customizationConfig.hasCompletedModularOnboarding && !loadedHousehold?.householdId.isNullOrBlank()) {
-                customizationRepo.completeModularOnboarding()
-            }
         }
         val remoteAvatar = userProfile?.avatarBase64.orEmpty()
         if (remoteAvatar.isNotBlank() && remoteAvatar != customizationConfig.profileAvatarBase64) {
@@ -383,9 +380,36 @@ fun MainFeatureScreen(
                 ModularProfileOnboardingScreen(
                     config = customizationConfig,
                     customizationRepo = customizationRepo,
+                    userProfile = userProfile,
+                    household = loadedHousehold,
+                    userEmail = userEmail,
+                    isReplayMode = showModularOnboardingModal,
                     onFinishOnboarding = {
                         showModularOnboardingModal = false
-                        localStudioBanner = "Perfil Modular configurado com sucesso! Suas preferências de rotina, saúde e acolhimento estão ativas."
+                        localStudioBanner = "Boas-vindas concluídas! Seu Omni está pronto do seu jeito."
+                    },
+                    onUpdateProfileIdentity = { displayName, colorHex ->
+                        viewModel.updateUserProfileIdentity(displayName, colorHex)
+                    },
+                    onUpdateAvatarBase64 = { base64 ->
+                        viewModel.updateUserAvatarBase64(base64)
+                    },
+                    onChangeThemeMode = { mode ->
+                        viewModel.setThemeMode(mode)
+                    },
+                    onSyncMemberThemeProfilesToCloud = {
+                        viewModel.syncMemberThemeProfilesToCloud(
+                            customizationRepo.currentMemberThemeProfilesPayload()
+                        )
+                    },
+                    onJoinHousehold = { code, famName ->
+                        viewModel.joinOrCreateHousehold(code, famName)
+                    },
+                    onCreateNewFamily = { famName, customCode ->
+                        viewModel.createNewFamily(famName, customCode)
+                    },
+                    onSaveBaseIncomeBrl = { incomeBrl ->
+                        viewModel.updateHouseholdBaseIncomeOnly(incomeBrl)
                     },
                     onSyncPregnancyConfigToCloud = { dpp, mode ->
                         viewModel.updateHouseholdPregnancyConfig(dpp, mode)
@@ -1383,6 +1407,9 @@ fun MainFeatureScreen(
                                 },
                                 onSyncGeminiApiKeyToCloud = { key ->
                                     viewModel.updateHouseholdGeminiApiKey(key)
+                                },
+                                onReplayGuidedOnboarding = {
+                                    showModularOnboardingModal = true
                                 }
                             )
 
@@ -1547,12 +1574,42 @@ fun MainFeatureScreen(
                     category = category,
                     dateEpochDay = selectedEpochDay,
                     privacyScope = privacyScope,
-                    generateCalendarTask = true,
+                    generateCalendarTask = false,
                     overrideMemberColorHex = customizationConfig.profileColorHex,
                     accountId = accountId,
                     accountName = accountName
                 )
-                localStudioBanner = "💸 Despesa por voz salva: $title (R$ ${String.format(java.util.Locale.US, "%.2f", amountBrl)} em $category)!"
+                localStudioBanner = "💸 Despesa debitada de $accountName: $title (R$ ${String.format(java.util.Locale.US, "%.2f", amountBrl)})!"
+            },
+            onSavePendingExpenseTask = { title, amountBrl, category, epochDay, hour, minute, privacyScope, accountName ->
+                val cleanBillTitle = if (title.startsWith("Pagar:", ignoreCase = true)) {
+                    title.trim()
+                } else {
+                    "Pagar: ${title.trim()}"
+                }
+                val isFutureAlarm = com.example.data.DateCalendarUtils.epochMillisForAlarm(epochDay, hour, minute) > System.currentTimeMillis()
+                val scopeLabel = if (privacyScope == com.example.data.PrivacyScope.PERSONAL) "Conta Individual" else "Conta Familiar"
+                viewModel.createTask(
+                    context = context,
+                    title = cleanBillTitle,
+                    notes = "$scopeLabel • Conta prevista: $accountName • Valor: R$ ${String.format(java.util.Locale.US, "%.2f", amountBrl)}",
+                    category = category.ifBlank { "Finanças" },
+                    priority = "HIGH",
+                    dateEpochDay = epochDay,
+                    alarmHour = hour,
+                    alarmMinute = minute,
+                    alarmEnabled = isFutureAlarm,
+                    privacyScope = privacyScope,
+                    estimatedCostBrl = amountBrl,
+                    autoCreateExpenseOnComplete = true,
+                    overrideMemberColorHex = customizationConfig.profileColorHex,
+                    isEssential = true,
+                    isInbox = false,
+                    durationMinutes = 30,
+                    iconEmoji = "💳",
+                    ringtoneCategory = "CONTAS"
+                )
+                localStudioBanner = "📅 Conta pendente agendada na Agenda: $cleanBillTitle (R$ ${String.format(java.util.Locale.US, "%.2f", amountBrl)}) sem debitar o saldo agora!"
             },
             onSaveIncome = { title, amountBrl, category, privacyScope, accountId, accountName, isRecurring ->
                 viewModel.createTransaction(

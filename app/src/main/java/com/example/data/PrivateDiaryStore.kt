@@ -1286,6 +1286,12 @@ enum class VoiceIntentType(val label: String, val emoji: String) {
     DIARY("Diário", "📔")
 }
 
+data class ParsedVoiceExpenseItem(
+    val title: String,
+    val amountBrl: Double,
+    val category: String
+)
+
 data class ParsedVoiceCommand(
     val rawTranscript: String,
     val detectedIntent: VoiceIntentType,
@@ -1293,6 +1299,11 @@ data class ParsedVoiceCommand(
     val expenseTitle: String,
     val expenseAmountBrl: Double,
     val expenseCategory: String,
+    val expenseIsPending: Boolean = false,
+    val expensePendingEpochDay: Long = LocalDate.now().toEpochDay(),
+    val expensePendingHour: Int = 10,
+    val expensePendingMinute: Int = 0,
+    val expenseItems: List<ParsedVoiceExpenseItem> = emptyList(),
     // Income fields
     val incomeTitle: String = "",
     val incomeAmountBrl: Double = 0.0,
@@ -1332,9 +1343,11 @@ object VoiceCommandInterpreter {
             "comissão", "comissao", "rendimento", "dividendos", "adiantamento", "receita"
         ).any { lower.contains(it) }
 
+        val isPendingFuturePayment = detectFuturePendingPayment(lower)
+
         val hasExpenseKeyword = listOf(
-            "gastei", "paguei", "comprei", "custou", "despesa",
-            "boleto", "mercado", "farmácia", "farmacia", "conta de", "almoço custou"
+            "gastei", "paguei", "comprei", "compra", "custou", "despesa",
+            "boleto", "mercado", "padaria", "farmácia", "farmacia", "conta de", "almoço custou"
         ).any { lower.contains(it) } ||
             (!hasIncomeKeyword && listOf("reais", "r$", "pix").any { lower.contains(it) })
 
@@ -1352,11 +1365,18 @@ object VoiceCommandInterpreter {
         ).any { lower.contains(it) }
 
         val extractedAmount = extractCurrencyAmount(lower)
+        val multiExpenseItems = parseMultipleExpenses(clean)
 
         val detectedIntent = when {
             hasIncomeKeyword ->
                 VoiceIntentType.INCOME
-            hasExpenseKeyword || (extractedAmount != null && !hasTaskKeyword && !hasDiaryKeyword) ->
+            multiExpenseItems.size >= 2 ->
+                VoiceIntentType.EXPENSE
+            isPendingFuturePayment && extractedAmount != null ->
+                VoiceIntentType.EXPENSE
+            hasExpenseKeyword && (!hasTaskKeyword || extractedAmount != null) ->
+                VoiceIntentType.EXPENSE
+            extractedAmount != null && !hasTaskKeyword && !hasDiaryKeyword ->
                 VoiceIntentType.EXPENSE
             hasDiaryKeyword && !hasTaskKeyword && !hasExpenseKeyword ->
                 VoiceIntentType.DIARY
@@ -1368,10 +1388,25 @@ object VoiceCommandInterpreter {
                 VoiceIntentType.TASK
         }
 
-        // 2. Extract Expense & Income Details
-        val amountBrl = extractedAmount ?: 0.0
-        val expenseCategory = inferExpenseCategory(lower)
-        val expenseTitle = cleanExpenseDescription(clean, expenseCategory)
+        // 2. Extract Expense & Income Details (single or multiple items)
+        val firstExpenseItem = multiExpenseItems.firstOrNull()
+        val amountBrl = firstExpenseItem?.amountBrl ?: (extractedAmount ?: 0.0)
+        val expenseCategory = firstExpenseItem?.category ?: inferExpenseCategory(lower)
+        val expenseTitle = firstExpenseItem?.title ?: cleanExpenseDescription(clean, expenseCategory)
+        val finalExpenseItems = if (multiExpenseItems.isNotEmpty()) {
+            multiExpenseItems
+        } else {
+            listOf(
+                ParsedVoiceExpenseItem(
+                    title = expenseTitle.ifBlank { clean.ifBlank { "Despesa por Voz" } },
+                    amountBrl = amountBrl,
+                    category = expenseCategory
+                )
+            )
+        }
+
+        val pendingEpochDay = extractPendingDueEpochDay(lower, referenceEpochDay)
+        val (pendingHour, pendingMinute) = extractSafePendingAlarmTime(lower, pendingEpochDay)
 
         val incomeCategory = inferIncomeCategory(lower)
         val incomeTitle = cleanIncomeDescription(clean, incomeCategory)
@@ -1408,6 +1443,11 @@ object VoiceCommandInterpreter {
             expenseTitle = expenseTitle.ifBlank { clean.ifBlank { "Despesa por Voz" } },
             expenseAmountBrl = amountBrl,
             expenseCategory = expenseCategory,
+            expenseIsPending = isPendingFuturePayment,
+            expensePendingEpochDay = pendingEpochDay,
+            expensePendingHour = pendingHour,
+            expensePendingMinute = pendingMinute,
+            expenseItems = finalExpenseItems,
             incomeTitle = incomeTitle.ifBlank { clean.ifBlank { "Receita por Voz" } },
             incomeAmountBrl = amountBrl,
             incomeCategory = incomeCategory,
@@ -1426,15 +1466,172 @@ object VoiceCommandInterpreter {
         )
     }
 
+    fun detectFuturePendingPayment(lower: String): Boolean {
+        val futurePendingMarkers = listOf(
+            "tenho que pagar", "tem que pagar", "preciso pagar", "vou pagar",
+            "falta pagar", "faltou pagar", "ainda vou pagar", "a pagar",
+            "para pagar", "pra pagar", "vence dia", "vence no dia", "vence na",
+            "vence no", "vence amanhã", "vence amanha", "vence hoje", "vencimento",
+            "lembrar de pagar", "lembrete de pagar", "lembrete para pagar",
+            "lembrete pra pagar", "agendar pagamento", "agendar conta",
+            "pagar amanhã", "pagar amanha", "pagar depois", "pagar dia",
+            "pagar no dia", "pagar na", "pagar no", "pagar semana",
+            "conta para pagar", "boleto para pagar"
+        )
+        return futurePendingMarkers.any { lower.contains(it) }
+    }
+
+    private fun extractPendingDueEpochDay(lower: String, referenceEpochDay: Long): Long {
+        val dueDayMatch = Regex(
+            """\b(?:vence\s+(?:no\s+)?dia|pagar\s+(?:no\s+)?dia|vencimento\s+(?:no\s+)?dia|dia)\s+(\d{1,2})\b"""
+        ).find(lower)
+        if (dueDayMatch != null) {
+            val day = dueDayMatch.groupValues[1].toIntOrNull()
+            if (day != null && day in 1..31) {
+                val refDate = LocalDate.ofEpochDay(referenceEpochDay)
+                val maxThisMonth = refDate.lengthOfMonth()
+                val candidateThisMonth = refDate.withDayOfMonth(day.coerceAtMost(maxThisMonth))
+                val targetDate = if (candidateThisMonth.isBefore(refDate)) {
+                    val nextMonth = refDate.plusMonths(1)
+                    nextMonth.withDayOfMonth(day.coerceAtMost(nextMonth.lengthOfMonth()))
+                } else {
+                    candidateThisMonth
+                }
+                return targetDate.toEpochDay()
+            }
+        }
+        return when {
+            lower.contains("depois de amanhã") || lower.contains("depois de amanha") -> referenceEpochDay + 2L
+            lower.contains("amanhã") || lower.contains("amanha") -> referenceEpochDay + 1L
+            else -> referenceEpochDay
+        }
+    }
+
+    private fun extractSafePendingAlarmTime(lower: String, targetEpochDay: Long): Pair<Int, Int> {
+        val explicitTimeRegex = Regex("""(?:às|as|para as|para às)\s*(\d{1,2})\s*(?:h|hora|horas|:)?\s*(\d{1,2})?""")
+        val explicitMatch = explicitTimeRegex.find(lower)
+            ?: Regex("""\b(\d{1,2})\s*(?:h|hora|horas|:)\s*(\d{1,2})?\b""").find(lower)
+        if (explicitMatch != null) {
+            val h = (explicitMatch.groupValues[1].toIntOrNull() ?: 10).coerceIn(0, 23)
+            val m = (explicitMatch.groupValues.getOrNull(2)?.toIntOrNull() ?: 0).coerceIn(0, 59)
+            return h to m
+        }
+        if (lower.contains("meio-dia") || lower.contains("meio dia")) return 12 to 0
+        if (lower.contains("noite")) return 20 to 0
+        if (lower.contains("tarde")) return 15 to 0
+
+        val todayEpoch = LocalDate.now().toEpochDay()
+        if (targetEpochDay <= todayEpoch) {
+            val nowHour = LocalTime.now().hour
+            if (nowHour >= 9) {
+                return (nowHour + 1).coerceIn(10, 21) to 0
+            }
+        }
+        return 9 to 0
+    }
+
+    fun parseMultipleExpenses(rawTranscript: String): List<ParsedVoiceExpenseItem> {
+        val clean = rawTranscript.trim()
+        if (clean.isBlank()) return emptyList()
+
+        // Normalize "X reais e Y centavos" into "X,Y reais" so " e " inside cents doesn't split the phrase
+        val normalizedCents = clean.replace(
+            Regex("""(?i)\b(\d{1,7})\s*(?:reais|real)\s+e\s+(\d{1,2})\s*centavos?\b""")
+        ) { match ->
+            val whole = match.groupValues[1]
+            val cents = match.groupValues[2].padStart(2, '0').take(2)
+            "$whole,$cents reais"
+        }
+
+        val rawSegments = normalizedCents
+            .split(
+                Regex(
+                    """(?i)(?<!\d),(?!\d)|;|\s+(?:e\s+outra\s+compra|e\s+outro\s+gasto|e\s+outra\s+despesa|e\s+outra|e\s+outro|e\s+mais\s+uma|e\s+mais\s+um|e\s+mais|e\s+também|e\s+tambem|e\s+depois|mais\s+uma|mais\s+um|e)\s+"""
+                )
+            )
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+
+        if (rawSegments.size <= 1) {
+            val lower = normalizedCents.lowercase(Locale.forLanguageTag("pt-BR"))
+            val amt = extractCurrencyAmount(lower) ?: 0.0
+            val cat = inferExpenseCategory(lower)
+            val title = cleanExpenseDescription(normalizedCents, cat)
+            return listOf(
+                ParsedVoiceExpenseItem(
+                    title = title,
+                    amountBrl = amt,
+                    category = cat
+                )
+            )
+        }
+
+        // Merge any segment that doesn't have its own currency amount (e.g., "comprei pão e leite por 15")
+        val mergedSegments = mutableListOf<String>()
+        var carryWithoutAmount = ""
+        for (seg in rawSegments) {
+            val segLower = seg.lowercase(Locale.forLanguageTag("pt-BR"))
+            val hasAmt = extractCurrencyAmount(segLower) != null
+            if (hasAmt) {
+                val combined = if (carryWithoutAmount.isNotBlank()) {
+                    "$carryWithoutAmount e $seg"
+                } else {
+                    seg
+                }
+                mergedSegments.add(combined)
+                carryWithoutAmount = ""
+            } else {
+                carryWithoutAmount = if (carryWithoutAmount.isNotBlank()) {
+                    "$carryWithoutAmount e $seg"
+                } else {
+                    seg
+                }
+            }
+        }
+        if (carryWithoutAmount.isNotBlank()) {
+            if (mergedSegments.isNotEmpty()) {
+                val lastIdx = mergedSegments.lastIndex
+                mergedSegments[lastIdx] = "${mergedSegments[lastIdx]} $carryWithoutAmount"
+            } else {
+                mergedSegments.add(carryWithoutAmount)
+            }
+        }
+
+        return mergedSegments.mapNotNull { seg ->
+            val segLower = seg.lowercase(Locale.forLanguageTag("pt-BR"))
+            val amt = extractCurrencyAmount(segLower) ?: if (mergedSegments.size == 1) 0.0 else return@mapNotNull null
+            val cat = inferExpenseCategory(segLower)
+            val title = cleanExpenseDescription(seg, cat)
+            ParsedVoiceExpenseItem(
+                title = title,
+                amountBrl = amt,
+                category = cat
+            )
+        }
+    }
+
     private fun extractCurrencyAmount(lower: String): Double? {
         // Matches e.g. "45", "45,90", "45.90", "R$ 120,50", "1.500", "45 reais e 50 centavos"
-        val normalized = lower.replace(Regex("""(\d)\.(\d{3})\b"""), "$1$2")
+        val normalized = lower
+            .replace(
+                Regex("""(?i)\b(\d{1,7})\s*(?:reais|real)\s+e\s+(\d{1,2})\s*centavos?\b""")
+            ) { match ->
+                val whole = match.groupValues[1]
+                val cents = match.groupValues[2].padStart(2, '0').take(2)
+                "$whole,$cents reais"
+            }
+            .replace(Regex("""(\d)\.(\d{3})\b"""), "$1$2")
         val regex = Regex("""(?:r\$\s*)?(\d{1,7})(?:[.,](\d{1,2}))?\s*(?:reais|real)?""")
         val matches = regex.findAll(normalized).toList()
         for (match in matches) {
             val endIndex = match.range.last + 1
             val trailing = normalized.substring(endIndex).trimStart()
             if (trailing.startsWith("h") || trailing.startsWith("hora")) {
+                continue
+            }
+            val startIndex = match.range.first
+            val preceding = normalized.substring(0, startIndex).trimEnd()
+            if (preceding.endsWith("dia") && !match.value.contains("reais") && !match.value.contains("r$")) {
                 continue
             }
             val whole = match.groupValues[1].toDoubleOrNull() ?: continue
@@ -1460,14 +1657,22 @@ object VoiceCommandInterpreter {
     }
 
     private fun cleanIncomeDescription(raw: String, category: String): String {
-        val cleaned = raw
+        var cleaned = raw
             .replace(Regex("""(?i)^(recebi|ganhei|entrou|lançar receita|receita de|vendi)\s+"""), "")
             .replace(Regex("""(?i)\b\d{1,7}([.,]\d{1,2})?\s*(reais|real)\b"""), "")
             .replace(Regex("""(?i)\br\$\s*\d{1,7}([.,]\d{1,2})?\b"""), "")
-            .replace(Regex("""(?i)^(de|do|da|pelo|pela|no|na|em|por)\s+"""), "")
+            .replace(Regex("""(?i)\b(depois de amanhã|depois de amanha|anteontem|amanhã|amanha|hoje|ontem|agora)\b"""), "")
             .replace(Regex("""\s+"""), " ")
             .trim()
-            .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.forLanguageTag("pt-BR")) else it.toString() }
+
+        val leadingPrepRegex = Regex("""(?i)^(de|do|da|dos|das|pelo|pela|no|na|nos|nas|em|por|para|pra)\b\s*""")
+        while (leadingPrepRegex.containsMatchIn(cleaned)) {
+            cleaned = cleaned.replaceFirst(leadingPrepRegex, "").trim()
+        }
+
+        cleaned = cleaned.replaceFirstChar {
+            if (it.isLowerCase()) it.titlecase(Locale.forLanguageTag("pt-BR")) else it.toString()
+        }
 
         return if (cleaned.length >= 2) cleaned else category
     }
@@ -1495,22 +1700,122 @@ object VoiceCommandInterpreter {
             listOf("exame", "ultrassom", "laboratório", "laboratorio", "sangue").any { lower.contains(it) } -> "Exames"
             listOf("consulta", "médico", "medico", "obstetra", "dentista", "psicólogo", "terapia").any { lower.contains(it) } -> "Consultas"
             listOf("pré-natal", "pre-natal", "enxoval", "fralda", "bebê", "bebe").any { lower.contains(it) } -> "Pré-Natal"
-            listOf("mercado", "supermercado", "padaria", "almoço", "almoco", "jantar", "lanche", "comida", "ifood", "restaurante").any { lower.contains(it) } -> "Alimentação"
+            listOf("mercado", "supermercado", "padaria", "pão", "pao", "almoço", "almoco", "jantar", "lanche", "comida", "ifood", "restaurante", "café", "cafe", "açougue", "acougue", "hortifruti").any { lower.contains(it) } -> "Alimentação"
             listOf("luz", "água", "agua", "aluguel", "condomínio", "condominio", "internet", "gás", "gas").any { lower.contains(it) } -> "Moradia"
-            listOf("uber", "gasolina", "combustível", "combustivel", "ônibus", "onibus", "metrô", "estacionamento").any { lower.contains(it) } -> "Transporte"
+            listOf("uber", "99", "táxi", "taxi", "gasolina", "combustível", "combustivel", "posto", "ônibus", "onibus", "metrô", "estacionamento", "pedágio", "pedagio").any { lower.contains(it) } -> "Transporte"
             listOf("cinema", "passeio", "viagem", "streaming", "presente").any { lower.contains(it) } -> "Lazer"
             else -> "Outros"
         }
     }
 
-    private fun cleanExpenseDescription(raw: String, category: String): String {
-        val cleaned = raw
-            .replace(Regex("""(?i)^(gastei|paguei|comprei|lançar despesa|despesa de)\s+"""), "")
-            .replace(Regex("""(?i)\b\d{1,7}([.,]\d{1,2})?\s*(reais|real)\b"""), "")
-            .replace(Regex("""(?i)^(na|no|em|com|de|por)\s+"""), "")
+    fun cleanExpenseDescription(raw: String, category: String): String {
+        var text = raw.trim()
+        if (text.isBlank()) return category
+
+        // 1. Normalize "X reais e Y centavos" and strip currency amounts (with or without "reais"/"R$" or preceding "de"/"por")
+        text = text
+            .replace(
+                Regex("""(?i)\b\d{1,7}\s*(?:reais|real)\s+e\s+\d{1,2}\s*centavos?\b"""),
+                " "
+            )
+            .replace(
+                Regex("""(?i)\b(?:no\s+valor\s+de|valor\s+de)\s*(?:r\$\s*)?\d{1,7}(?:[.,]\d{1,2})?\s*(?:reais|real)?\b"""),
+                " "
+            )
+            .replace(
+                Regex("""(?i)(?:r\$\s*)\d{1,7}(?:[.,]\d{1,2})?\s*(?:reais|real)?"""),
+                " "
+            )
+            .replace(
+                Regex("""(?i)\b\d{1,7}(?:[.,]\d{1,2})?\s*(?:reais|real|conto|contos|pila|pilas)\b"""),
+                " "
+            )
+            .replace(
+                Regex("""(?i)\b(?:de|por|a)\s+\d{1,7}(?:[.,]\d{1,2})?\b(?!\s*(?:h|hora|horas|dia|dias|x|vezes))"""),
+                " "
+            )
+
+        // 2. Remove temporal markers ("hoje", "ontem", "amanhã", "agora", "cedo", due day, hours)
+        text = text
+            .replace(
+                Regex("""(?i)\b(?:que\s+)?(?:vence|vencimento)\s+(?:no\s+dia\s+\d{1,2}|dia\s+\d{1,2}|hoje|amanhã|amanha)\b"""),
+                " "
+            )
+            .replace(
+                Regex("""(?i)\b(?:pagar\s+)?(?:no\s+)?dia\s+\d{1,2}\b"""),
+                " "
+            )
+            .replace(
+                Regex("""(?i)\b(?:às|as)\s+\d{1,2}(?:[h:]\d{0,2}|\s*horas?)?\b"""),
+                " "
+            )
+            .replace(
+                Regex("""(?i)\b(?:depois\s+de\s+amanhã|depois\s+de\s+amanha|anteontem|amanhã|amanha|hoje\s+cedo|hoje|ontem|agora)\b"""),
+                " "
+            )
+
+        // 3. Remove bank account hints at the end/middle (e.g. "no Nubank", "pelo Itaú")
+        text = text.replace(
+            Regex("""(?i)\b(?:no|na|pelo|pela|via|com\s+o|com)\s+(?:cartão\s+do\s+|cartão\s+|conta\s+do\s+|conta\s+)?(?:nubank|itaú|itau|inter|bradesco|santander|caixa|banco\s+do\s+brasil|c6\s*bank|c6|picpay|mercado\s+pago)\b"""),
+            " "
+        )
+
+        // 4. Iteratively strip leading verbs, connectors, introducers, standalone numbers, and loose prepositions
+        val leadingIntroducerRegex = Regex(
+            """(?i)^(?:e|mais|também|tambem|depois|ainda\s+vou\s+pagar|tenho\s+que\s+pagar|tem\s+que\s+pagar|preciso\s+pagar|vou\s+pagar|falta\s+pagar|faltou\s+pagar|lembrar\s+de\s+pagar|lembrete\s+de\s+pagar|lembrete\s+para\s+pagar|agendar\s+pagamento|fiz\s+uma\s+compra|fiz\s+compra|uma\s+compra|outra\s+compra|outro\s+gasto|outra\s+despesa|mais\s+uma\s+compra|mais\s+uma|mais\s+um|outra|outro|comprei|compra|gastei|gasto|paguei|pagar|custou|lançar\s+despesa|despesa)\b[\s,:-]*"""
+        )
+        val leadingPrepositionRegex = Regex(
+            """(?i)^(?:de|do|da|dos|das|na|no|nas|nos|em|para|pra|pro|com|por|pelo|pela|a|o|um|uma)\b[\s,:-]*"""
+        )
+        val leadingBareNumberRegex = Regex(
+            """^\d{1,7}(?:[.,]\d{1,2})?\b(?!\s*(?:h|hora|horas|x|vezes))[\s,:-]*"""
+        )
+
+        var changed = true
+        while (changed) {
+            changed = false
+            text = text.replace(Regex("""\s+"""), " ").trim().trim(',', '.', ';', '-', ':')
+            if (leadingIntroducerRegex.containsMatchIn(text)) {
+                text = text.replaceFirst(leadingIntroducerRegex, "").trim()
+                changed = true
+            }
+            if (leadingBareNumberRegex.containsMatchIn(text)) {
+                text = text.replaceFirst(leadingBareNumberRegex, "").trim()
+                changed = true
+            }
+            if (leadingPrepositionRegex.containsMatchIn(text)) {
+                text = text.replaceFirst(leadingPrepositionRegex, "").trim()
+                changed = true
+            }
+        }
+
+        // 5. Strip trailing bare number or dangling trailing prepositions
+        val trailingBareNumberRegex = Regex("""[\s,:-]+\d{1,7}(?:[.,]\d{1,2})?$""")
+        val trailingPrepRegex = Regex("""(?i)\s+\b(?:de|do|da|dos|das|na|no|nas|nos|em|para|pra|pro|com|por|pelo|pela)$""")
+        var tailChanged = true
+        while (tailChanged) {
+            tailChanged = false
+            text = text.replace(Regex("""\s+"""), " ").trim().trim(',', '.', ';', '-', ':')
+            if (trailingBareNumberRegex.containsMatchIn(text)) {
+                text = text.replaceFirst(trailingBareNumberRegex, "").trim()
+                tailChanged = true
+            }
+            if (trailingPrepRegex.containsMatchIn(text)) {
+                text = text.replaceFirst(trailingPrepRegex, "").trim()
+                tailChanged = true
+            }
+            if (leadingPrepositionRegex.containsMatchIn(text)) {
+                text = text.replaceFirst(leadingPrepositionRegex, "").trim()
+                tailChanged = true
+            }
+        }
+
+        val cleaned = text
             .replace(Regex("""\s+"""), " ")
             .trim()
-            .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.forLanguageTag("pt-BR")) else it.toString() }
+            .replaceFirstChar {
+                if (it.isLowerCase()) it.titlecase(Locale.forLanguageTag("pt-BR")) else it.toString()
+            }
 
         return if (cleaned.length >= 2) cleaned else category
     }
