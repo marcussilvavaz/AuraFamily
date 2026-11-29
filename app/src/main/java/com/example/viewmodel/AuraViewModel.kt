@@ -13,6 +13,7 @@ import com.example.data.DateCalendarUtils
 import com.example.data.FamilyMemberBadge
 import com.example.data.FinanceTransaction
 import com.example.data.Household
+import com.example.data.LoanRecord
 import com.example.data.PrivacyScope
 import com.example.data.SavingsGoal
 import com.example.data.SubscriptionBill
@@ -186,6 +187,25 @@ class AuraViewModel(
                     val rootError = firestoreError ?: error
                     Log.w(TAG, "Error observing savings goals", rootError)
                     emit(UiState.Error(rootError.message ?: "Erro ao carregar metas"))
+                }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    // 7. Loans & Financiamentos StateFlow
+    val loansState: StateFlow<UiState<List<LoanRecord>>> = activeHouseholdIdFlow
+        .flatMapLatest { householdId ->
+            repository.observeHouseholdLoans(householdId)
+                .map<List<LoanRecord>, UiState<List<LoanRecord>>> { UiState.Success(it) }
+                .catch { error ->
+                    val firestoreError = unwrapFirestoreException(error)
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing loans", rootError)
+                    emit(UiState.Error(rootError.message ?: "Erro ao carregar empréstimos"))
                 }
         }
         .stateIn(
@@ -475,7 +495,7 @@ class AuraViewModel(
         }
     }
 
-    fun saveBankAccount(account: BankAccount) {
+    fun saveBankAccount(account: BankAccount, context: Context? = null) {
         viewModelScope.launch {
             _isBusy.value = true
             val result = repository.saveBankAccount(
@@ -485,6 +505,9 @@ class AuraViewModel(
             )
             _isBusy.value = false
             result.onSuccess {
+                if (context != null) {
+                    AlarmScheduler.scheduleCreditCardClosingAndDueAlarms(context, account)
+                }
                 _statusBannerMessage.value = "Conta \"${account.name}\" salva com sucesso!"
             }.onFailure { err ->
                 _statusBannerMessage.value = err.localizedMessage ?: "Erro ao salvar conta bancária."
@@ -492,9 +515,12 @@ class AuraViewModel(
         }
     }
 
-    fun deleteBankAccount(accountId: String, accountName: String = "Conta") {
+    fun deleteBankAccount(accountId: String, accountName: String = "Conta", context: Context? = null) {
         viewModelScope.launch {
             _isBusy.value = true
+            if (context != null) {
+                AlarmScheduler.cancelCreditCardAlarms(context, accountId)
+            }
             val result = repository.deleteBankAccount(
                 householdId = currentHouseholdId(),
                 currentHousehold = currentHousehold(),
@@ -880,7 +906,9 @@ class AuraViewModel(
         isRecurring: Boolean = false,
         isCreditCard: Boolean = false,
         installmentCount: Int = 1,
-        isPaid: Boolean = !isCreditCard
+        isPaid: Boolean = !isCreditCard,
+        paymentMethod: String = "",
+        digitableLine: String = ""
     ) {
         viewModelScope.launch {
             val rate = _currencyRates.value.rateFor(currency)
@@ -918,7 +946,9 @@ class AuraViewModel(
                 isCreditCard = isCreditCard,
                 installmentCount = installmentCount,
                 isPaid = isPaid,
-                accountClosingDay = closingDay
+                accountClosingDay = closingDay,
+                paymentMethod = paymentMethod,
+                digitableLine = digitableLine
             )
             _isBusy.value = false
             result.onSuccess {
@@ -943,6 +973,65 @@ class AuraViewModel(
         }
     }
 
+    fun batchImportStatementTransactions(
+        account: BankAccount,
+        items: List<com.example.data.ExtractedStatementItem>,
+        privacyScope: String = PrivacyScope.FAMILY,
+        overrideMemberColorHex: Long? = null
+    ) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            val scopeMemberName = if (privacyScope == PrivacyScope.PERSONAL) "Só Meu (${currentUserName()})" else currentUserName()
+            val scopeEmoji = if (privacyScope == PrivacyScope.PERSONAL) "🔒" else "🌿"
+            val memberColor = overrideMemberColorHex ?: currentMemberColorHex()
+            val closingDay = account.closingDay.coerceIn(1, 31)
+            val isCashAcc = account.isCashOrWallet()
+            _isBusy.value = true
+            var importedCount = 0
+            for (item in items) {
+                val effectiveCredit = !isCashAcc && (item.isCreditCard || item.paymentMethod == "CREDIT")
+                val effectivePm = when {
+                    isCashAcc -> "CASH"
+                    effectiveCredit -> "CREDIT"
+                    else -> item.paymentMethod.ifBlank { "DEBIT" }
+                }
+                val res = repository.addTransaction(
+                    householdId = currentHouseholdId(),
+                    title = item.description,
+                    amountOriginal = item.amountBrl,
+                    currency = "BRL",
+                    exchangeRateToBrl = 1.0,
+                    type = item.type,
+                    budgetBucket = "NEEDS",
+                    category = item.suggestedCategory,
+                    dateEpochDay = item.dateEpochDay,
+                    createdByName = scopeMemberName,
+                    createdByColorHex = memberColor,
+                    createdByEmoji = scopeEmoji,
+                    privacyScope = privacyScope,
+                    responsibleMemberName = scopeMemberName,
+                    responsibleMemberColorHex = memberColor,
+                    responsibleMemberEmoji = scopeEmoji,
+                    generateCalendarTask = false,
+                    accountId = account.id,
+                    accountName = account.name,
+                    destinationAccountId = "",
+                    destinationAccountName = "",
+                    isRecurring = false,
+                    isCreditCard = effectiveCredit,
+                    installmentCount = 1,
+                    isPaid = !effectiveCredit,
+                    accountClosingDay = closingDay,
+                    paymentMethod = effectivePm,
+                    digitableLine = ""
+                )
+                if (res.isSuccess) importedCount++
+            }
+            _isBusy.value = false
+            _statusBannerMessage.value = "$importedCount lançamento(s) importado(s) com IA para ${account.name}!"
+        }
+    }
+
     fun updateTransaction(
         transactionId: String,
         title: String,
@@ -959,7 +1048,9 @@ class AuraViewModel(
         destinationAccountName: String = "",
         isRecurring: Boolean = false,
         isCreditCard: Boolean = false,
-        isPaid: Boolean = !isCreditCard
+        isPaid: Boolean = !isCreditCard,
+        paymentMethod: String = "",
+        digitableLine: String = ""
     ) {
         viewModelScope.launch {
             val rate = _currencyRates.value.rateFor(currency)
@@ -982,7 +1073,9 @@ class AuraViewModel(
                 destinationAccountName = destinationAccountName,
                 isRecurring = isRecurring,
                 isCreditCard = isCreditCard,
-                isPaid = isPaid
+                isPaid = isPaid,
+                paymentMethod = paymentMethod,
+                digitableLine = digitableLine
             )
             _isBusy.value = false
             result.onSuccess {
@@ -1026,33 +1119,94 @@ class AuraViewModel(
         accountId: String,
         accountName: String
     ) {
-        viewModelScope.launch {
-            val allTx = (transactionsState.value as? UiState.Success)?.data.orEmpty()
-            val pending = allTx.filter {
+        val allTx = (transactionsState.value as? UiState.Success)?.data.orEmpty()
+        val totalOpen = allTx
+            .filter {
                 it.yearMonth == yearMonth &&
                     it.type == "EXPENSE" &&
                     it.isCreditCard &&
                     !it.isPaid &&
                     (accountId.isBlank() || it.accountId == accountId)
             }
-            if (pending.isEmpty()) {
-                _statusBannerMessage.value = "Nenhuma parcela de crédito pendente para pagar neste mês."
-                return@launch
-            }
+            .sumOf { it.amountBrl }
+        if (totalOpen <= 0.009) {
+            _statusBannerMessage.value = "Nenhuma parcela de crédito pendente para pagar neste mês."
+            return
+        }
+        payCreditCardInvoice(
+            yearMonth = yearMonth,
+            cardAccountId = accountId,
+            cardAccountName = accountName,
+            payingAccountId = accountId,
+            payingAccountName = accountName,
+            amountBrl = totalOpen
+        )
+    }
+
+    /**
+     * Paga total ou parcialmente a fatura do cartão [cardAccountId] usando o saldo da conta [payingAccountId].
+     */
+    fun payCreditCardInvoice(
+        yearMonth: String,
+        cardAccountId: String,
+        cardAccountName: String,
+        payingAccountId: String,
+        payingAccountName: String,
+        amountBrl: Double
+    ) {
+        viewModelScope.launch {
+            val allTx = (transactionsState.value as? UiState.Success)?.data.orEmpty()
             _isBusy.value = true
-            var paidCount = 0
-            for (tx in pending) {
-                val res = repository.setCreditTransactionPaid(
-                    householdId = currentHouseholdId(),
-                    transactionId = tx.id,
-                    isPaid = true,
-                    accountId = accountId.ifBlank { tx.accountId },
-                    accountName = accountName.ifBlank { tx.accountName }
-                )
-                if (res.isSuccess) paidCount++
-            }
+            val res = repository.payCreditCardInvoice(
+                householdId = currentHouseholdId(),
+                yearMonth = yearMonth,
+                cardAccountId = cardAccountId,
+                cardAccountName = cardAccountName,
+                payingAccountId = payingAccountId,
+                payingAccountName = payingAccountName,
+                amountBrl = amountBrl,
+                allTransactions = allTx,
+                createdByName = currentUserName()
+            )
             _isBusy.value = false
-            _statusBannerMessage.value = "$paidCount parcela(s) da fatura pagas e descontadas da conta $accountName!"
+            res.onSuccess { count ->
+                val fmt = String.format(java.util.Locale("pt", "BR"), "R$ %.2f", amountBrl)
+                _statusBannerMessage.value = if (count > 0) {
+                    "Pagamento de fatura ($fmt) debitado de $payingAccountName e limite de $cardAccountName liberado!"
+                } else {
+                    "Nenhuma fatura em aberto encontrada para $cardAccountName."
+                }
+            }.onFailure { err ->
+                _statusBannerMessage.value = err.localizedMessage ?: "Falha ao registrar pagamento da fatura."
+            }
+        }
+    }
+
+    /**
+     * Ajusta diretamente o valor total em aberto da fatura atual do cartão [cardAccount].
+     */
+    fun adjustCreditInvoiceAmount(
+        yearMonth: String,
+        cardAccount: BankAccount,
+        desiredInvoiceBrl: Double
+    ) {
+        viewModelScope.launch {
+            val allTx = (transactionsState.value as? UiState.Success)?.data.orEmpty()
+            _isBusy.value = true
+            val res = repository.adjustCreditInvoiceAmount(
+                householdId = currentHouseholdId(),
+                yearMonth = yearMonth,
+                cardAccount = cardAccount,
+                desiredInvoiceBrl = desiredInvoiceBrl,
+                allTransactions = allTx,
+                createdByName = currentUserName()
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                _statusBannerMessage.value = "Valor da fatura atual de ${cardAccount.name} atualizado!"
+            }.onFailure { err ->
+                _statusBannerMessage.value = err.localizedMessage ?: "Erro ao ajustar valor da fatura."
+            }
         }
     }
 
@@ -1225,7 +1379,11 @@ class AuraViewModel(
         currentAmountBrl: Double,
         incomePercentage: Int,
         category: String,
-        targetYearMonth: String
+        targetYearMonth: String,
+        purposeOrInstitution: String = "",
+        linkedAccountId: String = "",
+        linkedAccountName: String = "",
+        monthlyTargetContributionBrl: Double = 0.0
     ) {
         viewModelScope.launch {
             _isBusy.value = true
@@ -1236,7 +1394,11 @@ class AuraViewModel(
                 currentAmountBrl = currentAmountBrl,
                 incomePercentage = incomePercentage,
                 category = category,
-                targetYearMonth = targetYearMonth
+                targetYearMonth = targetYearMonth,
+                purposeOrInstitution = purposeOrInstitution,
+                linkedAccountId = linkedAccountId,
+                linkedAccountName = linkedAccountName,
+                monthlyTargetContributionBrl = monthlyTargetContributionBrl
             )
             _isBusy.value = false
             result.onSuccess {
@@ -1254,7 +1416,11 @@ class AuraViewModel(
         currentAmountBrl: Double,
         incomePercentage: Int,
         category: String,
-        targetYearMonth: String
+        targetYearMonth: String,
+        purposeOrInstitution: String = "",
+        linkedAccountId: String = "",
+        linkedAccountName: String = "",
+        monthlyTargetContributionBrl: Double = 0.0
     ) {
         viewModelScope.launch {
             _isBusy.value = true
@@ -1266,7 +1432,11 @@ class AuraViewModel(
                 currentAmountBrl = currentAmountBrl,
                 incomePercentage = incomePercentage,
                 category = category,
-                targetYearMonth = targetYearMonth
+                targetYearMonth = targetYearMonth,
+                purposeOrInstitution = purposeOrInstitution,
+                linkedAccountId = linkedAccountId,
+                linkedAccountName = linkedAccountName,
+                monthlyTargetContributionBrl = monthlyTargetContributionBrl
             )
             _isBusy.value = false
             result.onSuccess {
@@ -1757,6 +1927,81 @@ class AuraViewModel(
         return generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
             .firstOrNull()
+    }
+
+    // 8. Empréstimos & Financiamentos (A Pagar e A Receber)
+    fun saveLoan(
+        context: Context,
+        loan: LoanRecord
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val withUser = loan.copy(
+                householdId = currentHouseholdId(),
+                createdByUserId = loan.createdByUserId.ifBlank { currentUserId },
+                createdByName = loan.createdByName.ifBlank { currentUserName() }
+            )
+            val result = repository.saveLoan(currentHouseholdId(), withUser)
+            _isBusy.value = false
+            result.onSuccess { saved ->
+                if (saved.reminderEnabled && !saved.isSettled) {
+                    AlarmScheduler.scheduleLoanDueAlarm(context, saved)
+                } else {
+                    AlarmScheduler.cancelLoanDueAlarm(context, saved.id)
+                }
+                _statusBannerMessage.value = "Empréstimo \"${saved.title}\" salvo e sincronizado!"
+            }.onFailure { err ->
+                _statusBannerMessage.value = err.localizedMessage ?: "Falha ao salvar empréstimo."
+            }
+        }
+    }
+
+    fun deleteLoan(
+        context: Context,
+        loanId: String
+    ) {
+        viewModelScope.launch {
+            AlarmScheduler.cancelLoanDueAlarm(context, loanId)
+            repository.deleteLoan(currentHouseholdId(), loanId).onSuccess {
+                _statusBannerMessage.value = "Empréstimo removido."
+            }
+        }
+    }
+
+    fun registerLoanPayment(
+        context: Context,
+        loan: LoanRecord,
+        amountBrl: Double,
+        dateEpochDay: Long,
+        accountId: String,
+        accountName: String,
+        notes: String = ""
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.registerLoanPayment(
+                householdId = currentHouseholdId(),
+                loan = loan,
+                amountBrl = amountBrl,
+                dateEpochDay = dateEpochDay,
+                accountId = accountId,
+                accountName = accountName,
+                notes = notes,
+                createdByName = currentUserName()
+            )
+            _isBusy.value = false
+            result.onSuccess { updated ->
+                if (updated.isSettled) {
+                    AlarmScheduler.cancelLoanDueAlarm(context, updated.id)
+                } else if (updated.reminderEnabled) {
+                    AlarmScheduler.scheduleLoanDueAlarm(context, updated)
+                }
+                val actionLabel = if (loan.type == "A_RECEBER") "Recebimento registrado e creditado em" else "Parcela/amortização paga e debitada de"
+                _statusBannerMessage.value = "$actionLabel $accountName!"
+            }.onFailure { err ->
+                _statusBannerMessage.value = err.localizedMessage ?: "Erro ao registrar movimentação do empréstimo."
+            }
+        }
     }
 
     companion object {

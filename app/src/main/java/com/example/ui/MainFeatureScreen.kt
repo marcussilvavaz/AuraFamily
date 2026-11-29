@@ -130,8 +130,10 @@ fun MainFeatureScreen(
 
     // Tabs: 0 = Hub, 1 = Agenda, 2 = Finanças, 3 = Perfil & Configurações, 5 = Saúde, 6 = Diário Privado & Mural
     var currentTab by rememberSaveable { mutableIntStateOf(0) }
-    // Inside Finance Screen (Tab 2): 0 = Visão Geral, 1 = Cartões & Faturas, 2 = Metas & Fixas
+    // Inside Finance Screen (Tab 2): 0 = Resumo, 1 = Contas & Cartões, 2 = Metas & Fixas
     var financeSubSection by rememberSaveable { mutableIntStateOf(0) }
+    var selectedBankForDetailId by rememberSaveable { mutableStateOf<String?>(null) }
+    var presetTransactionAccountId by remember { mutableStateOf<String?>(null) }
     // Inside Diary Screen (Tab 6): 0 = Meu Diário (Bloqueado), 1 = Mural da Família (Compartilhado)
     var diaryInitialSubTab by rememberSaveable { mutableIntStateOf(0) }
     // Inside Mural (Tab 6, subTab 1): 0 = Lista de Compras, 1 = Recados
@@ -149,6 +151,7 @@ fun MainFeatureScreen(
 
     var showAddTransactionDialog by remember { mutableStateOf(false) }
     var editingTransaction by remember { mutableStateOf<FinanceTransaction?>(null) }
+    var isRepeatingTransaction by remember { mutableStateOf(false) }
     var showModularOnboardingModal by rememberSaveable { mutableStateOf(false) }
     var showVoiceCommandSheet by remember { mutableStateOf(false) }
     var startVoiceListeningImmediately by remember { mutableStateOf(true) }
@@ -240,6 +243,7 @@ fun MainFeatureScreen(
     val transactionsState by viewModel.transactionsState.collectAsStateWithLifecycle()
     val subscriptionsState by viewModel.subscriptionsState.collectAsStateWithLifecycle()
     val savingsGoalsState by viewModel.savingsGoalsState.collectAsStateWithLifecycle()
+    val loansState by viewModel.loansState.collectAsStateWithLifecycle()
 
     val userProfile = (userProfileState as? UiState.Success)?.data
     val loadedHousehold = (householdState as? UiState.Success)?.data
@@ -422,6 +426,9 @@ fun MainFeatureScreen(
                     },
                     onSyncGeminiApiKeyToCloud = { key ->
                         viewModel.updateHouseholdGeminiApiKey(key)
+                    },
+                    onSaveBankAccount = { account ->
+                        viewModel.saveBankAccount(account)
                     }
                 )
             }
@@ -462,6 +469,7 @@ fun MainFeatureScreen(
     val transactions = (transactionsState as? UiState.Success)?.data.orEmpty()
     val subscriptions = (subscriptionsState as? UiState.Success)?.data.orEmpty()
     val savingsGoals = (savingsGoalsState as? UiState.Success)?.data.orEmpty()
+    val loans = (loansState as? UiState.Success)?.data.orEmpty()
 
     val migrationRepository = remember(context) {
         com.example.data.AuraFirestoreRepository(context.applicationContext)
@@ -969,6 +977,7 @@ fun MainFeatureScreen(
                                 transactions = transactions,
                                 subscriptions = subscriptions,
                                 savingsGoals = savingsGoals,
+                                loans = loans,
                                 currencyRates = currencyRates,
                                 customizationConfig = customizationConfig,
                                 healthState = healthState,
@@ -1111,204 +1120,316 @@ fun MainFeatureScreen(
                                 }
                             )
 
-                            // 2: FINANÇAS DA FAMÍLIA
-                            2 -> Column(modifier = Modifier.fillMaxSize()) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        listOf(
-                                            0 to "Visão Geral",
-                                            1 to "Cartões & Faturas",
-                                            2 to "Metas & Fixas"
-                                        ).forEach { (idx, title) ->
-                                            FilterChip(
-                                                selected = financeSubSection == idx,
-                                                onClick = { financeSubSection = idx },
-                                                label = {
-                                                    Text(
-                                                        text = title,
-                                                        fontWeight = FontWeight.Bold,
-                                                        maxLines = 1,
-                                                        softWrap = false,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                },
-                                                shape = com.example.ui.theme.omniOrganicButtonShape(),
-                                                modifier = Modifier.testTag("finance_subtab_$idx")
-                                            )
-                                        }
-                                    }
-
-                                    // Botão "Olhinho" de Privacidade Global das Finanças
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(50))
-                                            .clickable { customizationRepo.toggleFinancePrivacyHideValues() }
-                                            .testTag("finance_top_privacy_toggle_btn")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = if (customizationConfig.financePrivacyHideValues) {
-                                                    Icons.Default.VisibilityOff
-                                                } else {
-                                                    Icons.Default.Visibility
-                                                },
-                                                contentDescription = if (customizationConfig.financePrivacyHideValues) "Mostrar saldos" else "Ocultar saldos",
-                                                modifier = Modifier.size(16.dp),
-                                                tint = MaterialTheme.colorScheme.primary
-                                            )
-                                            Text(
-                                                text = if (customizationConfig.financePrivacyHideValues) "Oculto" else "Saldos",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                    }
+                            // 2: FINANÇAS DA FAMÍLIA (3 Abas + Página Exclusiva do Banco)
+                            2 -> {
+                                val selectedBankForDetail = remember(selectedBankForDetailId, household.bankAccounts) {
+                                    household.bankAccounts.firstOrNull { it.id == selectedBankForDetailId }
                                 }
-
-                                Box(modifier = Modifier.weight(1f)) {
-                                    when (financeSubSection) {
-                                        0 -> DashboardScreen(
-                                            selectedYearMonth = selectedYearMonth,
-                                            household = household,
-                                            transactions = transactions,
-                                            subscriptions = subscriptions,
-                                            savingsGoals = savingsGoals,
-                                            currencyRates = currencyRates,
-                                            onShiftMonth = { viewModel.shiftMonth(it) },
-                                            onRefreshRates = { viewModel.refreshExchangeRates() },
-                                            onOpenNewTransactionDialog = {
-                                                editingTransaction = null
-                                                showAddTransactionDialog = true
-                                            },
-                                            onAutoPostRecurringBills = { viewModel.autoPostDueSubscriptionsForSelectedMonth() },
-                                            onOpenFinanceSubSection = { financeSubSection = it },
-                                            onEditTransaction = { tx -> editingTransaction = tx },
-                                            onDeleteTransaction = { viewModel.deleteTransaction(it) },
-                                            onSetCreditTransactionPaid = { tx, paid, accId, accName ->
-                                                viewModel.setCreditTransactionPaid(tx, paid, accId, accName)
-                                            },
-                                            onPayAllCreditForMonth = { ym, accId, accName ->
-                                                viewModel.payAllCreditForMonth(ym, accId, accName)
-                                            },
-                                            onSaveBankAccount = { viewModel.saveBankAccount(it) },
-                                            onDeleteBankAccount = { accId, accName ->
-                                                viewModel.deleteBankAccount(accId, accName)
+                                if (selectedBankForDetail != null) {
+                                    BankDetailScreen(
+                                        account = selectedBankForDetail,
+                                        allAccounts = household.bankAccounts,
+                                        allTransactions = transactions,
+                                        selectedYearMonth = selectedYearMonth,
+                                        currentUserId = userProfile?.uid.orEmpty(),
+                                        hideValues = customizationConfig.financePrivacyHideValues,
+                                        onToggleHideValues = {
+                                            customizationRepo.toggleFinancePrivacyHideValues()
+                                        },
+                                        onBack = { selectedBankForDetailId = null },
+                                        onSaveBankAccount = { viewModel.saveBankAccount(it, context) },
+                                        onOpenFullAccountEditor = {
+                                            selectedBankForDetailId = null
+                                            financeSubSection = 1
+                                        },
+                                        onOpenNewTransactionForBank = { bankAcc ->
+                                            editingTransaction = null
+                                            isRepeatingTransaction = false
+                                            presetTransactionAccountId = bankAcc.id
+                                            showAddTransactionDialog = true
+                                        },
+                                        onEditTransaction = { tx ->
+                                            editingTransaction = tx
+                                            isRepeatingTransaction = false
+                                        },
+                                        onRepeatTransaction = { tx ->
+                                            editingTransaction = tx
+                                            isRepeatingTransaction = true
+                                            showAddTransactionDialog = true
+                                        },
+                                        onDeleteTransaction = { viewModel.deleteTransaction(it) },
+                                        onSetCreditTransactionPaid = { tx, paid, accId, accName ->
+                                            viewModel.setCreditTransactionPaid(tx, paid, accId, accName)
+                                        },
+                                        onPayCreditCardInvoice = { ym, cardId, cardName, payId, payName, amt ->
+                                            viewModel.payCreditCardInvoice(ym, cardId, cardName, payId, payName, amt)
+                                        },
+                                        onAdjustInvoiceAmount = { ym, cardAcc, targetTotalBrl ->
+                                            viewModel.adjustCreditInvoiceAmount(ym, cardAcc, targetTotalBrl)
+                                        },
+                                        onBatchImportStatement = { targetAcc, items ->
+                                            viewModel.batchImportStatementTransactions(
+                                                account = targetAcc,
+                                                items = items,
+                                                privacyScope = com.example.data.PrivacyScope.FAMILY,
+                                                overrideMemberColorHex = customizationConfig.profileColorHex
+                                            )
+                                        }
+                                    )
+                                } else {
+                                    Column(modifier = Modifier.fillMaxSize()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                                                .horizontalScroll(rememberScrollState()),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            listOf(
+                                                0 to "Resumo",
+                                                1 to "Contas & Cartões",
+                                                2 to "Metas & Fixas"
+                                            ).forEach { (idx, title) ->
+                                                FilterChip(
+                                                    selected = financeSubSection == idx,
+                                                    onClick = { financeSubSection = idx },
+                                                    label = {
+                                                        Text(
+                                                            text = title,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    },
+                                                    shape = com.example.ui.theme.omniOrganicButtonShape(),
+                                                    modifier = Modifier.testTag("finance_subtab_$idx")
+                                                )
                                             }
-                                        )
+                                        }
 
-                                        1 -> FinancesScreen(
-                                            selectedYearMonth = selectedYearMonth,
-                                            bankAccounts = household.bankAccounts,
-                                            transactions = transactions,
-                                            subscriptions = subscriptions,
-                                            currencyRates = currencyRates,
-                                            onRefreshRates = { viewModel.refreshExchangeRates() },
-                                            onUpdateManualRate = { code, rate -> viewModel.updateManualRate(code, rate) },
-                                            onOpenNewTransactionDialog = {
-                                                editingTransaction = null
-                                                showAddTransactionDialog = true
-                                            },
-                                            onEditTransaction = { tx -> editingTransaction = tx },
-                                            onDeleteTransaction = { viewModel.deleteTransaction(it) },
-                                            onSetCreditTransactionPaid = { tx, paid, accId, accName ->
-                                                viewModel.setCreditTransactionPaid(tx, paid, accId, accName)
-                                            },
-                                            onPayAllCreditForMonth = { ym, accId, accName ->
-                                                viewModel.payAllCreditForMonth(ym, accId, accName)
-                                            },
-                                            onSaveBankAccount = { viewModel.saveBankAccount(it) },
-                                            onDeleteBankAccount = { accId, accName ->
-                                                viewModel.deleteBankAccount(accId, accName)
-                                            },
-                                            onAddSubscription = { title, amountOrig, currency, cat, bucket, dueDay, remDays, autoPost, privacyScope, syncToAgenda ->
-                                                viewModel.createSubscriptionBill(
-                                                    context = context,
-                                                    title = title,
-                                                    amountOriginal = amountOrig,
-                                                    currency = currency,
-                                                    category = cat,
-                                                    budgetBucket = bucket,
-                                                    dueDayOfMonth = dueDay,
-                                                    reminderDaysBefore = remDays,
-                                                    autoPostEnabled = autoPost,
-                                                    privacyScope = privacyScope,
-                                                    syncDueDayToCalendar = syncToAgenda,
-                                                    overrideMemberColorHex = customizationConfig.profileColorHex
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            when (financeSubSection) {
+                                                0 -> DashboardScreen(
+                                                    selectedYearMonth = selectedYearMonth,
+                                                    household = household,
+                                                    transactions = transactions,
+                                                    subscriptions = subscriptions,
+                                                    savingsGoals = savingsGoals,
+                                                    loans = loans,
+                                                    currencyRates = currencyRates,
+                                                    onShiftMonth = { viewModel.shiftMonth(it) },
+                                                    onRefreshRates = { viewModel.refreshExchangeRates() },
+                                                    onToggleHideValues = {
+                                                        customizationRepo.toggleFinancePrivacyHideValues()
+                                                    },
+                                                    onOpenNewTransactionDialog = {
+                                                        editingTransaction = null
+                                                        isRepeatingTransaction = false
+                                                        presetTransactionAccountId = null
+                                                        showAddTransactionDialog = true
+                                                    },
+                                                    onAutoPostRecurringBills = { viewModel.autoPostDueSubscriptionsForSelectedMonth() },
+                                                    onOpenFinanceSubSection = { financeSubSection = it },
+                                                    onSelectBankForDetail = { bankAcc ->
+                                                        selectedBankForDetailId = bankAcc.id
+                                                    },
+                                                    onUpdateBudgetPlan = { inc, n, w, s ->
+                                                        viewModel.saveHouseholdBudgetPlan(household.name, inc, n, w, s)
+                                                    },
+                                                    onEditTransaction = { tx ->
+                                                        editingTransaction = tx
+                                                        isRepeatingTransaction = false
+                                                    },
+                                                    onRepeatTransaction = { tx ->
+                                                        editingTransaction = tx
+                                                        isRepeatingTransaction = true
+                                                        showAddTransactionDialog = true
+                                                    },
+                                                    onDeleteTransaction = { viewModel.deleteTransaction(it) },
+                                                    onSetCreditTransactionPaid = { tx, paid, accId, accName ->
+                                                        viewModel.setCreditTransactionPaid(tx, paid, accId, accName)
+                                                    },
+                                                    onPayAllCreditForMonth = { ym, accId, accName ->
+                                                        viewModel.payAllCreditForMonth(ym, accId, accName)
+                                                    },
+                                                    onPayCreditCardInvoice = { ym, cardId, cardName, payId, payName, amt ->
+                                                        viewModel.payCreditCardInvoice(ym, cardId, cardName, payId, payName, amt)
+                                                    },
+                                                    onSaveBankAccount = { viewModel.saveBankAccount(it, context) },
+                                                    onDeleteBankAccount = { accId, accName ->
+                                                        viewModel.deleteBankAccount(accId, accName, context)
+                                                    }
                                                 )
-                                            },
-                                            onUpdateSubscription = { existing, title, amountOrig, currency, cat, bucket, dueDay, remDays, autoPost, privacyScope, _ ->
-                                                viewModel.updateSubscriptionBill(
-                                                    context = context,
-                                                    subscriptionId = existing.id,
-                                                    title = title,
-                                                    amountOriginal = amountOrig,
-                                                    currency = currency,
-                                                    category = cat,
-                                                    budgetBucket = bucket,
-                                                    dueDayOfMonth = dueDay,
-                                                    reminderDaysBefore = remDays,
-                                                    autoPostEnabled = autoPost,
-                                                    privacyScope = privacyScope
-                                                )
-                                            },
-                                            onPostSubscriptionNow = { viewModel.postSingleSubscriptionNow(it) },
-                                            onAutoPostAllSubscriptions = { viewModel.autoPostDueSubscriptionsForSelectedMonth() },
-                                            onDeleteSubscription = { viewModel.deleteSubscription(it) }
-                                        )
 
-                                        else -> SavingsReportsScreen(
-                                            selectedYearMonth = selectedYearMonth,
-                                            household = household,
-                                            transactions = transactions,
-                                            savingsGoals = savingsGoals,
-                                            onSaveBudgetPlan = { name, income, needs, wants, savings ->
-                                                viewModel.saveHouseholdBudgetPlan(name, income, needs, wants, savings)
-                                            },
-                                            onAddSavingsGoal = { title, target, current, pct, cat, targetYm ->
-                                                viewModel.createSavingsGoal(title, target, current, pct, cat, targetYm)
-                                            },
-                                            onUpdateSavingsGoal = { existing, title, target, current, pct, cat, targetYm ->
-                                                viewModel.updateSavingsGoal(
-                                                    goalId = existing.id,
-                                                    title = title,
-                                                    targetAmountBrl = target,
-                                                    currentAmountBrl = current,
-                                                    incomePercentage = pct,
-                                                    category = cat,
-                                                    targetYearMonth = targetYm
+                                                1 -> FinancesScreen(
+                                                    selectedYearMonth = selectedYearMonth,
+                                                    bankAccounts = household.bankAccounts,
+                                                    transactions = transactions,
+                                                    subscriptions = subscriptions,
+                                                    loans = loans,
+                                                    currencyRates = currencyRates,
+                                                    onRefreshRates = { viewModel.refreshExchangeRates() },
+                                                    onUpdateManualRate = { code, rate -> viewModel.updateManualRate(code, rate) },
+                                                    onOpenNewTransactionDialog = {
+                                                        editingTransaction = null
+                                                        isRepeatingTransaction = false
+                                                        presetTransactionAccountId = null
+                                                        showAddTransactionDialog = true
+                                                    },
+                                                    onSelectBankForDetail = { bankAcc ->
+                                                        selectedBankForDetailId = bankAcc.id
+                                                    },
+                                                    onEditTransaction = { tx ->
+                                                        editingTransaction = tx
+                                                        isRepeatingTransaction = false
+                                                    },
+                                                    onRepeatTransaction = { tx ->
+                                                        editingTransaction = tx
+                                                        isRepeatingTransaction = true
+                                                        showAddTransactionDialog = true
+                                                    },
+                                                    onDeleteTransaction = { viewModel.deleteTransaction(it) },
+                                                    onSetCreditTransactionPaid = { tx, paid, accId, accName ->
+                                                        viewModel.setCreditTransactionPaid(tx, paid, accId, accName)
+                                                    },
+                                                    onPayAllCreditForMonth = { ym, accId, accName ->
+                                                        viewModel.payAllCreditForMonth(ym, accId, accName)
+                                                    },
+                                                    onPayCreditCardInvoice = { ym, cardId, cardName, payId, payName, amt ->
+                                                        viewModel.payCreditCardInvoice(ym, cardId, cardName, payId, payName, amt)
+                                                    },
+                                                    onSaveBankAccount = { viewModel.saveBankAccount(it, context) },
+                                                    onDeleteBankAccount = { accId, accName ->
+                                                        viewModel.deleteBankAccount(accId, accName, context)
+                                                    },
+                                                    onAddSubscription = { title, amountOrig, currency, cat, bucket, dueDay, remDays, autoPost, privacyScope, syncToAgenda ->
+                                                        viewModel.createSubscriptionBill(
+                                                            context = context,
+                                                            title = title,
+                                                            amountOriginal = amountOrig,
+                                                            currency = currency,
+                                                            category = cat,
+                                                            budgetBucket = bucket,
+                                                            dueDayOfMonth = dueDay,
+                                                            reminderDaysBefore = remDays,
+                                                            autoPostEnabled = autoPost,
+                                                            privacyScope = privacyScope,
+                                                            syncDueDayToCalendar = syncToAgenda,
+                                                            overrideMemberColorHex = customizationConfig.profileColorHex
+                                                        )
+                                                    },
+                                                    onUpdateSubscription = { existing, title, amountOrig, currency, cat, bucket, dueDay, remDays, autoPost, privacyScope, _ ->
+                                                        viewModel.updateSubscriptionBill(
+                                                            context = context,
+                                                            subscriptionId = existing.id,
+                                                            title = title,
+                                                            amountOriginal = amountOrig,
+                                                            currency = currency,
+                                                            category = cat,
+                                                            budgetBucket = bucket,
+                                                            dueDayOfMonth = dueDay,
+                                                            reminderDaysBefore = remDays,
+                                                            autoPostEnabled = autoPost,
+                                                            privacyScope = privacyScope
+                                                        )
+                                                    },
+                                                    onPostSubscriptionNow = { viewModel.postSingleSubscriptionNow(it) },
+                                                    onAutoPostAllSubscriptions = { viewModel.autoPostDueSubscriptionsForSelectedMonth() },
+                                                    onDeleteSubscription = { viewModel.deleteSubscription(it) }
                                                 )
-                                            },
-                                            onContributeGoal = { goal, amount, recordInMonth ->
-                                                viewModel.contributeToGoal(goal, amount, recordInMonth)
-                                            },
-                                            onDeleteGoal = { viewModel.deleteSavingsGoal(it) },
-                                            onUpdateCategoryBudget = { category, limitBrl ->
-                                                viewModel.updateCategoryBudget(category, limitBrl)
-                                            },
-                                            onAddCustomCategory = { newCat ->
-                                                viewModel.addCustomCategory(newCat)
+
+                                                else -> SavingsReportsScreen(
+                                                    selectedYearMonth = selectedYearMonth,
+                                                    household = household,
+                                                    transactions = transactions,
+                                                    subscriptions = subscriptions,
+                                                    savingsGoals = savingsGoals,
+                                                    loans = loans,
+                                                    currencyRates = currencyRates,
+                                                    onSaveBudgetPlan = { name, income, needs, wants, savings ->
+                                                        viewModel.saveHouseholdBudgetPlan(name, income, needs, wants, savings)
+                                                    },
+                                                    onAddSavingsGoal = { title, target, current, pct, cat, targetYm, purposeOrInst, linkedAccId, linkedAccName, monthlyPaceBrl ->
+                                                        viewModel.createSavingsGoal(
+                                                            title = title,
+                                                            targetAmountBrl = target,
+                                                            currentAmountBrl = current,
+                                                            incomePercentage = pct,
+                                                            category = cat,
+                                                            targetYearMonth = targetYm,
+                                                            purposeOrInstitution = purposeOrInst,
+                                                            linkedAccountId = linkedAccId,
+                                                            linkedAccountName = linkedAccName,
+                                                            monthlyTargetContributionBrl = monthlyPaceBrl
+                                                        )
+                                                    },
+                                                    onUpdateSavingsGoal = { existing, title, target, current, pct, cat, targetYm, purposeOrInst, linkedAccId, linkedAccName, monthlyPaceBrl ->
+                                                        viewModel.updateSavingsGoal(
+                                                            goalId = existing.id,
+                                                            title = title,
+                                                            targetAmountBrl = target,
+                                                            currentAmountBrl = current,
+                                                            incomePercentage = pct,
+                                                            category = cat,
+                                                            targetYearMonth = targetYm,
+                                                            purposeOrInstitution = purposeOrInst,
+                                                            linkedAccountId = linkedAccId,
+                                                            linkedAccountName = linkedAccName,
+                                                            monthlyTargetContributionBrl = monthlyPaceBrl
+                                                        )
+                                                    },
+                                                    onContributeGoal = { goal, amount, recordInMonth ->
+                                                        viewModel.contributeToGoal(goal, amount, recordInMonth)
+                                                    },
+                                                    onDeleteGoal = { viewModel.deleteSavingsGoal(it) },
+                                                    onAddSubscription = { title, amountOrig, currency, cat, bucket, dueDay, remDays, autoPost, privacyScope, syncToAgenda ->
+                                                        viewModel.createSubscriptionBill(
+                                                            context = context,
+                                                            title = title,
+                                                            amountOriginal = amountOrig,
+                                                            currency = currency,
+                                                            category = cat,
+                                                            budgetBucket = bucket,
+                                                            dueDayOfMonth = dueDay,
+                                                            reminderDaysBefore = remDays,
+                                                            autoPostEnabled = autoPost,
+                                                            privacyScope = privacyScope,
+                                                            syncDueDayToCalendar = syncToAgenda,
+                                                            overrideMemberColorHex = customizationConfig.profileColorHex
+                                                        )
+                                                    },
+                                                    onUpdateSubscription = { existing, title, amountOrig, currency, cat, bucket, dueDay, remDays, autoPost, privacyScope, _ ->
+                                                        viewModel.updateSubscriptionBill(
+                                                            context = context,
+                                                            subscriptionId = existing.id,
+                                                            title = title,
+                                                            amountOriginal = amountOrig,
+                                                            currency = currency,
+                                                            category = cat,
+                                                            budgetBucket = bucket,
+                                                            dueDayOfMonth = dueDay,
+                                                            reminderDaysBefore = remDays,
+                                                            autoPostEnabled = autoPost,
+                                                            privacyScope = privacyScope
+                                                        )
+                                                    },
+                                                    onPostSubscriptionNow = { viewModel.postSingleSubscriptionNow(it) },
+                                                    onAutoPostAllSubscriptions = { viewModel.autoPostDueSubscriptionsForSelectedMonth() },
+                                                    onDeleteSubscription = { viewModel.deleteSubscription(it) },
+                                                    onSaveLoan = { loan ->
+                                                        viewModel.saveLoan(context, loan)
+                                                    },
+                                                    onDeleteLoan = { loanId ->
+                                                        viewModel.deleteLoan(context, loanId)
+                                                    },
+                                                    onRegisterLoanPayment = { loan, amt, epoch, accId, accName, notes ->
+                                                        viewModel.registerLoanPayment(context, loan, amt, epoch, accId, accName, notes)
+                                                    }
+                                                )
                                             }
-                                        )
+                                        }
                                     }
                                 }
                             }
@@ -1320,7 +1441,7 @@ fun MainFeatureScreen(
                                 customizationConfig = customizationConfig,
                                 customizationRepo = customizationRepo,
                                 userEmail = userEmail,
-                                syncedItemsTotalCount = tasks.size + transactions.size + subscriptions.size + savingsGoals.size + household.muralItems.size + diaryState.entries.size + healthState.glucoseRecords.size + healthState.bloodPressureRecords.size,
+                                syncedItemsTotalCount = tasks.size + transactions.size + subscriptions.size + savingsGoals.size + loans.size + household.muralItems.size + diaryState.entries.size + healthState.glucoseRecords.size + healthState.bloodPressureRecords.size,
                                 onForceCloudSyncNow = {
                                     viewModel.forceFullCloudSyncNow(
                                         context = context,
@@ -1873,19 +1994,80 @@ fun MainFeatureScreen(
 
     if (showAddTransactionDialog || editingTransaction != null) {
         val currentEditingTx = editingTransaction
+        val repeatingNow = isRepeatingTransaction
         AddTransactionDialog(
-            initialEpochDay = currentEditingTx?.dateEpochDay ?: selectedEpochDay,
+            initialEpochDay = if (repeatingNow) com.example.data.DateCalendarUtils.todayEpochDay() else (currentEditingTx?.dateEpochDay ?: selectedEpochDay),
             initialTransaction = currentEditingTx,
+            isRepeatingTemplate = repeatingNow,
+            presetAccountId = presetTransactionAccountId,
             bankAccounts = household.bankAccounts,
+            existingTransactions = transactions,
             currencyRates = currencyRates,
             customCategories = household.customCategories,
             onAddCustomCategory = { newCat -> viewModel.addCustomCategory(newCat) },
+            onPayCreditCardInvoice = { cardAcc, payingAcc, amt ->
+                viewModel.payCreditCardInvoice(
+                    yearMonth = selectedYearMonth,
+                    cardAccountId = cardAcc.id,
+                    cardAccountName = cardAcc.name,
+                    payingAccountId = payingAcc.id,
+                    payingAccountName = payingAcc.name,
+                    amountBrl = amt
+                )
+            },
+            onBatchImportStatement = { targetAcc, items ->
+                viewModel.batchImportStatementTransactions(
+                    account = targetAcc,
+                    items = items,
+                    privacyScope = com.example.data.PrivacyScope.FAMILY,
+                    overrideMemberColorHex = customizationConfig.profileColorHex
+                )
+            },
+            onSavePendingBoletoToAgenda = { billTitle, amountBrl, dueEpochDay, category, digitableLine ->
+                val cleanBillTitle = if (billTitle.startsWith("Pagar:", ignoreCase = true)) {
+                    billTitle.trim()
+                } else {
+                    "Pagar: ${billTitle.trim()}"
+                }
+                val alarmHour = 9
+                val alarmMinute = 0
+                val isFutureAlarm = com.example.data.DateCalendarUtils.epochMillisForAlarm(dueEpochDay, alarmHour, alarmMinute) > System.currentTimeMillis()
+                val notesBuilder = buildString {
+                    append("Boleto/Conta pendente (IA) • Valor: R$ ${String.format(java.util.Locale.US, "%.2f", amountBrl)}")
+                    if (digitableLine.isNotBlank()) {
+                        append("\nLinha digitável: $digitableLine")
+                    }
+                }
+                viewModel.createTask(
+                    context = context,
+                    title = cleanBillTitle,
+                    notes = notesBuilder,
+                    category = category.ifBlank { "Contas" },
+                    priority = "HIGH",
+                    dateEpochDay = dueEpochDay,
+                    alarmHour = alarmHour,
+                    alarmMinute = alarmMinute,
+                    alarmEnabled = isFutureAlarm,
+                    privacyScope = com.example.data.PrivacyScope.FAMILY,
+                    estimatedCostBrl = amountBrl,
+                    autoCreateExpenseOnComplete = true,
+                    overrideMemberColorHex = customizationConfig.profileColorHex,
+                    isEssential = true,
+                    isInbox = false,
+                    durationMinutes = 30,
+                    iconEmoji = "📄",
+                    ringtoneCategory = "CONTAS"
+                )
+                localStudioBanner = "📅 Boleto pendente agendado na Agenda com alarme para ${com.example.data.DateCalendarUtils.formatEpochDayPt(dueEpochDay)}!"
+            },
             onDismiss = {
                 showAddTransactionDialog = false
                 editingTransaction = null
+                isRepeatingTransaction = false
+                presetTransactionAccountId = null
             },
-            onSaveTransaction = { title, amountOrig, currency, type, bucket, cat, dateEpoch, privacyScope, generateCalendarTask, accountId, accountName, destinationAccountId, destinationAccountName, isRecurring, isCreditCard, installmentCount, isPaid ->
-                if (currentEditingTx != null) {
+            onSaveTransaction = { title, amountOrig, currency, type, bucket, cat, dateEpoch, privacyScope, generateCalendarTask, accountId, accountName, destinationAccountId, destinationAccountName, isRecurring, isCreditCard, installmentCount, isPaid, paymentMethod, digitableLine ->
+                if (currentEditingTx != null && !repeatingNow) {
                     viewModel.updateTransaction(
                         transactionId = currentEditingTx.id,
                         title = title,
@@ -1902,7 +2084,9 @@ fun MainFeatureScreen(
                         destinationAccountName = destinationAccountName,
                         isRecurring = isRecurring,
                         isCreditCard = isCreditCard,
-                        isPaid = isPaid
+                        isPaid = isPaid,
+                        paymentMethod = paymentMethod,
+                        digitableLine = digitableLine
                     )
                 } else {
                     viewModel.createTransaction(
@@ -1923,7 +2107,9 @@ fun MainFeatureScreen(
                         isRecurring = isRecurring,
                         isCreditCard = isCreditCard,
                         installmentCount = installmentCount,
-                        isPaid = isPaid
+                        isPaid = isPaid,
+                        paymentMethod = paymentMethod,
+                        digitableLine = digitableLine
                     )
                 }
             }

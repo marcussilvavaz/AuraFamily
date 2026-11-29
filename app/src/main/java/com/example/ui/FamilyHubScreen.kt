@@ -94,6 +94,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AppCustomizationConfig
+import com.example.data.BankAccountCatalog
 import com.example.data.CurrencyRatesState
 import com.example.data.CustomizationCatalog
 import com.example.data.DateCalendarUtils
@@ -101,6 +102,7 @@ import com.example.data.FamilyMuralItem
 import com.example.data.FinanceTransaction
 import com.example.data.Household
 import com.example.data.HubWidgetIds
+import com.example.data.LoanRecord
 import com.example.data.MuralImportanceLevel
 import com.example.data.SavingsGoal
 import com.example.data.SubscriptionBill
@@ -196,6 +198,7 @@ fun FamilyHubScreen(
     transactions: List<FinanceTransaction>,
     subscriptions: List<SubscriptionBill>,
     savingsGoals: List<SavingsGoal>,
+    loans: List<LoanRecord> = emptyList(),
     currencyRates: CurrencyRatesState,
     customizationConfig: AppCustomizationConfig,
     healthState: com.example.data.HealthModuleState = com.example.data.HealthModuleState(),
@@ -270,18 +273,36 @@ fun FamilyHubScreen(
         customizationConfig.hubWidgetOrder.filter { it in customizationConfig.enabledHubWidgets }
     }
 
-    // Finance metrics for the selected month
+    // Finance metrics for the selected month (Renda Base is strictly only for 60/20/20 reference)
     val monthTransactions = remember(transactions, selectedYearMonth) {
         transactions.filter { it.yearMonth == selectedYearMonth }
     }
-    val loggedIncomeBrl = remember(monthTransactions) {
-        monthTransactions.filter { it.type == "INCOME" }.sumOf { it.amountBrl }
-    }
-    val effectiveIncomeBrl = maxOf(household.monthlyIncomeBrl, loggedIncomeBrl)
     val totalExpensesBrl = remember(monthTransactions) {
         monthTransactions.filter { it.type == "EXPENSE" }.sumOf { it.amountBrl }
     }
-    val netBalanceBrl = effectiveIncomeBrl - totalExpensesBrl
+    val computedBankAccounts = remember(household.bankAccounts, transactions) {
+        BankAccountCatalog.calculateCurrentBalances(household.bankAccounts, transactions)
+    }
+    val totalAccountsBalanceBrl = remember(computedBankAccounts) {
+        computedBankAccounts.sumOf { it.currentBalanceBrl }
+    }
+    val openCreditCurrentMonthBrl = remember(monthTransactions) {
+        monthTransactions.filter { it.type == "EXPENSE" && it.isCreditCard && !it.isPaid }.sumOf { it.amountBrl }
+    }
+    val pendingSubscriptionsMonthBrl = remember(subscriptions, selectedYearMonth) {
+        subscriptions.filter { it.active && it.lastPostedYearMonth != selectedYearMonth }.sumOf { it.amountBrl }
+    }
+    val pendingLoansPayableMonthBrl = remember(loans, selectedYearMonth) {
+        loans.filter { it.role == "PAYABLE" && !it.isSettled }.sumOf { it.dueAmountForYearMonth(selectedYearMonth) }
+    }
+    val realFreeMonthlyBalanceBrl = remember(
+        totalAccountsBalanceBrl,
+        openCreditCurrentMonthBrl,
+        pendingSubscriptionsMonthBrl,
+        pendingLoansPayableMonthBrl
+    ) {
+        totalAccountsBalanceBrl - openCreditCurrentMonthBrl - pendingSubscriptionsMonthBrl - pendingLoansPayableMonthBrl
+    }
 
     val needsSpentBrl = remember(monthTransactions) {
         monthTransactions.filter { it.type == "EXPENSE" && it.budgetBucket == "NEEDS" }.sumOf { it.amountBrl }
@@ -1013,11 +1034,20 @@ fun FamilyHubScreen(
                                     }
                                 }
                                 Text(
-                                    text = formatCurrencyBrl(netBalanceBrl, hideFinanceValues),
+                                    text = formatCurrencyBrl(totalAccountsBalanceBrl, hideFinanceValues),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = if (netBalanceBrl >= 0) IncomeEmerald else ExpenseCoral,
+                                    color = if (totalAccountsBalanceBrl >= 0) IncomeEmerald else ExpenseCoral,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Livre: ${formatCurrencyBrl(realFreeMonthlyBalanceBrl, hideFinanceValues)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (realFreeMonthlyBalanceBrl >= 0) IncomeEmerald else ExpenseCoral,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1100,8 +1130,8 @@ fun FamilyHubScreen(
                 } else {
                     if (HubWidgetIds.BALANCE_RING in activeWidgetIds) {
                         SmartwatchBalanceRingWidget(
-                            netBalanceBrl = netBalanceBrl,
-                            effectiveIncomeBrl = effectiveIncomeBrl,
+                            totalAccountsBalanceBrl = totalAccountsBalanceBrl,
+                            realFreeMonthlyBalanceBrl = realFreeMonthlyBalanceBrl,
                             totalExpensesBrl = totalExpensesBrl,
                             needsSpentBrl = needsSpentBrl,
                             wantsSpentBrl = wantsSpentBrl,
@@ -2345,8 +2375,8 @@ private fun SmartwatchTasksWidget(
 // ============================================================================
 @Composable
 private fun SmartwatchBalanceRingWidget(
-    netBalanceBrl: Double,
-    effectiveIncomeBrl: Double,
+    totalAccountsBalanceBrl: Double,
+    realFreeMonthlyBalanceBrl: Double,
     totalExpensesBrl: Double,
     needsSpentBrl: Double,
     wantsSpentBrl: Double,
@@ -2363,13 +2393,11 @@ private fun SmartwatchBalanceRingWidget(
     val organicShape = RoundedCornerShape(cardRadius)
     val hideFinanceValues = com.example.ui.theme.LocalFinancePrivacyHideValues.current
     val financeColor = remember(moduleColorHex) { Color(moduleColorHex.toInt()) }
-    val cleanIncome = effectiveIncomeBrl.coerceAtLeast(0.0)
-    val safeIncomeDenominator = if (cleanIncome > 0.0) cleanIncome else 1.0
-    val spentRatio = if (cleanIncome > 0.0) (totalExpensesBrl / safeIncomeDenominator).toFloat().coerceIn(0f, 1f) else 0f
+    val baseReferenceIncome = household.monthlyIncomeBrl.coerceAtLeast(0.0)
 
-    val needsTargetBrl = cleanIncome * (household.needsPercentage / 100.0)
-    val wantsTargetBrl = cleanIncome * (household.wantsPercentage / 100.0)
-    val savingsTargetBrl = cleanIncome * (household.savingsPercentage / 100.0)
+    val needsTargetBrl = baseReferenceIncome * (household.needsPercentage / 100.0)
+    val wantsTargetBrl = baseReferenceIncome * (household.wantsPercentage / 100.0)
+    val savingsTargetBrl = baseReferenceIncome * (household.savingsPercentage / 100.0)
 
     val needsRatio = if (needsTargetBrl > 0.0) (needsSpentBrl / needsTargetBrl).toFloat().coerceIn(0f, 1f) else 0f
     val wantsRatio = if (wantsTargetBrl > 0.0) (wantsSpentBrl / wantsTargetBrl).toFloat().coerceIn(0f, 1f) else 0f
@@ -2419,52 +2447,19 @@ private fun SmartwatchBalanceRingWidget(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Box(
-                        modifier = Modifier.size(54.dp),
-                        contentAlignment = Alignment.Center
+                    Surface(
+                        shape = CircleShape,
+                        color = financeColor.copy(alpha = 0.15f),
+                        modifier = Modifier.size(48.dp)
                     ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val outerStroke = 5.dp.toPx()
-                            drawArc(
-                                color = financeColor.copy(alpha = 0.2f),
-                                startAngle = 0f,
-                                sweepAngle = 360f,
-                                useCenter = false,
-                                style = Stroke(width = outerStroke, cap = StrokeCap.Round)
-                            )
-                            drawArc(
-                                color = financeColor,
-                                startAngle = -90f,
-                                sweepAngle = 360f * needsRatio,
-                                useCenter = false,
-                                style = Stroke(width = outerStroke, cap = StrokeCap.Round)
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.ReceiptLong,
+                                contentDescription = null,
+                                tint = financeColor,
+                                modifier = Modifier.size(24.dp)
                             )
                         }
-                        Box(modifier = Modifier.size(38.dp)) {
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                val midStroke = 4.5.dp.toPx()
-                                drawArc(
-                                    color = SavingsGold.copy(alpha = 0.22f),
-                                    startAngle = 0f,
-                                    sweepAngle = 360f,
-                                    useCenter = false,
-                                    style = Stroke(width = midStroke, cap = StrokeCap.Round)
-                                )
-                                drawArc(
-                                    color = SavingsGold,
-                                    startAngle = -90f,
-                                    sweepAngle = 360f * (1f - spentRatio).coerceIn(0.1f, 1f),
-                                    useCenter = false,
-                                    style = Stroke(width = midStroke, cap = StrokeCap.Round)
-                                )
-                            }
-                        }
-                        Text(
-                            text = "${((1f - spentRatio) * 100).toInt()}%",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold
-                        )
                     }
 
                     Spacer(modifier = Modifier.width(14.dp))
@@ -2476,14 +2471,21 @@ private fun SmartwatchBalanceRingWidget(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = formatCurrencyBrl(netBalanceBrl, hideFinanceValues),
-                            style = MaterialTheme.typography.titleLarge,
+                            text = "Em contas: ${formatCurrencyBrl(totalAccountsBalanceBrl, hideFinanceValues)}",
+                            style = MaterialTheme.typography.titleMedium,
                             fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            color = if (netBalanceBrl >= 0) IncomeEmerald else ExpenseCoral
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (totalAccountsBalanceBrl >= 0) IncomeEmerald else ExpenseCoral
                         )
                         Text(
-                            text = "Gastos no mês: ${formatCurrencyBrl(totalExpensesBrl, hideFinanceValues)}",
+                            text = "Livre no mês: ${formatCurrencyBrl(realFreeMonthlyBalanceBrl, hideFinanceValues)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            color = if (realFreeMonthlyBalanceBrl >= 0) IncomeEmerald else ExpenseCoral
+                        )
+                        Text(
+                            text = "Gastos do mês: ${formatCurrencyBrl(totalExpensesBrl, hideFinanceValues)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

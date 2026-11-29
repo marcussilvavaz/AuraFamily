@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 import java.util.UUID
 
 /**
@@ -33,6 +34,9 @@ class LocalOfflineStore(context: Context) {
 
     private val _savingsGoalsFlow = MutableStateFlow(loadSavingsGoals())
     val savingsGoalsFlow: StateFlow<List<SavingsGoal>> = _savingsGoalsFlow.asStateFlow()
+
+    private val _loansFlow = MutableStateFlow(loadLoans())
+    val loansFlow: StateFlow<List<LoanRecord>> = _loansFlow.asStateFlow()
 
     private fun loadUserProfile(): UserProfile {
         val houseId = prefs.getString(KEY_HOUSEHOLD_ID, "FAM_OMNI_LOCAL") ?: "FAM_OMNI_LOCAL"
@@ -254,6 +258,8 @@ class LocalOfflineStore(context: Context) {
                             dueDay = obj.optInt("dueDay", 0),
                             colorHex = obj.optLong("colorHex", 0xFF0E7C5B),
                             iconEmoji = obj.optString("iconEmoji", "🏦"),
+                            limitAlertThresholdPercent = obj.optInt("limitAlertThresholdPercent", 80),
+                            closingDueAlarmEnabled = obj.optBoolean("closingDueAlarmEnabled", true),
                             privacyScope = obj.optString("privacyScope", PrivacyScope.FAMILY)
                         )
                         val sanitized = rawAcc.sanitized()
@@ -285,6 +291,8 @@ class LocalOfflineStore(context: Context) {
                     put("dueDay", acc.dueDay)
                     put("colorHex", acc.colorHex)
                     put("iconEmoji", acc.iconEmoji)
+                    put("limitAlertThresholdPercent", acc.limitAlertThresholdPercent)
+                    put("closingDueAlarmEnabled", acc.closingDueAlarmEnabled)
                     put("privacyScope", acc.privacyScope)
                 }
             )
@@ -1030,6 +1038,8 @@ class LocalOfflineStore(context: Context) {
                             destinationAccountId = obj.optString("destinationAccountId", ""),
                             destinationAccountName = obj.optString("destinationAccountName", ""),
                             isRecurring = obj.optBoolean("isRecurring", false),
+                            paymentMethod = obj.optString("paymentMethod", ""),
+                            digitableLine = obj.optString("digitableLine", ""),
                             isCreditCard = isCredit,
                             installmentCount = obj.optInt("installmentCount", 1).coerceIn(1, 48),
                             installmentIndex = obj.optInt("installmentIndex", 1).coerceIn(1, 48),
@@ -1083,6 +1093,8 @@ class LocalOfflineStore(context: Context) {
                     put("destinationAccountId", tx.destinationAccountId)
                     put("destinationAccountName", tx.destinationAccountName)
                     put("isRecurring", tx.isRecurring)
+                    put("paymentMethod", tx.paymentMethod)
+                    put("digitableLine", tx.digitableLine)
                     put("isCreditCard", tx.isCreditCard)
                     put("installmentCount", tx.installmentCount)
                     put("installmentIndex", tx.installmentIndex)
@@ -1128,7 +1140,9 @@ class LocalOfflineStore(context: Context) {
         isRecurring: Boolean = false,
         isCreditCard: Boolean = false,
         installmentCount: Int = 1,
-        isPaid: Boolean = !isCreditCard
+        isPaid: Boolean = !isCreditCard,
+        paymentMethod: String = "",
+        digitableLine: String = ""
     ): String {
         val safeRate = if (currency == "BRL") 1.0 else exchangeRateToBrl.coerceIn(0.01, 10000.0)
         val validBucket = when (type) {
@@ -1152,6 +1166,13 @@ class LocalOfflineStore(context: Context) {
 
         val perInstallmentOriginal = (Math.round((amountOriginal / safeInstallments) * 100.0) / 100.0).coerceAtLeast(0.01)
         val perInstallmentBrl = (Math.round(perInstallmentOriginal * safeRate * 100.0) / 100.0).coerceAtLeast(0.01)
+        val resolvedMethod = when {
+            type == "TRANSFER" -> "TRANSFER"
+            type == "EXPENSE" && isCreditCard -> "CREDIT"
+            paymentMethod.isNotBlank() -> paymentMethod.uppercase(Locale.ROOT)
+            matchedAccount?.isCashOrWallet() == true -> "CASH"
+            else -> "PIX"
+        }
 
         val generatedList = mutableListOf<FinanceTransaction>()
         var firstId = ""
@@ -1210,6 +1231,8 @@ class LocalOfflineStore(context: Context) {
                     destinationAccountId = destinationAccountId,
                     destinationAccountName = destinationAccountName,
                     isRecurring = isRecurring,
+                    paymentMethod = resolvedMethod,
+                    digitableLine = if (idx == 0) digitableLine else "",
                     isCreditCard = (type == "EXPENSE" && isCreditCard),
                     installmentCount = safeInstallments,
                     installmentIndex = idx + 1,
@@ -1242,7 +1265,9 @@ class LocalOfflineStore(context: Context) {
         destinationAccountName: String = "",
         isRecurring: Boolean = false,
         isCreditCard: Boolean = false,
-        isPaid: Boolean = !isCreditCard
+        isPaid: Boolean = !isCreditCard,
+        paymentMethod: String = "",
+        digitableLine: String = ""
     ) {
         val safeRate = if (currency == "BRL") 1.0 else exchangeRateToBrl.coerceIn(0.01, 10000.0)
         val amountBrl = (Math.round(amountOriginal * safeRate * 100.0) / 100.0).coerceAtLeast(0.01)
@@ -1254,6 +1279,12 @@ class LocalOfflineStore(context: Context) {
         val ym = DateCalendarUtils.yearMonthFromEpochDay(dateEpochDay)
         val updated = _transactionsFlow.value.map { tx ->
             if (tx.id == txId) {
+                val resolvedMethod = when {
+                    type == "TRANSFER" -> "TRANSFER"
+                    type == "EXPENSE" && isCreditCard -> "CREDIT"
+                    paymentMethod.isNotBlank() -> paymentMethod.uppercase(Locale.ROOT)
+                    else -> tx.resolvedPaymentMethod
+                }
                 tx.copy(
                     title = title.trim().ifBlank { tx.title },
                     amountOriginal = amountOriginal,
@@ -1271,6 +1302,8 @@ class LocalOfflineStore(context: Context) {
                     destinationAccountId = destinationAccountId,
                     destinationAccountName = destinationAccountName,
                     isRecurring = isRecurring,
+                    paymentMethod = resolvedMethod,
+                    digitableLine = digitableLine.ifBlank { tx.digitableLine },
                     isCreditCard = (type == "EXPENSE" && isCreditCard),
                     isPaid = if (type == "EXPENSE" && isCreditCard) isPaid else true
                 )
@@ -1292,8 +1325,8 @@ class LocalOfflineStore(context: Context) {
             if (tx.id == txId) {
                 tx.copy(
                     isPaid = isPaid,
-                    accountId = accountId.ifBlank { tx.accountId },
-                    accountName = accountName.ifBlank { tx.accountName }
+                    destinationAccountId = if (isPaid) accountId.ifBlank { tx.accountId } else "",
+                    destinationAccountName = if (isPaid) accountName.ifBlank { tx.accountName } else ""
                 )
             } else {
                 tx
@@ -1306,7 +1339,9 @@ class LocalOfflineStore(context: Context) {
     fun payAllCreditForMonth(
         yearMonth: String,
         accountId: String,
-        accountName: String
+        accountName: String,
+        payingAccountId: String = accountId,
+        payingAccountName: String = accountName
     ): Int {
         var count = 0
         val updated = _transactionsFlow.value.map { tx ->
@@ -1315,8 +1350,8 @@ class LocalOfflineStore(context: Context) {
                 count++
                 tx.copy(
                     isPaid = true,
-                    accountId = accountId.ifBlank { tx.accountId },
-                    accountName = accountName.ifBlank { tx.accountName }
+                    destinationAccountId = payingAccountId.ifBlank { tx.accountId },
+                    destinationAccountName = payingAccountName.ifBlank { tx.accountName }
                 )
             } else {
                 tx
@@ -1325,6 +1360,152 @@ class LocalOfflineStore(context: Context) {
         saveTransactions(updated)
         _transactionsFlow.value = updated
         return count
+    }
+
+    /**
+     * Paga total ou parcialmente a fatura do cartão [cardAccountId] usando o saldo da conta [payingAccountId],
+     * liberando imediatamente o limite do cartão e debitando da conta pagadora sem duplicar despesas no 60/20/20.
+     */
+    fun payCreditCardInvoice(
+        yearMonth: String,
+        cardAccountId: String,
+        cardAccountName: String,
+        payingAccountId: String,
+        payingAccountName: String,
+        amountBrl: Double
+    ): Int {
+        val cleanPayAmount = (Math.round(amountBrl * 100.0) / 100.0).coerceAtLeast(0.0)
+        if (cleanPayAmount <= 0.009) return 0
+
+        val currentList = _transactionsFlow.value
+        val openOnCard = currentList
+            .filter { tx ->
+                tx.type == "EXPENSE" &&
+                    tx.isCreditCard &&
+                    !tx.isPaid &&
+                    (cardAccountId.isBlank() || tx.accountId == cardAccountId)
+            }
+            .sortedWith(
+                compareBy<FinanceTransaction> { if (it.yearMonth == yearMonth) 0 else 1 }
+                    .thenBy { it.yearMonth }
+                    .thenBy { it.dateEpochDay }
+            )
+
+        if (openOnCard.isEmpty()) return 0
+
+        var remaining = cleanPayAmount
+        var settledCount = 0
+        val modifiedById = mutableMapOf<String, FinanceTransaction>()
+        val extraCreated = mutableListOf<FinanceTransaction>()
+        val today = DateCalendarUtils.todayEpochDay()
+
+        for (tx in openOnCard) {
+            if (remaining <= 0.009) break
+            val txVal = tx.amountBrl.coerceAtLeast(0.0)
+            if (txVal <= remaining + 0.009) {
+                modifiedById[tx.id] = tx.copy(
+                    isPaid = true,
+                    destinationAccountId = payingAccountId.ifBlank { tx.accountId },
+                    destinationAccountName = payingAccountName.ifBlank { tx.accountName }
+                )
+                remaining = (Math.round((remaining - txVal) * 100.0) / 100.0).coerceAtLeast(0.0)
+                settledCount++
+            } else {
+                // Pagamento parcial deste lançamento da fatura
+                val leftoverBrl = (Math.round((txVal - remaining) * 100.0) / 100.0).coerceAtLeast(0.01)
+                val safeRate = if (tx.currency == "BRL") 1.0 else tx.exchangeRateToBrl.coerceAtLeast(0.01)
+                val leftoverOrig = (Math.round((leftoverBrl / safeRate) * 100.0) / 100.0).coerceAtLeast(0.01)
+                modifiedById[tx.id] = tx.copy(
+                    amountBrl = leftoverBrl,
+                    amountOriginal = leftoverOrig,
+                    isPaid = false
+                )
+                val paidPartBrl = (Math.round(remaining * 100.0) / 100.0).coerceAtLeast(0.01)
+                extraCreated.add(
+                    tx.copy(
+                        id = "tx_" + UUID.randomUUID().toString().take(8),
+                        title = "Pgto Parcial Fatura: ${tx.title}",
+                        amountOriginal = paidPartBrl,
+                        currency = "BRL",
+                        exchangeRateToBrl = 1.0,
+                        amountBrl = paidPartBrl,
+                        budgetBucket = "TRANSFER",
+                        category = "Pagamento de Fatura",
+                        dateEpochDay = today,
+                        isCreditCard = true,
+                        isPaid = true,
+                        destinationAccountId = payingAccountId.ifBlank { tx.accountId },
+                        destinationAccountName = payingAccountName.ifBlank { tx.accountName }
+                    )
+                )
+                remaining = 0.0
+                settledCount++
+            }
+        }
+
+        val updated = (currentList.map { modifiedById[it.id] ?: it } + extraCreated)
+            .sortedByDescending { it.dateEpochDay }
+        saveTransactions(updated)
+        _transactionsFlow.value = updated
+        return settledCount
+    }
+
+    /**
+     * Ajusta diretamente o valor total em aberto da fatura do cartão [cardAccount] no mês [yearMonth].
+     */
+    fun adjustCreditInvoiceAmount(
+        yearMonth: String,
+        cardAccount: BankAccount,
+        desiredInvoiceBrl: Double
+    ) {
+        val target = (Math.round(desiredInvoiceBrl * 100.0) / 100.0).coerceAtLeast(0.0)
+        val currentOpen = _transactionsFlow.value
+            .filter { it.yearMonth == yearMonth && it.type == "EXPENSE" && it.isCreditCard && !it.isPaid && it.accountId == cardAccount.id }
+            .sumOf { it.amountBrl }
+        val diff = Math.round((target - currentOpen) * 100.0) / 100.0
+        if (kotlin.math.abs(diff) < 0.01) return
+        if (diff > 0.0) {
+            addTransaction(
+                householdId = _householdFlow.value.householdId,
+                title = "Ajuste de Fatura (${cardAccount.name})",
+                amountOriginal = diff,
+                currency = "BRL",
+                exchangeRateToBrl = 1.0,
+                type = "EXPENSE",
+                budgetBucket = "NEEDS",
+                category = "Cartão de Crédito",
+                dateEpochDay = DateCalendarUtils.todayEpochDay(),
+                accountId = cardAccount.id,
+                accountName = cardAccount.name,
+                isCreditCard = true,
+                installmentCount = 1,
+                isPaid = false
+            )
+        } else {
+            val reduceAmount = -diff
+            var toReduce = reduceAmount
+            val currentList = _transactionsFlow.value
+            val openItems = currentList
+                .filter { it.yearMonth == yearMonth && it.type == "EXPENSE" && it.isCreditCard && !it.isPaid && it.accountId == cardAccount.id }
+                .sortedByDescending { it.dateEpochDay }
+            val updatedMap = mutableMapOf<String, FinanceTransaction?>()
+            for (tx in openItems) {
+                if (toReduce <= 0.009) break
+                if (tx.amountBrl <= toReduce + 0.009) {
+                    updatedMap[tx.id] = null
+                    toReduce = (Math.round((toReduce - tx.amountBrl) * 100.0) / 100.0).coerceAtLeast(0.0)
+                } else {
+                    val newAmt = (Math.round((tx.amountBrl - toReduce) * 100.0) / 100.0).coerceAtLeast(0.01)
+                    updatedMap[tx.id] = tx.copy(amountBrl = newAmt, amountOriginal = newAmt)
+                    toReduce = 0.0
+                }
+            }
+            val updated = currentList.mapNotNull { tx ->
+                if (updatedMap.containsKey(tx.id)) updatedMap[tx.id] else tx
+            }
+            saveTransactions(updated)
+            _transactionsFlow.value = updated
+        }
     }
 
     fun linkTransactionToTask(txId: String, taskId: String) {
@@ -1615,6 +1796,10 @@ class LocalOfflineStore(context: Context) {
                             incomePercentage = obj.optLong("incomePercentage", 10L),
                             category = obj.optString("category", "Reserva"),
                             targetYearMonth = obj.optString("targetYearMonth", "2027-12"),
+                            purposeOrInstitution = obj.optString("purposeOrInstitution", ""),
+                            linkedAccountId = obj.optString("linkedAccountId", ""),
+                            linkedAccountName = obj.optString("linkedAccountName", ""),
+                            monthlyTargetContributionBrl = obj.optDouble("monthlyTargetContributionBrl", 0.0),
                             privacyScope = obj.optString("privacyScope", PrivacyScope.FAMILY),
                             responsibleMemberId = obj.optString("responsibleMemberId", ""),
                             responsibleMemberName = obj.optString("responsibleMemberName", "Família"),
@@ -1646,6 +1831,10 @@ class LocalOfflineStore(context: Context) {
                     put("incomePercentage", g.incomePercentage)
                     put("category", g.category)
                     put("targetYearMonth", g.targetYearMonth)
+                    put("purposeOrInstitution", g.purposeOrInstitution)
+                    put("linkedAccountId", g.linkedAccountId)
+                    put("linkedAccountName", g.linkedAccountName)
+                    put("monthlyTargetContributionBrl", g.monthlyTargetContributionBrl)
                     put("privacyScope", g.privacyScope)
                     put("responsibleMemberId", g.responsibleMemberId)
                     put("responsibleMemberName", g.responsibleMemberName)
@@ -1668,6 +1857,10 @@ class LocalOfflineStore(context: Context) {
         incomePercentage: Int,
         category: String,
         targetYearMonth: String,
+        purposeOrInstitution: String = "",
+        linkedAccountId: String = "",
+        linkedAccountName: String = "",
+        monthlyTargetContributionBrl: Double = 0.0,
         privacyScope: String = PrivacyScope.FAMILY,
         responsibleMemberId: String = LOCAL_USER_ID,
         responsibleMemberName: String = "Família",
@@ -1688,6 +1881,10 @@ class LocalOfflineStore(context: Context) {
             incomePercentage = incomePercentage.toLong(),
             category = category,
             targetYearMonth = targetYearMonth,
+            purposeOrInstitution = purposeOrInstitution.trim(),
+            linkedAccountId = linkedAccountId,
+            linkedAccountName = linkedAccountName,
+            monthlyTargetContributionBrl = monthlyTargetContributionBrl.coerceAtLeast(0.0),
             privacyScope = privacyScope,
             responsibleMemberId = responsibleMemberId,
             responsibleMemberName = responsibleMemberName,
@@ -1710,7 +1907,11 @@ class LocalOfflineStore(context: Context) {
         currentAmountBrl: Double,
         incomePercentage: Int,
         category: String,
-        targetYearMonth: String
+        targetYearMonth: String,
+        purposeOrInstitution: String = "",
+        linkedAccountId: String = "",
+        linkedAccountName: String = "",
+        monthlyTargetContributionBrl: Double = 0.0
     ) {
         val updated = _savingsGoalsFlow.value.map { g ->
             if (g.id == goalId) {
@@ -1720,7 +1921,11 @@ class LocalOfflineStore(context: Context) {
                     currentAmountBrl = currentAmountBrl.coerceAtLeast(0.0),
                     incomePercentage = incomePercentage.coerceIn(0, 100).toLong(),
                     category = category.ifBlank { "Reserva" },
-                    targetYearMonth = targetYearMonth.ifBlank { g.targetYearMonth }
+                    targetYearMonth = targetYearMonth.ifBlank { g.targetYearMonth },
+                    purposeOrInstitution = purposeOrInstitution.trim(),
+                    linkedAccountId = linkedAccountId,
+                    linkedAccountName = linkedAccountName,
+                    monthlyTargetContributionBrl = monthlyTargetContributionBrl.coerceAtLeast(0.0)
                 )
             } else {
                 g
@@ -1885,6 +2090,225 @@ class LocalOfflineStore(context: Context) {
         _transactionsFlow.value = cleanTx
     }
 
+    // Loans & Financiamentos (A Pagar e A Receber)
+    private fun loadLoans(): List<LoanRecord> {
+        val raw = prefs.getString(KEY_LOANS_JSON, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val id = obj.optString("id")
+                    if (id.isBlank()) continue
+                    val historyArr = obj.optJSONArray("paymentHistory")
+                    val history = buildList {
+                        if (historyArr != null) {
+                            for (j in 0 until historyArr.length()) {
+                                val hObj = historyArr.optJSONObject(j) ?: continue
+                                add(
+                                    LoanPaymentEntry(
+                                        id = hObj.optString("id", "lp_" + UUID.randomUUID().toString().take(8)),
+                                        amountBrl = hObj.optDouble("amountBrl", 0.0),
+                                        dateEpochDay = hObj.optLong("dateEpochDay", DateCalendarUtils.todayEpochDay()),
+                                        accountId = hObj.optString("accountId", ""),
+                                        accountName = hObj.optString("accountName", ""),
+                                        notes = hObj.optString("notes", "")
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    add(
+                        LoanRecord(
+                            id = id,
+                            householdId = obj.optString("householdId", "FAM_OMNI_LOCAL"),
+                            title = obj.optString("title", "Empréstimo"),
+                            counterpartyName = obj.optString("counterpartyName", ""),
+                            type = obj.optString("type", "A_PAGAR"),
+                            principalAmountBrl = obj.optDouble("principalAmountBrl", 0.0),
+                            totalFinalAmountBrl = obj.optDouble("totalFinalAmountBrl", obj.optDouble("principalAmountBrl", 0.0)),
+                            installmentCount = obj.optInt("installmentCount", 1).coerceAtLeast(0),
+                            paidInstallments = obj.optInt("paidInstallments", 0).coerceAtLeast(0),
+                            paidAmountBrl = obj.optDouble("paidAmountBrl", 0.0).coerceAtLeast(0.0),
+                            dueDayOfMonth = obj.optInt("dueDayOfMonth", 10).coerceIn(1, 31),
+                            singleDueDateEpochDay = obj.optLong("singleDueDateEpochDay", 0L),
+                            defaultAccountId = obj.optString("defaultAccountId", ""),
+                            defaultAccountName = obj.optString("defaultAccountName", ""),
+                            privacyScope = obj.optString("privacyScope", PrivacyScope.FAMILY),
+                            createdByUserId = obj.optString("createdByUserId", LOCAL_USER_ID),
+                            createdByName = obj.optString("createdByName", "Família"),
+                            reminderEnabled = obj.optBoolean("reminderEnabled", true),
+                            reminderHour = obj.optInt("reminderHour", 9).coerceIn(0, 23),
+                            reminderMinute = obj.optInt("reminderMinute", 0).coerceIn(0, 59),
+                            notes = obj.optString("notes", ""),
+                            lastPaidYearMonth = obj.optString("lastPaidYearMonth", ""),
+                            createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
+                            paymentHistory = history
+                        )
+                    )
+                }
+            }.sortedWith(compareBy<LoanRecord> { it.isSettled }.thenBy { it.dueDayOfMonth })
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun saveLoans(list: List<LoanRecord>) {
+        val arr = JSONArray()
+        list.forEach { loan ->
+            val historyArr = JSONArray()
+            loan.paymentHistory.forEach { h ->
+                historyArr.put(
+                    JSONObject().apply {
+                        put("id", h.id)
+                        put("amountBrl", h.amountBrl)
+                        put("dateEpochDay", h.dateEpochDay)
+                        put("accountId", h.accountId)
+                        put("accountName", h.accountName)
+                        put("notes", h.notes)
+                    }
+                )
+            }
+            arr.put(
+                JSONObject().apply {
+                    put("id", loan.id)
+                    put("householdId", loan.householdId)
+                    put("title", loan.title)
+                    put("counterpartyName", loan.counterpartyName)
+                    put("type", loan.type)
+                    put("principalAmountBrl", loan.principalAmountBrl)
+                    put("totalFinalAmountBrl", loan.effectiveTotalBrl)
+                    put("installmentCount", loan.installmentCount)
+                    put("paidInstallments", loan.paidInstallments)
+                    put("paidAmountBrl", loan.paidAmountBrl)
+                    put("dueDayOfMonth", loan.dueDayOfMonth)
+                    put("singleDueDateEpochDay", loan.singleDueDateEpochDay)
+                    put("defaultAccountId", loan.defaultAccountId)
+                    put("defaultAccountName", loan.defaultAccountName)
+                    put("privacyScope", loan.privacyScope)
+                    put("createdByUserId", loan.createdByUserId)
+                    put("createdByName", loan.createdByName)
+                    put("reminderEnabled", loan.reminderEnabled)
+                    put("reminderHour", loan.reminderHour)
+                    put("reminderMinute", loan.reminderMinute)
+                    put("notes", loan.notes)
+                    put("lastPaidYearMonth", loan.lastPaidYearMonth)
+                    put("createdAtMillis", loan.createdAtMillis)
+                    put("paymentHistory", historyArr)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_LOANS_JSON, arr.toString()).apply()
+        com.example.widget.OmniHomeWidgetProvider.requestUpdate(appContext)
+    }
+
+    fun getAllLoansSnapshot(): List<LoanRecord> = _loansFlow.value
+
+    fun saveLoan(loan: LoanRecord): LoanRecord {
+        val cleanId = loan.id.ifBlank { "loan_" + UUID.randomUUID().toString().take(8) }
+        val cleanTotal = loan.effectiveTotalBrl
+        val cleanLoan = loan.copy(
+            id = cleanId,
+            householdId = loan.householdId.ifBlank { _householdFlow.value.householdId },
+            title = loan.title.trim().ifBlank { "Empréstimo" },
+            counterpartyName = loan.counterpartyName.trim(),
+            totalFinalAmountBrl = cleanTotal,
+            principalAmountBrl = if (loan.principalAmountBrl > 0.0) loan.principalAmountBrl else cleanTotal,
+            paidAmountBrl = loan.paidAmountBrl.coerceIn(0.0, cleanTotal),
+            dueDayOfMonth = loan.dueDayOfMonth.coerceIn(1, 31)
+        )
+        val current = _loansFlow.value.toMutableList()
+        val idx = current.indexOfFirst { it.id == cleanId }
+        if (idx >= 0) {
+            current[idx] = cleanLoan
+        } else {
+            current.add(cleanLoan)
+        }
+        val sorted = current.sortedWith(compareBy<LoanRecord> { it.isSettled }.thenBy { it.dueDayOfMonth })
+        saveLoans(sorted)
+        _loansFlow.value = sorted
+        return cleanLoan
+    }
+
+    fun deleteLoan(loanId: String) {
+        val updated = _loansFlow.value.filterNot { it.id == loanId }
+        saveLoans(updated)
+        _loansFlow.value = updated
+    }
+
+    fun registerLoanPayment(
+        loanId: String,
+        amountBrl: Double,
+        dateEpochDay: Long,
+        accountId: String,
+        accountName: String,
+        notes: String = ""
+    ): LoanRecord? {
+        val existing = _loansFlow.value.firstOrNull { it.id == loanId } ?: return null
+        val cleanAmount = (Math.round(amountBrl * 100.0) / 100.0).coerceAtLeast(0.01)
+        val newPaidAmount = (Math.round((existing.paidAmountBrl + cleanAmount) * 100.0) / 100.0)
+            .coerceAtMost(existing.effectiveTotalBrl)
+        val newPaidInstallments = if (existing.installmentCount > 0) {
+            if (newPaidAmount >= existing.effectiveTotalBrl - 0.01) {
+                existing.installmentCount
+            } else {
+                (existing.paidInstallments + 1).coerceAtMost(existing.installmentCount)
+            }
+        } else {
+            existing.paidInstallments + 1
+        }
+        val ym = DateCalendarUtils.yearMonthFromEpochDay(dateEpochDay)
+        val entry = LoanPaymentEntry(
+            id = "lp_" + UUID.randomUUID().toString().take(8),
+            amountBrl = cleanAmount,
+            dateEpochDay = dateEpochDay,
+            accountId = accountId,
+            accountName = accountName,
+            notes = notes.trim()
+        )
+        val updatedLoan = existing.copy(
+            paidAmountBrl = newPaidAmount,
+            paidInstallments = newPaidInstallments,
+            lastPaidYearMonth = ym,
+            paymentHistory = existing.paymentHistory + entry
+        )
+        saveLoan(updatedLoan)
+
+        // Registra automaticamente a saída (A_PAGAR) ou entrada (A_RECEBER) no Extrato da conta escolhida
+        val txType = if (existing.type == "A_RECEBER") "INCOME" else "EXPENSE"
+        val txBucket = if (existing.type == "A_RECEBER") "INCOME" else "NEEDS"
+        val txTitle = if (existing.type == "A_RECEBER") {
+            "Recebimento Empréstimo: ${existing.title}"
+        } else {
+            "Pgto Empréstimo: ${existing.title}"
+        }
+        addTransaction(
+            householdId = existing.householdId.ifBlank { _householdFlow.value.householdId },
+            title = txTitle,
+            amountOriginal = cleanAmount,
+            currency = "BRL",
+            exchangeRateToBrl = 1.0,
+            type = txType,
+            budgetBucket = txBucket,
+            category = "Empréstimos",
+            dateEpochDay = dateEpochDay,
+            privacyScope = existing.privacyScope,
+            accountId = accountId.ifBlank { existing.defaultAccountId.ifBlank { "acc_nubank" } },
+            accountName = accountName.ifBlank { existing.defaultAccountName.ifBlank { "Conta" } },
+            isCreditCard = false,
+            installmentCount = 1,
+            isPaid = true
+        )
+        return updatedLoan
+    }
+
+    fun syncRemoteLoans(loans: List<LoanRecord>) {
+        val sorted = loans.sortedWith(compareBy<LoanRecord> { it.isSettled }.thenBy { it.dueDayOfMonth })
+        if (sorted == _loansFlow.value) return
+        saveLoans(sorted)
+        _loansFlow.value = sorted
+    }
+
     /**
      * Substitui o cache local pelos dados reais baixados do Firestore ("Nuvem Primeiro"),
      * garantindo que os widgets da tela inicial e o modo offline reflitam exatamente a família na nuvem.
@@ -1895,7 +2319,8 @@ class LocalOfflineStore(context: Context) {
         tasks: List<TaskItem>,
         transactions: List<FinanceTransaction>,
         subscriptions: List<SubscriptionBill>,
-        savingsGoals: List<SavingsGoal>
+        savingsGoals: List<SavingsGoal>,
+        loans: List<LoanRecord> = _loansFlow.value
     ) {
         val cleanHouseholdId = household.householdId.ifBlank { household.id }.ifBlank { "FAM_OMNI2448" }
         val sanitizedAccounts = household.bankAccounts.map { it.sanitized() }
@@ -1936,11 +2361,13 @@ class LocalOfflineStore(context: Context) {
         val cleanTx = transactions.filterNot { it.id.startsWith("tx_demo_") }
         val cleanSubs = subscriptions.filterNot { it.id.startsWith("sub_demo_") }
         val cleanGoals = savingsGoals.filterNot { it.id.startsWith("goal_demo_") }
+        val cleanLoans = loans.sortedWith(compareBy<LoanRecord> { it.isSettled }.thenBy { it.dueDayOfMonth })
 
         saveTasks(cleanTasks)
         saveTransactions(cleanTx)
         saveSubscriptions(cleanSubs)
         saveSavingsGoals(cleanGoals)
+        saveLoans(cleanLoans)
 
         _userProfileFlow.value = loadUserProfile()
         _householdFlow.value = loadHousehold()
@@ -1948,6 +2375,7 @@ class LocalOfflineStore(context: Context) {
         _transactionsFlow.value = cleanTx
         _subscriptionsFlow.value = cleanSubs
         _savingsGoalsFlow.value = cleanGoals
+        _loansFlow.value = cleanLoans
         com.example.widget.OmniHomeWidgetProvider.requestUpdate(appContext)
     }
 
@@ -1977,6 +2405,7 @@ class LocalOfflineStore(context: Context) {
         private const val KEY_TX_JSON = "tx_json"
         private const val KEY_SUBS_JSON = "subs_json"
         private const val KEY_GOALS_JSON = "goals_json"
+        private const val KEY_LOANS_JSON = "loans_json"
         private const val KEY_CATEGORY_BUDGETS_JSON = "category_budgets_json"
         private const val KEY_CUSTOM_CATEGORIES_JSON = "custom_categories_json"
         private const val KEY_INVITE_OPEN = "household_invite_open"

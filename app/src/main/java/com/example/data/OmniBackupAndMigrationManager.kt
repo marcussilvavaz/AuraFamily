@@ -766,7 +766,8 @@ object OmniBackupAndMigrationManager {
         subscriptions: List<SubscriptionBill>,
         savingsGoals: List<SavingsGoal>,
         healthState: HealthModuleState,
-        diaryState: PrivateDiaryState
+        diaryState: PrivateDiaryState,
+        loans: List<LoanRecord> = LocalOfflineStore(context).loansFlow.value
     ): String {
         val root = JSONObject()
         root.put("backupFormatVersion", 1)
@@ -925,6 +926,53 @@ object OmniBackupAndMigrationManager {
             )
         }
         root.put("savingsGoals", goalsArr)
+
+        // Loans & Financiamentos
+        val loansArr = JSONArray()
+        loans.forEach { loan ->
+            val historyArr = JSONArray()
+            loan.paymentHistory.forEach { h ->
+                historyArr.put(
+                    JSONObject().apply {
+                        put("id", h.id)
+                        put("amountBrl", h.amountBrl)
+                        put("dateEpochDay", h.dateEpochDay)
+                        put("accountId", h.accountId)
+                        put("accountName", h.accountName)
+                        put("notes", h.notes)
+                    }
+                )
+            }
+            loansArr.put(
+                JSONObject().apply {
+                    put("id", loan.id)
+                    put("householdId", loan.householdId)
+                    put("title", loan.title)
+                    put("counterpartyName", loan.counterpartyName)
+                    put("type", loan.type)
+                    put("principalAmountBrl", loan.principalAmountBrl)
+                    put("totalFinalAmountBrl", loan.effectiveTotalBrl)
+                    put("installmentCount", loan.installmentCount)
+                    put("paidInstallments", loan.paidInstallments)
+                    put("paidAmountBrl", loan.paidAmountBrl)
+                    put("dueDayOfMonth", loan.dueDayOfMonth)
+                    put("singleDueDateEpochDay", loan.singleDueDateEpochDay)
+                    put("defaultAccountId", loan.defaultAccountId)
+                    put("defaultAccountName", loan.defaultAccountName)
+                    put("privacyScope", loan.privacyScope)
+                    put("createdByUserId", loan.createdByUserId)
+                    put("createdByName", loan.createdByName)
+                    put("reminderEnabled", loan.reminderEnabled)
+                    put("reminderHour", loan.reminderHour)
+                    put("reminderMinute", loan.reminderMinute)
+                    put("notes", loan.notes)
+                    put("lastPaidYearMonth", loan.lastPaidYearMonth)
+                    put("createdAtMillis", loan.createdAtMillis)
+                    put("paymentHistory", historyArr)
+                }
+            )
+        }
+        root.put("loans", loansArr)
 
         // Health: Glucose & Blood Pressure
         val glucoseArr = JSONArray()
@@ -1234,6 +1282,66 @@ object OmniBackupAndMigrationManager {
                 }
                 if (muralMerged > 0) {
                     saveFamilyMuralItems(appContext, currentMural, notifyWidgets = true)
+                }
+            }
+
+            // 7. Loans & Financiamentos
+            root.optJSONArray("loans")?.let { arr ->
+                val localStore = LocalOfflineStore(appContext)
+                val existingTitles = localStore.loansFlow.value.map { "${it.title.trim().lowercase()}_${it.type}" }.toMutableSet()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val title = obj.optString("title", "").trim()
+                    val type = obj.optString("type", "A_PAGAR")
+                    val sig = "${title.lowercase()}_$type"
+                    if (title.isNotEmpty() && sig !in existingTitles) {
+                        existingTitles.add(sig)
+                        val historyArr = obj.optJSONArray("paymentHistory")
+                        val history = buildList {
+                            if (historyArr != null) {
+                                for (j in 0 until historyArr.length()) {
+                                    val hObj = historyArr.optJSONObject(j) ?: continue
+                                    add(
+                                        LoanPaymentEntry(
+                                            id = hObj.optString("id", "lp_$j"),
+                                            amountBrl = hObj.optDouble("amountBrl", 0.0),
+                                            dateEpochDay = hObj.optLong("dateEpochDay", DateCalendarUtils.todayEpochDay()),
+                                            accountId = hObj.optString("accountId", ""),
+                                            accountName = hObj.optString("accountName", ""),
+                                            notes = hObj.optString("notes", "")
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        val loan = LoanRecord(
+                            id = obj.optString("id", "loan_" + UUID.randomUUID().toString().take(8)),
+                            householdId = activeHouseholdId,
+                            title = title,
+                            counterpartyName = obj.optString("counterpartyName", ""),
+                            type = type,
+                            principalAmountBrl = obj.optDouble("principalAmountBrl", 0.0),
+                            totalFinalAmountBrl = obj.optDouble("totalFinalAmountBrl", obj.optDouble("principalAmountBrl", 0.0)),
+                            installmentCount = obj.optInt("installmentCount", 1),
+                            paidInstallments = obj.optInt("paidInstallments", 0),
+                            paidAmountBrl = obj.optDouble("paidAmountBrl", 0.0),
+                            dueDayOfMonth = obj.optInt("dueDayOfMonth", 10),
+                            singleDueDateEpochDay = obj.optLong("singleDueDateEpochDay", 0L),
+                            defaultAccountId = obj.optString("defaultAccountId", ""),
+                            defaultAccountName = obj.optString("defaultAccountName", ""),
+                            privacyScope = obj.optString("privacyScope", PrivacyScope.FAMILY),
+                            createdByUserId = obj.optString("createdByUserId", ""),
+                            createdByName = obj.optString("createdByName", "Família"),
+                            reminderEnabled = obj.optBoolean("reminderEnabled", true),
+                            reminderHour = obj.optInt("reminderHour", 9),
+                            reminderMinute = obj.optInt("reminderMinute", 0),
+                            notes = obj.optString("notes", ""),
+                            lastPaidYearMonth = obj.optString("lastPaidYearMonth", ""),
+                            createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
+                            paymentHistory = history
+                        )
+                        repository.saveLoan(activeHouseholdId, loan)
+                    }
                 }
             }
 

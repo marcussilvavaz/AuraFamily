@@ -95,16 +95,21 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.FilterChip
 import com.example.data.AppCustomizationConfig
+import com.example.data.BankAccount
+import com.example.data.BankAccountCatalog
 import com.example.data.CustomizationCatalog
 import com.example.data.CustomizationRepository
 import com.example.data.DiabetesSlotCatalog
 import com.example.data.Household
+import com.example.data.PrivacyScope
 import com.example.data.ThemePresetInfo
 import com.example.data.UserProfile
 import com.example.ui.theme.ExpenseCoral
 import com.example.ui.theme.IncomeEmerald
 import com.example.ui.theme.LocalOrganicCardRadius
+import java.util.UUID
 
 /**
  * Modular, extensible step identifier for the Guided 5-Step Welcome Flow.
@@ -164,7 +169,8 @@ fun ModularProfileOnboardingScreen(
     onSyncPregnancyConfigToCloud: (dppDate: String, comparisonMode: String) -> Unit = { _, _ -> },
     onSyncBabyIdentityToCloud: (babyName: String, babyGender: String) -> Unit = { _, _ -> },
     onSyncMemberHealthSettingsToCloud: (Map<String, Boolean>) -> Unit = {},
-    onSyncGeminiApiKeyToCloud: (String) -> Unit = {}
+    onSyncGeminiApiKeyToCloud: (String) -> Unit = {},
+    onSaveBankAccount: (BankAccount) -> Unit = {}
 ) {
     val cardRadius = LocalOrganicCardRadius.current
     val triggerFeedback = rememberOmniFeedback()
@@ -247,7 +253,7 @@ fun ModularProfileOnboardingScreen(
         )
     }
 
-    // Step 5 local state (optional base income for 60/20/20 guide)
+    // Step 5 local state (optional base income for 60/20/20 guide + optional primary bank)
     var baseIncomeDraft by rememberSaveable(household?.monthlyIncomeBrl) {
         val currentIncome = household?.monthlyIncomeBrl ?: 0.0
         mutableStateOf(
@@ -258,6 +264,8 @@ fun ModularProfileOnboardingScreen(
             }
         )
     }
+    var selectedPrimaryBankName by rememberSaveable { mutableStateOf("") }
+    var primaryBankInitialBalanceDraft by rememberSaveable { mutableStateOf("") }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -311,6 +319,36 @@ fun ModularProfileOnboardingScreen(
             .toDoubleOrNull()
         if (parsedIncome != null && parsedIncome >= 0.0) {
             onSaveBaseIncomeBrl(parsedIncome)
+        }
+
+        // Apply Step 5 optional primary bank account if selected
+        val chosenBankName = selectedPrimaryBankName.trim()
+        if (chosenBankName.isNotBlank()) {
+            val preset = BankAccountCatalog.presetInstitutions.firstOrNull {
+                it.first.equals(chosenBankName, ignoreCase = true)
+            }
+            val initBalance = parseSignedBrlInput(primaryBankInitialBalanceDraft) ?: 0.0
+            val alreadyExists = household?.bankAccounts.orEmpty().any {
+                it.name.equals(chosenBankName, ignoreCase = true)
+            }
+            if (!alreadyExists) {
+                val resolvedColor = preset?.third ?: 0xFF820AD1
+                val resolvedEmoji = preset?.second ?: "🏦"
+                onSaveBankAccount(
+                    BankAccount(
+                        id = "acc_onb_${UUID.randomUUID().toString().take(8)}",
+                        name = chosenBankName,
+                        institution = chosenBankName,
+                        institutionColorHex = resolvedColor,
+                        colorHex = resolvedColor,
+                        iconEmoji = resolvedEmoji,
+                        emoji = resolvedEmoji,
+                        initialBalanceBrl = initBalance,
+                        currentBalanceBrl = initBalance,
+                        privacyScope = PrivacyScope.FAMILY
+                    )
+                )
+            }
         }
 
         customizationRepo.completeModularOnboarding()
@@ -1301,6 +1339,67 @@ fun ModularProfileOnboardingScreen(
                                                     .fillMaxWidth()
                                                     .testTag("onboarding_base_income_input")
                                             )
+                                        }
+                                    }
+                                }
+
+                                item {
+                                    Card(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(cardRadius),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(18.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Text(
+                                                text = "🏦 Qual seu banco ou carteira principal? (opcional)",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                            Text(
+                                                text = "Selecione um banco para já criar sua primeira conta real em Finanças.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            androidx.compose.foundation.layout.FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                BankAccountCatalog.presetInstitutions.take(7).forEach { (pName, pEmoji, _) ->
+                                                    val isSelected = selectedPrimaryBankName == pName
+                                                    FilterChip(
+                                                        selected = isSelected,
+                                                        onClick = {
+                                                            selectedPrimaryBankName = if (isSelected) "" else pName
+                                                        },
+                                                        label = {
+                                                            Text(
+                                                                text = "$pEmoji $pName",
+                                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                                maxLines = 1,
+                                                                softWrap = false
+                                                            )
+                                                        },
+                                                        shape = RoundedCornerShape(50)
+                                                    )
+                                                }
+                                            }
+                                            if (selectedPrimaryBankName.isNotBlank()) {
+                                                SignedCurrencyAmountField(
+                                                    value = primaryBankInitialBalanceDraft,
+                                                    onValueChange = { primaryBankInitialBalanceDraft = it },
+                                                    label = "Saldo atual em $selectedPrimaryBankName (R$ - opcional)",
+                                                    allowNegative = true,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("onboarding_primary_bank_balance_input")
+                                                )
+                                            }
                                         }
                                     }
                                 }

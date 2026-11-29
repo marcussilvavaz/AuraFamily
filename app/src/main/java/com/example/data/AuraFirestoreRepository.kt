@@ -13,7 +13,9 @@ import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -190,6 +192,7 @@ class AuraFirestoreRepository(
             val safeLimit = if (isCash) 0.0 else acc.creditLimitBrl.coerceAtLeast(0.0)
             val safeClosing = if (isCash || safeLimit <= 0.0) 0 else acc.closingDay.coerceIn(1, 31)
             val safeDue = if (isCash || safeLimit <= 0.0) 0 else acc.dueDay.coerceIn(1, 31)
+            val safeThreshold = if (isCash || safeLimit <= 0.0) 0 else acc.limitAlertThresholdPercent.coerceIn(50, 100)
             mapOf(
                 "id" to acc.id.take(64).ifBlank { "acc_" + UUID.randomUUID().toString().take(8) },
                 "name" to acc.name.take(80),
@@ -200,6 +203,8 @@ class AuraFirestoreRepository(
                 "dueDay" to safeDue,
                 "colorHex" to acc.colorHex,
                 "iconEmoji" to acc.iconEmoji.take(16),
+                "limitAlertThresholdPercent" to safeThreshold,
+                "closingDueAlarmEnabled" to (!isCash && safeLimit > 0.0 && acc.closingDueAlarmEnabled),
                 "privacyScope" to acc.privacyScope.take(24)
             )
         }
@@ -664,7 +669,8 @@ class AuraFirestoreRepository(
             "insulin_records",
             "diary_entries",
             "diary_letters",
-            "health_documents"
+            "health_documents",
+            "loans"
         )
 
         for (sub in subcollections) {
@@ -903,13 +909,21 @@ class AuraFirestoreRepository(
             isVisibleForMember(uid, goal.userId, goal.responsibleMemberId, goal.privacyScope, emptyList())
         }
 
+        val loansSnap = runCatching { houseRef.collection("loans").get().await() }.getOrNull()
+        val remoteLoans = loansSnap?.documents.orEmpty().mapNotNull { doc ->
+            parseLoanDocument(doc.id, householdId, doc.data)
+        }.filter { loan ->
+            isVisibleForMember(uid, loan.createdByUserId, loan.createdByUserId, loan.privacyScope, emptyList())
+        }
+
         localStore?.replaceAllWithCloudPull(
             profile = profile,
             household = remoteHousehold,
             tasks = remoteTasks,
             transactions = remoteTx,
             subscriptions = remoteSubs,
-            savingsGoals = remoteGoals
+            savingsGoals = remoteGoals,
+            loans = remoteLoans
         )
 
         val ctx = appContext
@@ -2723,7 +2737,9 @@ class AuraFirestoreRepository(
         isCreditCard: Boolean = false,
         installmentCount: Int = 1,
         isPaid: Boolean = !isCreditCard,
-        accountClosingDay: Int = 25
+        accountClosingDay: Int = 25,
+        paymentMethod: String = "",
+        digitableLine: String = ""
     ): Result<String> {
         val validScope = sanitizePrivacyScope(privacyScope)
         val validSplit = sanitizeSplitMode(splitMode)
@@ -2763,7 +2779,9 @@ class AuraFirestoreRepository(
                 isRecurring = isRecurring,
                 isCreditCard = isCreditCard,
                 installmentCount = installmentCount,
-                isPaid = isPaid
+                isPaid = isPaid,
+                paymentMethod = paymentMethod,
+                digitableLine = digitableLine
             )
             if (generateCalendarTask && resolvedLinkedTaskId.isBlank()) {
                 val scopeLabel = if (validScope == PrivacyScope.PERSONAL) "Conta Individual" else "Conta Familiar"
@@ -2830,6 +2848,13 @@ class AuraFirestoreRepository(
 
             val perInstallmentOriginal = (Math.round((amountOriginal / safeInstallments) * 100.0) / 100.0).coerceAtLeast(0.01)
             val perInstallmentBrl = (Math.round(perInstallmentOriginal * safeRate * 100.0) / 100.0).coerceAtLeast(0.01)
+            val resolvedMethod = when {
+                validType == "TRANSFER" -> "TRANSFER"
+                validType == "EXPENSE" && isCreditCard -> "CREDIT"
+                paymentMethod.isNotBlank() -> paymentMethod.trim().uppercase(Locale.ROOT).take(16)
+                accountId == "acc_cash" || accountName.contains("Dinheiro", ignoreCase = true) || accountName.contains("Carteira", ignoreCase = true) -> "CASH"
+                else -> "PIX"
+            }
 
             var firstDocId = ""
             for (idx in 0 until safeInstallments) {
@@ -2887,6 +2912,8 @@ class AuraFirestoreRepository(
                     "destinationAccountId" to destinationAccountId.take(64),
                     "destinationAccountName" to destinationAccountName.take(80),
                     "isRecurring" to isRecurring,
+                    "paymentMethod" to resolvedMethod,
+                    "digitableLine" to (if (idx == 0) digitableLine.take(120) else ""),
                     "isCreditCard" to (validType == "EXPENSE" && isCreditCard),
                     "installmentCount" to safeInstallments,
                     "installmentIndex" to (idx + 1),
@@ -2965,7 +2992,9 @@ class AuraFirestoreRepository(
         destinationAccountName: String = "",
         isRecurring: Boolean = false,
         isCreditCard: Boolean = false,
-        isPaid: Boolean = !isCreditCard
+        isPaid: Boolean = !isCreditCard,
+        paymentMethod: String = "",
+        digitableLine: String = ""
     ): Result<Unit> {
         val validScope = sanitizePrivacyScope(privacyScope)
         if (isLocalOfflineMode()) {
@@ -2986,7 +3015,9 @@ class AuraFirestoreRepository(
                 destinationAccountName = destinationAccountName,
                 isRecurring = isRecurring,
                 isCreditCard = isCreditCard,
-                isPaid = isPaid
+                isPaid = isPaid,
+                paymentMethod = paymentMethod,
+                digitableLine = digitableLine
             )
             return Result.success(Unit)
         }
@@ -3004,6 +3035,13 @@ class AuraFirestoreRepository(
                 "INCOME" -> "INCOME"
                 "TRANSFER" -> "TRANSFER"
                 else -> if (budgetBucket in listOf("NEEDS", "WANTS", "SAVINGS")) budgetBucket else "NEEDS"
+            }
+            val resolvedMethod = when {
+                validType == "TRANSFER" -> "TRANSFER"
+                validType == "EXPENSE" && isCreditCard -> "CREDIT"
+                paymentMethod.isNotBlank() -> paymentMethod.trim().uppercase(Locale.ROOT).take(16)
+                accountId == "acc_cash" || accountName.contains("Dinheiro", ignoreCase = true) || accountName.contains("Carteira", ignoreCase = true) -> "CASH"
+                else -> "PIX"
             }
             val ym = DateCalendarUtils.yearMonthFromEpochDay(dateEpochDay)
             val ref = db.collection("households").document(householdId).collection("transactions").document(transactionId)
@@ -3026,6 +3064,8 @@ class AuraFirestoreRepository(
                     "destinationAccountId" to destinationAccountId.take(64),
                     "destinationAccountName" to destinationAccountName.take(80),
                     "isRecurring" to isRecurring,
+                    "paymentMethod" to resolvedMethod,
+                    "digitableLine" to digitableLine.take(120),
                     "isCreditCard" to (validType == "EXPENSE" && isCreditCard),
                     "isPaid" to (if (validType == "EXPENSE" && isCreditCard) isPaid else true),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -3048,8 +3088,8 @@ class AuraFirestoreRepository(
         accountId: String,
         accountName: String
     ): Result<Unit> {
+        localStore?.setCreditTransactionPaid(transactionId, isPaid, accountId, accountName)
         if (isLocalOfflineMode()) {
-            localStore!!.setCreditTransactionPaid(transactionId, isPaid, accountId, accountName)
             return Result.success(Unit)
         }
         var docPath = "households/$householdId/transactions/$transactionId"
@@ -3060,8 +3100,8 @@ class AuraFirestoreRepository(
             ref.update(
                 mapOf(
                     "isPaid" to isPaid,
-                    "accountId" to accountId.take(64),
-                    "accountName" to accountName.take(80),
+                    "destinationAccountId" to (if (isPaid) accountId.take(64) else ""),
+                    "destinationAccountName" to (if (isPaid) accountName.take(80) else ""),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -3071,6 +3111,189 @@ class AuraFirestoreRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Paga total ou parcialmente a fatura de cartão de crédito [cardAccountId] usando o saldo da conta [payingAccountId],
+     * sincronizando em tempo real com LocalOfflineStore e Firestore.
+     */
+    suspend fun payCreditCardInvoice(
+        householdId: String,
+        yearMonth: String,
+        cardAccountId: String,
+        cardAccountName: String,
+        payingAccountId: String,
+        payingAccountName: String,
+        amountBrl: Double,
+        allTransactions: List<FinanceTransaction>,
+        createdByName: String = "Família"
+    ): Result<Int> {
+        val cleanPayAmount = (Math.round(amountBrl * 100.0) / 100.0).coerceAtLeast(0.0)
+        if (cleanPayAmount <= 0.009) return Result.success(0)
+
+        val localSettled = localStore?.payCreditCardInvoice(
+            yearMonth = yearMonth,
+            cardAccountId = cardAccountId,
+            cardAccountName = cardAccountName,
+            payingAccountId = payingAccountId,
+            payingAccountName = payingAccountName,
+            amountBrl = cleanPayAmount
+        ) ?: 0
+
+        if (isLocalOfflineMode() || householdId.isBlank()) {
+            return Result.success(localSettled)
+        }
+
+        var docPath = "households/$householdId/transactions"
+        return try {
+            requireUserId()
+            val openOnCard = allTransactions
+                .filter { tx ->
+                    tx.type == "EXPENSE" &&
+                        tx.isCreditCard &&
+                        !tx.isPaid &&
+                        (cardAccountId.isBlank() || tx.accountId == cardAccountId)
+                }
+                .sortedWith(
+                    compareBy<FinanceTransaction> { if (it.yearMonth == yearMonth) 0 else 1 }
+                        .thenBy { it.yearMonth }
+                        .thenBy { it.dateEpochDay }
+                )
+
+            var remaining = cleanPayAmount
+            var settledCount = 0
+            val txCol = db.collection("households").document(householdId).collection("transactions")
+            val today = DateCalendarUtils.todayEpochDay()
+
+            for (tx in openOnCard) {
+                if (remaining <= 0.009) break
+                val txVal = tx.amountBrl.coerceAtLeast(0.0)
+                val ref = txCol.document(tx.id)
+                docPath = ref.path
+                if (txVal <= remaining + 0.009) {
+                    ref.update(
+                        mapOf(
+                            "isPaid" to true,
+                            "destinationAccountId" to payingAccountId.ifBlank { tx.accountId }.take(64),
+                            "destinationAccountName" to payingAccountName.ifBlank { tx.accountName }.take(80),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                    remaining = (Math.round((remaining - txVal) * 100.0) / 100.0).coerceAtLeast(0.0)
+                    settledCount++
+                } else {
+                    val leftoverBrl = (Math.round((txVal - remaining) * 100.0) / 100.0).coerceAtLeast(0.01)
+                    val safeRate = if (tx.currency == "BRL") 1.0 else tx.exchangeRateToBrl.coerceAtLeast(0.01)
+                    val leftoverOrig = (Math.round((leftoverBrl / safeRate) * 100.0) / 100.0).coerceAtLeast(0.01)
+                    ref.update(
+                        mapOf(
+                            "amountBrl" to leftoverBrl,
+                            "amountOriginal" to leftoverOrig,
+                            "isPaid" to false,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+
+                    val paidPartBrl = (Math.round(remaining * 100.0) / 100.0).coerceAtLeast(0.01)
+                    addTransaction(
+                        householdId = householdId,
+                        title = "Pgto Parcial Fatura: ${tx.title}",
+                        amountOriginal = paidPartBrl,
+                        currency = "BRL",
+                        exchangeRateToBrl = 1.0,
+                        type = "EXPENSE",
+                        budgetBucket = "TRANSFER",
+                        category = "Pagamento de Fatura",
+                        dateEpochDay = today,
+                        createdByName = createdByName,
+                        privacyScope = tx.privacyScope,
+                        accountId = tx.accountId,
+                        accountName = tx.accountName.ifBlank { cardAccountName },
+                        destinationAccountId = payingAccountId.ifBlank { tx.accountId },
+                        destinationAccountName = payingAccountName.ifBlank { tx.accountName },
+                        isCreditCard = true,
+                        installmentCount = 1,
+                        isPaid = true
+                    )
+                    remaining = 0.0
+                    settledCount++
+                }
+            }
+            appContext?.let { com.example.widget.OmniHomeWidgetProvider.requestUpdate(it) }
+            Result.success(maxOf(settledCount, localSettled))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adjustCreditInvoiceAmount(
+        householdId: String,
+        yearMonth: String,
+        cardAccount: BankAccount,
+        desiredInvoiceBrl: Double,
+        allTransactions: List<FinanceTransaction>,
+        createdByName: String = "Família"
+    ): Result<Unit> {
+        val target = (Math.round(desiredInvoiceBrl * 100.0) / 100.0).coerceAtLeast(0.0)
+        localStore?.adjustCreditInvoiceAmount(yearMonth, cardAccount, target)
+        if (isLocalOfflineMode() || householdId.isBlank()) {
+            return Result.success(Unit)
+        }
+        return try {
+            val openItems = allTransactions
+                .filter { it.yearMonth == yearMonth && it.type == "EXPENSE" && it.isCreditCard && !it.isPaid && it.accountId == cardAccount.id }
+                .sortedByDescending { it.dateEpochDay }
+            val currentOpen = openItems.sumOf { it.amountBrl }
+            val diff = Math.round((target - currentOpen) * 100.0) / 100.0
+            if (kotlin.math.abs(diff) < 0.01) return Result.success(Unit)
+            if (diff > 0.0) {
+                addTransaction(
+                    householdId = householdId,
+                    title = "Ajuste de Fatura (${cardAccount.name})",
+                    amountOriginal = diff,
+                    currency = "BRL",
+                    exchangeRateToBrl = 1.0,
+                    type = "EXPENSE",
+                    budgetBucket = "NEEDS",
+                    category = "Cartão de Crédito",
+                    dateEpochDay = DateCalendarUtils.todayEpochDay(),
+                    createdByName = createdByName,
+                    accountId = cardAccount.id,
+                    accountName = cardAccount.name,
+                    isCreditCard = true,
+                    installmentCount = 1,
+                    isPaid = false
+                )
+            } else {
+                var toReduce = -diff
+                val txCol = db.collection("households").document(householdId).collection("transactions")
+                for (tx in openItems) {
+                    if (toReduce <= 0.009) break
+                    if (tx.amountBrl <= toReduce + 0.009) {
+                        txCol.document(tx.id).delete().await()
+                        toReduce = (Math.round((toReduce - tx.amountBrl) * 100.0) / 100.0).coerceAtLeast(0.0)
+                    } else {
+                        val newAmt = (Math.round((tx.amountBrl - toReduce) * 100.0) / 100.0).coerceAtLeast(0.01)
+                        txCol.document(tx.id).update(
+                            mapOf(
+                                "amountBrl" to newAmt,
+                                "amountOriginal" to newAmt,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                        toReduce = 0.0
+                    }
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -3548,6 +3771,10 @@ class AuraFirestoreRepository(
         incomePercentage: Int,
         category: String,
         targetYearMonth: String,
+        purposeOrInstitution: String = "",
+        linkedAccountId: String = "",
+        linkedAccountName: String = "",
+        monthlyTargetContributionBrl: Double = 0.0,
         privacyScope: String = PrivacyScope.FAMILY,
         responsibleMemberId: String = "",
         responsibleMemberName: String = "Família",
@@ -3569,6 +3796,10 @@ class AuraFirestoreRepository(
                 incomePercentage = incomePercentage,
                 category = category,
                 targetYearMonth = targetYearMonth,
+                purposeOrInstitution = purposeOrInstitution,
+                linkedAccountId = linkedAccountId,
+                linkedAccountName = linkedAccountName,
+                monthlyTargetContributionBrl = monthlyTargetContributionBrl,
                 privacyScope = validScope,
                 responsibleMemberId = responsibleMemberId.ifBlank { LocalOfflineStore.LOCAL_USER_ID },
                 responsibleMemberName = responsibleMemberName.ifBlank { "Família" },
@@ -3598,6 +3829,10 @@ class AuraFirestoreRepository(
                 "incomePercentage" to incomePercentage.coerceIn(0, 100).toLong(),
                 "category" to category.trim().take(50).ifBlank { "Reserva" },
                 "targetYearMonth" to targetYearMonth.trim().take(7),
+                "purposeOrInstitution" to purposeOrInstitution.trim().take(120),
+                "linkedAccountId" to linkedAccountId.take(64),
+                "linkedAccountName" to linkedAccountName.take(80),
+                "monthlyTargetContributionBrl" to monthlyTargetContributionBrl.coerceIn(0.0, 1_000_000_000.0),
                 "privacyScope" to validScope,
                 "responsibleMemberId" to responsibleMemberId.take(128).ifBlank { uid },
                 "responsibleMemberName" to responsibleMemberName.trim().take(80).ifBlank { "Família" },
@@ -3627,7 +3862,11 @@ class AuraFirestoreRepository(
         currentAmountBrl: Double,
         incomePercentage: Int,
         category: String,
-        targetYearMonth: String
+        targetYearMonth: String,
+        purposeOrInstitution: String = "",
+        linkedAccountId: String = "",
+        linkedAccountName: String = "",
+        monthlyTargetContributionBrl: Double = 0.0
     ): Result<Unit> {
         if (isLocalOfflineMode()) {
             localStore!!.updateSavingsGoal(
@@ -3637,7 +3876,11 @@ class AuraFirestoreRepository(
                 currentAmountBrl = currentAmountBrl,
                 incomePercentage = incomePercentage,
                 category = category,
-                targetYearMonth = targetYearMonth
+                targetYearMonth = targetYearMonth,
+                purposeOrInstitution = purposeOrInstitution,
+                linkedAccountId = linkedAccountId,
+                linkedAccountName = linkedAccountName,
+                monthlyTargetContributionBrl = monthlyTargetContributionBrl
             )
             return Result.success(Unit)
         }
@@ -3657,6 +3900,10 @@ class AuraFirestoreRepository(
                     "incomePercentage" to incomePercentage.coerceIn(0, 100).toLong(),
                     "category" to category.trim().take(50).ifBlank { "Reserva" },
                     "targetYearMonth" to targetYearMonth.trim().take(7),
+                    "purposeOrInstitution" to purposeOrInstitution.trim().take(120),
+                    "linkedAccountId" to linkedAccountId.take(64),
+                    "linkedAccountName" to linkedAccountName.take(80),
+                    "monthlyTargetContributionBrl" to monthlyTargetContributionBrl.coerceIn(0.0, 1_000_000_000.0),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -3777,6 +4024,282 @@ class AuraFirestoreRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // 7. Empréstimos & Financiamentos (A Pagar e A Receber)
+    private fun parseLoanDocument(docId: String, householdId: String, data: Map<String, Any>?): LoanRecord? {
+        if (data == null || docId.isBlank()) return null
+        val rawHistory = data["paymentHistory"] as? List<*>
+        val history = rawHistory.orEmpty().mapNotNull { item ->
+            val m = item as? Map<*, *> ?: return@mapNotNull null
+            LoanPaymentEntry(
+                id = (m["id"] as? String).orEmpty().ifBlank { "lp_" + docId.take(6) },
+                amountBrl = (m["amountBrl"] as? Number)?.toDouble() ?: 0.0,
+                dateEpochDay = (m["dateEpochDay"] as? Number)?.toLong() ?: DateCalendarUtils.todayEpochDay(),
+                accountId = (m["accountId"] as? String).orEmpty(),
+                accountName = (m["accountName"] as? String).orEmpty(),
+                notes = (m["notes"] as? String).orEmpty()
+            )
+        }
+        val principal = (data["principalAmountBrl"] as? Number)?.toDouble() ?: 0.0
+        val totalFinal = (data["totalFinalAmountBrl"] as? Number)?.toDouble() ?: principal
+        return LoanRecord(
+            id = docId,
+            householdId = (data["householdId"] as? String).orEmpty().ifBlank { householdId },
+            title = (data["title"] as? String).orEmpty().ifBlank { "Empréstimo" },
+            counterpartyName = (data["counterpartyName"] as? String).orEmpty(),
+            type = (data["type"] as? String).orEmpty().ifBlank { "A_PAGAR" },
+            principalAmountBrl = principal,
+            totalFinalAmountBrl = if (totalFinal > 0.0) totalFinal else principal,
+            installmentCount = ((data["installmentCount"] as? Number)?.toInt() ?: 1).coerceAtLeast(0),
+            paidInstallments = ((data["paidInstallments"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+            paidAmountBrl = ((data["paidAmountBrl"] as? Number)?.toDouble() ?: 0.0).coerceAtLeast(0.0),
+            dueDayOfMonth = ((data["dueDayOfMonth"] as? Number)?.toInt() ?: 10).coerceIn(1, 31),
+            singleDueDateEpochDay = (data["singleDueDateEpochDay"] as? Number)?.toLong() ?: 0L,
+            defaultAccountId = (data["defaultAccountId"] as? String).orEmpty(),
+            defaultAccountName = (data["defaultAccountName"] as? String).orEmpty(),
+            privacyScope = (data["privacyScope"] as? String).orEmpty().ifBlank { PrivacyScope.FAMILY },
+            createdByUserId = (data["createdByUserId"] as? String).orEmpty(),
+            createdByName = (data["createdByName"] as? String).orEmpty().ifBlank { "Família" },
+            reminderEnabled = (data["reminderEnabled"] as? Boolean) ?: true,
+            reminderHour = ((data["reminderHour"] as? Number)?.toInt() ?: 9).coerceIn(0, 23),
+            reminderMinute = ((data["reminderMinute"] as? Number)?.toInt() ?: 0).coerceIn(0, 59),
+            notes = (data["notes"] as? String).orEmpty(),
+            lastPaidYearMonth = (data["lastPaidYearMonth"] as? String).orEmpty(),
+            createdAtMillis = (data["createdAtMillis"] as? Number)?.toLong() ?: System.currentTimeMillis(),
+            paymentHistory = history
+        )
+    }
+
+    private fun serializeLoanToMap(loan: LoanRecord, uid: String): Map<String, Any> {
+        val cleanTotal = loan.effectiveTotalBrl
+        val historyList = loan.paymentHistory.map { entry ->
+            mapOf(
+                "id" to entry.id,
+                "amountBrl" to entry.amountBrl,
+                "dateEpochDay" to entry.dateEpochDay,
+                "accountId" to entry.accountId,
+                "accountName" to entry.accountName,
+                "notes" to entry.notes
+            )
+        }
+        return mapOf(
+            "id" to loan.id,
+            "householdId" to loan.householdId,
+            "title" to loan.title.trim().take(120).ifBlank { "Empréstimo" },
+            "counterpartyName" to loan.counterpartyName.trim().take(100),
+            "type" to (if (loan.type == "A_RECEBER") "A_RECEBER" else "A_PAGAR"),
+            "principalAmountBrl" to (if (loan.principalAmountBrl > 0.0) loan.principalAmountBrl else cleanTotal),
+            "totalFinalAmountBrl" to cleanTotal,
+            "installmentCount" to loan.installmentCount.coerceIn(0, 360),
+            "paidInstallments" to loan.paidInstallments.coerceAtLeast(0),
+            "paidAmountBrl" to loan.paidAmountBrl.coerceIn(0.0, cleanTotal),
+            "dueDayOfMonth" to loan.dueDayOfMonth.coerceIn(1, 31),
+            "singleDueDateEpochDay" to loan.singleDueDateEpochDay,
+            "defaultAccountId" to loan.defaultAccountId.take(64),
+            "defaultAccountName" to loan.defaultAccountName.take(80),
+            "privacyScope" to sanitizePrivacyScope(loan.privacyScope),
+            "createdByUserId" to loan.createdByUserId.ifBlank { uid },
+            "createdByName" to loan.createdByName.ifBlank { "Família" },
+            "reminderEnabled" to loan.reminderEnabled,
+            "reminderHour" to loan.reminderHour.coerceIn(0, 23),
+            "reminderMinute" to loan.reminderMinute.coerceIn(0, 59),
+            "notes" to loan.notes.trim().take(400),
+            "lastPaidYearMonth" to loan.lastPaidYearMonth,
+            "createdAtMillis" to loan.createdAtMillis,
+            "paymentHistory" to historyList,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+
+    fun observeHouseholdLoans(householdId: String): Flow<List<LoanRecord>> = flow {
+        val currentUid = currentEffectiveUserId()
+        if (isLocalOfflineMode()) {
+            emitAll(
+                localStore!!.loansFlow.map { list ->
+                    list.filter { loan ->
+                        isVisibleForMember(
+                            currentUserId = currentUid,
+                            ownerUserId = loan.createdByUserId,
+                            assignedOrResponsibleMemberId = loan.createdByUserId,
+                            privacyScope = loan.privacyScope,
+                            visibleToMemberIds = emptyList()
+                        )
+                    }
+                }
+            )
+            return@flow
+        }
+        val uid = requireUserId()
+        require(householdId.isNotBlank()) { "Household ID inválido." }
+        val collectionPath = "households/$householdId/loans"
+        val remoteFlow = callbackFlow {
+            val registration = db.collection("households")
+                .document(householdId)
+                .collection("loans")
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        handleFirestoreError(error, OperationType.LIST, collectionPath)
+                        close(error)
+                        return@addSnapshotListener
+                    }
+                    val items = snapshot?.documents.orEmpty().mapNotNull { doc ->
+                        parseLoanDocument(doc.id, householdId, doc.data)
+                    }.filter { loan ->
+                        isVisibleForMember(
+                            currentUserId = uid,
+                            ownerUserId = loan.createdByUserId,
+                            assignedOrResponsibleMemberId = loan.createdByUserId,
+                            privacyScope = loan.privacyScope,
+                            visibleToMemberIds = emptyList()
+                        )
+                    }.sortedWith(compareBy<LoanRecord> { it.isSettled }.thenBy { it.dueDayOfMonth })
+                    localStore?.syncRemoteLoans(items)
+                    trySend(items)
+                }
+            awaitClose { registration.remove() }
+        }
+        emitAll(remoteFlow)
+    }
+
+    suspend fun saveLoan(householdId: String, loan: LoanRecord): Result<LoanRecord> {
+        val cleanHouseId = householdId.ifBlank { localStore?.householdFlow?.value?.householdId ?: OFFICIAL_HOUSEHOLD_ID }
+        val currentUid = currentEffectiveUserId()
+        val withOwner = loan.copy(
+            householdId = cleanHouseId,
+            createdByUserId = loan.createdByUserId.ifBlank { currentUid }
+        )
+        val savedLocal = localStore?.saveLoan(withOwner) ?: withOwner.copy(
+            id = withOwner.id.ifBlank { "loan_" + java.util.UUID.randomUUID().toString().take(8) }
+        )
+        if (isLocalOfflineMode() || cleanHouseId.isBlank()) {
+            return Result.success(savedLocal)
+        }
+        var docPath = "households/$cleanHouseId/loans/${savedLocal.id}"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("households").document(cleanHouseId).collection("loans").document(savedLocal.id)
+            docPath = ref.path
+            ref.set(serializeLoanToMap(savedLocal, uid)).await()
+            Result.success(savedLocal)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteLoan(householdId: String, loanId: String): Result<Unit> {
+        localStore?.deleteLoan(loanId)
+        if (isLocalOfflineMode() || householdId.isBlank() || loanId.isBlank()) {
+            return Result.success(Unit)
+        }
+        var docPath = "households/$householdId/loans/$loanId"
+        return try {
+            requireUserId()
+            val ref = db.collection("households").document(householdId).collection("loans").document(loanId)
+            docPath = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun registerLoanPayment(
+        householdId: String,
+        loan: LoanRecord,
+        amountBrl: Double,
+        dateEpochDay: Long,
+        accountId: String,
+        accountName: String,
+        notes: String = "",
+        createdByName: String = "Família"
+    ): Result<LoanRecord> {
+        val cleanAmount = (Math.round(amountBrl * 100.0) / 100.0).coerceAtLeast(0.01)
+        if (isLocalOfflineMode() || householdId.isBlank()) {
+            val updated = localStore?.registerLoanPayment(
+                loanId = loan.id,
+                amountBrl = cleanAmount,
+                dateEpochDay = dateEpochDay,
+                accountId = accountId,
+                accountName = accountName,
+                notes = notes
+            ) ?: return Result.failure(IllegalArgumentException("Empréstimo não encontrado."))
+            return Result.success(updated)
+        }
+
+        val newPaidAmount = (Math.round((loan.paidAmountBrl + cleanAmount) * 100.0) / 100.0)
+            .coerceAtMost(loan.effectiveTotalBrl)
+        val newPaidInstallments = if (loan.installmentCount > 0) {
+            if (newPaidAmount >= loan.effectiveTotalBrl - 0.01) {
+                loan.installmentCount
+            } else {
+                (loan.paidInstallments + 1).coerceAtMost(loan.installmentCount)
+            }
+        } else {
+            loan.paidInstallments + 1
+        }
+        val ym = DateCalendarUtils.yearMonthFromEpochDay(dateEpochDay)
+        val entry = LoanPaymentEntry(
+            id = "lp_" + java.util.UUID.randomUUID().toString().take(8),
+            amountBrl = cleanAmount,
+            dateEpochDay = dateEpochDay,
+            accountId = accountId,
+            accountName = accountName,
+            notes = notes.trim()
+        )
+        val updatedLoan = loan.copy(
+            paidAmountBrl = newPaidAmount,
+            paidInstallments = newPaidInstallments,
+            lastPaidYearMonth = ym,
+            paymentHistory = loan.paymentHistory + entry
+        )
+        localStore?.saveLoan(updatedLoan)
+
+        var docPath = "households/$householdId/loans/${loan.id}"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("households").document(householdId).collection("loans").document(loan.id)
+            docPath = ref.path
+            ref.set(serializeLoanToMap(updatedLoan, uid)).await()
+
+            val txType = if (loan.type == "A_RECEBER") "INCOME" else "EXPENSE"
+            val txBucket = if (loan.type == "A_RECEBER") "INCOME" else "NEEDS"
+            val txTitle = if (loan.type == "A_RECEBER") {
+                "Recebimento Empréstimo: ${loan.title}"
+            } else {
+                "Pgto Empréstimo: ${loan.title}"
+            }
+            addTransaction(
+                householdId = householdId,
+                title = txTitle,
+                amountOriginal = cleanAmount,
+                currency = "BRL",
+                exchangeRateToBrl = 1.0,
+                type = txType,
+                budgetBucket = txBucket,
+                category = "Empréstimos",
+                dateEpochDay = dateEpochDay,
+                createdByName = createdByName,
+                privacyScope = loan.privacyScope,
+                accountId = accountId.ifBlank { loan.defaultAccountId.ifBlank { "acc_nubank" } },
+                accountName = accountName.ifBlank { loan.defaultAccountName.ifBlank { "Conta" } },
+                isCreditCard = false,
+                installmentCount = 1,
+                isPaid = true
+            )
+            Result.success(updatedLoan)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }

@@ -310,6 +310,186 @@ object AlarmScheduler {
         }
     }
 
+    fun scheduleLoanDueAlarm(
+        context: Context,
+        loan: com.example.data.LoanRecord
+    ): Boolean {
+        if (!loan.reminderEnabled || loan.isSettled) {
+            cancelLoanDueAlarm(context, loan.id)
+            return false
+        }
+        ensureNotificationChannel(context)
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
+        val config = CustomizationRepository(context).configFlow.value
+        val notificationId = ("loan_${loan.id}").hashCode()
+
+        val hour = loan.reminderHour.coerceIn(0, 23)
+        val minute = loan.reminderMinute.coerceIn(0, 59)
+        val todayEpoch = DateCalendarUtils.todayEpochDay()
+        val triggerAtMillis = if (loan.installmentCount == 0 && loan.singleDueDateEpochDay > 0L) {
+            DateCalendarUtils.epochMillisForAlarm(loan.singleDueDateEpochDay, hour, minute)
+        } else {
+            val (y, m, _) = DateCalendarUtils.fromEpochDay(todayEpoch)
+            val maxDay = DateCalendarUtils.daysInMonth(y, m)
+            val dueEpochThisMonth = DateCalendarUtils.toEpochDay(y, m, loan.dueDayOfMonth.coerceIn(1, maxDay))
+            val thisMonthMillis = DateCalendarUtils.epochMillisForAlarm(dueEpochThisMonth, hour, minute)
+            if (thisMonthMillis > System.currentTimeMillis()) {
+                thisMonthMillis
+            } else {
+                val nextYm = DateCalendarUtils.shiftYearMonth(String.format(Locale.US, "%04d-%02d", y, m), 1)
+                val parts = nextYm.split("-")
+                val ny = parts.getOrNull(0)?.toIntOrNull() ?: y
+                val nm = (parts.getOrNull(1)?.toIntOrNull() ?: m).coerceIn(1, 12)
+                val nMaxDay = DateCalendarUtils.daysInMonth(ny, nm)
+                val nextEpoch = DateCalendarUtils.toEpochDay(ny, nm, loan.dueDayOfMonth.coerceIn(1, nMaxDay))
+                DateCalendarUtils.epochMillisForAlarm(nextEpoch, hour, minute)
+            }
+        }
+        if (triggerAtMillis <= System.currentTimeMillis()) return false
+
+        val isReceivable = loan.type == "A_RECEBER"
+        val title = if (isReceivable) {
+            "💰 Empréstimo a Receber: ${loan.title}"
+        } else {
+            "🏦 Parcela de Empréstimo: ${loan.title}"
+        }
+        val instVal = String.format(Locale.US, "R$ %.2f", loan.estimatedInstallmentBrl)
+        val personPart = loan.counterpartyName.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+        val message = if (isReceivable) {
+            "Vencimento programado ($instVal$personPart). Registre o recebimento na aba Metas & Fixas."
+        } else {
+            "Vencimento da parcela ($instVal$personPart). Pague ou amortize na aba Metas & Fixas."
+        }
+
+        val intent = Intent(context, TaskAndBillAlarmReceiver::class.java).apply {
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_TITLE, title)
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_MESSAGE, message)
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_SOUND_URI, config.billReminderSoundUri)
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_VIBRATE, config.billVibrateEnabled)
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_IS_BILL, true)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            notificationId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return try {
+            scheduleExactOrFallback(alarmManager, triggerAtMillis, pendingIntent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun cancelLoanDueAlarm(context: Context, loanId: String) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val notificationId = ("loan_$loanId").hashCode()
+        val intent = Intent(context, TaskAndBillAlarmReceiver::class.java)
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            notificationId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        alarmManager.cancel(pendingIntent)
+    }
+
+    fun scheduleCreditCardClosingAndDueAlarms(
+        context: Context,
+        account: com.example.data.BankAccount
+    ) {
+        if (account.isCashOrWallet() || account.creditLimitBrl <= 0.0 || !account.closingDueAlarmEnabled) {
+            cancelCreditCardAlarms(context, account.id)
+            return
+        }
+        ensureNotificationChannel(context)
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val config = CustomizationRepository(context).configFlow.value
+        val todayEpoch = DateCalendarUtils.todayEpochDay()
+        val (y, m, _) = DateCalendarUtils.fromEpochDay(todayEpoch)
+
+        fun nextTriggerMillisForDay(dayOfMonth: Int, hour: Int = 9, minute: Int = 0): Long {
+            val maxDayThisMonth = DateCalendarUtils.daysInMonth(y, m)
+            val thisEpoch = DateCalendarUtils.toEpochDay(y, m, dayOfMonth.coerceIn(1, maxDayThisMonth))
+            val thisMillis = DateCalendarUtils.epochMillisForAlarm(thisEpoch, hour, minute)
+            if (thisMillis > System.currentTimeMillis()) return thisMillis
+            val nextYm = DateCalendarUtils.shiftYearMonth(String.format(Locale.US, "%04d-%02d", y, m), 1)
+            val parts = nextYm.split("-")
+            val ny = parts.getOrNull(0)?.toIntOrNull() ?: y
+            val nm = (parts.getOrNull(1)?.toIntOrNull() ?: m).coerceIn(1, 12)
+            val maxDayNextMonth = DateCalendarUtils.daysInMonth(ny, nm)
+            val nextEpoch = DateCalendarUtils.toEpochDay(ny, nm, dayOfMonth.coerceIn(1, maxDayNextMonth))
+            return DateCalendarUtils.epochMillisForAlarm(nextEpoch, hour, minute)
+        }
+
+        // 1) Closing Day Alarm
+        val closingNotifId = ("card_close_${account.id}").hashCode()
+        val closingMillis = nextTriggerMillisForDay(account.closingDay.coerceIn(1, 31), 9, 0)
+        val closingIntent = Intent(context, TaskAndBillAlarmReceiver::class.java).apply {
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_TITLE, "💳 Fechamento de Fatura: ${account.name}")
+            putExtra(
+                TaskAndBillAlarmReceiver.EXTRA_MESSAGE,
+                "Hoje (dia ${account.closingDay}) fecha a fatura do cartão ${account.name}. Compras após hoje entram na próxima fatura."
+            )
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_NOTIFICATION_ID, closingNotifId)
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_SOUND_URI, config.billReminderSoundUri)
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_VIBRATE, config.billVibrateEnabled)
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_IS_BILL, true)
+        }
+        val closingPi = PendingIntent.getBroadcast(
+            context,
+            closingNotifId,
+            closingIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        try {
+            scheduleExactOrFallback(alarmManager, closingMillis, closingPi)
+        } catch (_: Exception) {
+        }
+
+        // 2) Due Day Alarm
+        val dueNotifId = ("card_due_${account.id}").hashCode()
+        val dueMillis = nextTriggerMillisForDay(account.dueDay.coerceIn(1, 31), 9, 0)
+        val dueIntent = Intent(context, TaskAndBillAlarmReceiver::class.java).apply {
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_TITLE, "⚠️ Vencimento de Fatura: ${account.name}")
+            putExtra(
+                TaskAndBillAlarmReceiver.EXTRA_MESSAGE,
+                "A fatura do cartão ${account.name} vence hoje (dia ${account.dueDay}). Confira e registre o pagamento em Finanças."
+            )
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_NOTIFICATION_ID, dueNotifId)
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_SOUND_URI, config.billReminderSoundUri)
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_VIBRATE, config.billVibrateEnabled)
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_IS_BILL, true)
+        }
+        val duePi = PendingIntent.getBroadcast(
+            context,
+            dueNotifId,
+            dueIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        try {
+            scheduleExactOrFallback(alarmManager, dueMillis, duePi)
+        } catch (_: Exception) {
+        }
+    }
+
+    fun cancelCreditCardAlarms(context: Context, accountId: String) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        listOf("card_close_$accountId", "card_due_$accountId").forEach { key ->
+            val notifId = key.hashCode()
+            val intent = Intent(context, TaskAndBillAlarmReceiver::class.java)
+            val pi = PendingIntent.getBroadcast(
+                context,
+                notifId,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            alarmManager.cancel(pi)
+        }
+    }
+
     fun scheduleTaskAlarm(
         context: Context,
         taskId: String,
@@ -733,12 +913,26 @@ object AlarmScheduler {
             }
         }
 
+        val loans = store.loansFlow.value
+        loans.forEach { loan ->
+            if (loan.reminderEnabled && !loan.isSettled) {
+                scheduleLoanDueAlarm(appContext, loan)
+            } else {
+                cancelLoanDueAlarm(appContext, loan.id)
+            }
+        }
+
+        household.bankAccounts.forEach { acc ->
+            scheduleCreditCardClosingAndDueAlarms(appContext, acc)
+        }
+
         if (config.morningSummaryEnabled) {
             val tasksTodayCount = tasks.count { task ->
                 !task.isInbox && task.occursOnEpochDay(todayEpoch) && !task.isCompletedOnDate(todayEpoch)
             }
             val currentDayOfMonth = java.time.LocalDate.ofEpochDay(todayEpoch).dayOfMonth.toLong()
-            val billsTodayCount = subscriptions.count { it.active && it.dueDayOfMonth == currentDayOfMonth }
+            val billsTodayCount = subscriptions.count { it.active && it.dueDayOfMonth == currentDayOfMonth } +
+                loans.count { !it.isSettled && it.dueDayOfMonth.toLong() == currentDayOfMonth }
             val shoppingPendingCount = household.muralItems.count { !it.isNote && !it.done }
             scheduleMorningSummary(
                 context = appContext,

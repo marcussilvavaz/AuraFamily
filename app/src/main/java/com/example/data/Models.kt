@@ -416,8 +416,24 @@ data class BankAccount(
     val dueDay: Int = 0,
     val usedCreditLimitBrl: Double = 0.0,
     val availableCreditLimitBrl: Double = creditLimitBrl,
+    val openInvoiceBrl: Double = 0.0,
+    val limitAlertThresholdPercent: Int = 80,
+    val closingDueAlarmEnabled: Boolean = true,
     val privacyScope: String = PrivacyScope.FAMILY
 ) {
+    val creditLimitUsagePercent: Int
+        get() = if (isCashOrWallet() || creditLimitBrl <= 0.0) {
+            0
+        } else {
+            ((usedCreditLimitBrl / creditLimitBrl) * 100.0).toInt().coerceIn(0, 999)
+        }
+
+    val isOverLimitAlertThreshold: Boolean
+        get() = !isCashOrWallet() &&
+            creditLimitBrl > 0.0 &&
+            limitAlertThresholdPercent in 1..100 &&
+            creditLimitUsagePercent >= limitAlertThresholdPercent
+
     fun isCashOrWallet(): Boolean {
         val lowerName = name.trim().lowercase(Locale.ROOT)
         val lowerInst = institution.trim().lowercase(Locale.ROOT)
@@ -435,61 +451,56 @@ data class BankAccount(
                 closingDay = 0,
                 dueDay = 0,
                 usedCreditLimitBrl = 0.0,
-                availableCreditLimitBrl = 0.0
+                availableCreditLimitBrl = 0.0,
+                openInvoiceBrl = 0.0,
+                limitAlertThresholdPercent = 0,
+                closingDueAlarmEnabled = false
             )
         } else {
-            this
+            copy(
+                limitAlertThresholdPercent = if (limitAlertThresholdPercent <= 0) 80 else limitAlertThresholdPercent.coerceIn(50, 100)
+            )
         }
     }
 }
 
+@Keep
+data class ProjectionLineItem(
+    val title: String,
+    val subtitle: String,
+    val amountBrl: Double,
+    val sourceType: String // "CREDIT_INSTALLMENT", "SUBSCRIPTION", "RECURRING_EXPENSE", "LOAN_INSTALLMENT"
+)
+
+@Keep
+data class MonthlyProjectionSummary(
+    val yearMonth: String,
+    val creditInstallmentsBrl: Double,
+    val recurringFixedBrl: Double,
+    val loanInstallmentsBrl: Double,
+    val items: List<ProjectionLineItem>
+) {
+    val totalProjectedBrl: Double
+        get() = creditInstallmentsBrl + recurringFixedBrl + loanInstallmentsBrl
+
+    val totalCommittedBrl: Double
+        get() = totalProjectedBrl
+
+    val recurringBillsBrl: Double
+        get() = recurringFixedBrl
+
+    val monthLabelPt: String
+        get() = DateCalendarUtils.formatYearMonthDisplay(yearMonth)
+}
+
 object BankAccountCatalog {
-    fun defaultAccounts(): List<BankAccount> = listOf(
-        BankAccount(
-            id = "acc_nubank",
-            name = "Nubank",
-            institutionColorHex = 0xFF820AD1,
-            iconEmoji = "🟣",
-            initialBalanceBrl = 0.0,
-            creditLimitBrl = 0.0,
-            closingDay = 25,
-            dueDay = 5,
-            privacyScope = PrivacyScope.FAMILY
-        ),
-        BankAccount(
-            id = "acc_itau",
-            name = "Itaú",
-            institutionColorHex = 0xFFEC7000,
-            iconEmoji = "🟠",
-            initialBalanceBrl = 0.0,
-            creditLimitBrl = 0.0,
-            closingDay = 20,
-            dueDay = 1,
-            privacyScope = PrivacyScope.FAMILY
-        ),
-        BankAccount(
-            id = "acc_picpay",
-            name = "PicPay",
-            institutionColorHex = 0xFF11C76F,
-            iconEmoji = "🟢",
-            initialBalanceBrl = 0.0,
-            creditLimitBrl = 0.0,
-            closingDay = 28,
-            dueDay = 10,
-            privacyScope = PrivacyScope.PERSONAL
-        ),
-        BankAccount(
-            id = "acc_cash",
-            name = "Dinheiro / Carteira",
-            institutionColorHex = 0xFF0B6E4F,
-            iconEmoji = "💵",
-            initialBalanceBrl = 0.0,
-            creditLimitBrl = 0.0,
-            closingDay = 0,
-            dueDay = 0,
-            privacyScope = PrivacyScope.PERSONAL
+    fun defaultAccounts(): List<BankAccount> = emptyList()
+
+    fun ensureDefaultAccounts(accounts: List<BankAccount>): List<BankAccount> {
+        return if (accounts.isNotEmpty()) accounts else listOf(
+            BankAccount(id = "acc_nubank", name = "Nubank", institution = "Nubank", iconEmoji = "🟣", emoji = "🟣")
         )
-    )
+    }
 
     val presetInstitutions: List<Triple<String, String, Long>> = listOf(
         Triple("Nubank", "🟣", 0xFF820AD1),
@@ -517,13 +528,15 @@ object BankAccountCatalog {
      */
     fun calculateCurrentBalances(
         accounts: List<BankAccount>,
-        transactions: List<FinanceTransaction>
+        transactions: List<FinanceTransaction>,
+        currentYearMonth: String = DateCalendarUtils.currentYearMonth()
     ): List<BankAccount> {
         if (accounts.isEmpty()) return emptyList()
         val effectiveAccounts = accounts.map { it.sanitized() }
         return effectiveAccounts.map { acc ->
             var balance = acc.initialBalanceBrl
             var usedCredit = 0.0
+            var openInvoiceCurrentMonth = 0.0
             for (tx in transactions) {
                 val txAccId = tx.accountId.ifBlank { effectiveAccounts.first().id }
                 when (tx.type) {
@@ -533,12 +546,21 @@ object BankAccountCatalog {
                         }
                     }
                     "EXPENSE" -> {
-                        val deductFromAccount = !tx.isCreditCard || tx.isPaid
-                        if (txAccId == acc.id && deductFromAccount) {
-                            balance -= tx.amountBrl
+                        if (!tx.isCreditCard) {
+                            if (txAccId == acc.id) {
+                                balance -= tx.amountBrl
+                            }
+                        } else if (tx.isPaid) {
+                            val payerAccId = tx.destinationAccountId.ifBlank { txAccId }
+                            if (payerAccId == acc.id) {
+                                balance -= tx.amountBrl
+                            }
                         }
                         if (!acc.isCashOrWallet() && txAccId == acc.id && tx.isCreditCard && !tx.isPaid) {
                             usedCredit += tx.amountBrl
+                            if (currentYearMonth.isBlank() || tx.yearMonth == currentYearMonth) {
+                                openInvoiceCurrentMonth += tx.amountBrl
+                            }
                         }
                     }
                     "TRANSFER" -> {
@@ -570,7 +592,8 @@ object BankAccountCatalog {
                 closingDay = safeClosingDay,
                 dueDay = safeDueDay,
                 usedCreditLimitBrl = if (isCash) 0.0 else usedCredit,
-                availableCreditLimitBrl = availableLimit
+                availableCreditLimitBrl = availableLimit,
+                openInvoiceBrl = if (isCash) 0.0 else openInvoiceCurrentMonth
             )
         }
     }
@@ -589,6 +612,150 @@ object BankAccountCatalog {
                     (accountId.isBlank() || it.accountId == accountId)
             }
             .sumOf { it.amountBrl }
+    }
+
+    fun futureInvoicesByYearMonth(
+        accountId: String,
+        currentYearMonth: String,
+        transactions: List<FinanceTransaction>
+    ): List<Pair<String, Double>> {
+        return transactions
+            .filter {
+                it.type == "EXPENSE" &&
+                    it.isCreditCard &&
+                    !it.isPaid &&
+                    it.yearMonth.isNotBlank() &&
+                    it.yearMonth > currentYearMonth &&
+                    (accountId.isBlank() || it.accountId == accountId)
+            }
+            .groupBy { it.yearMonth }
+            .map { (ym, list) -> ym to list.sumOf { it.amountBrl } }
+            .filter { it.second > 0.009 }
+            .sortedBy { it.first }
+    }
+
+    fun totalFutureInvoicesBrl(
+        accountId: String,
+        currentYearMonth: String,
+        transactions: List<FinanceTransaction>
+    ): Double {
+        return futureInvoicesByYearMonth(accountId, currentYearMonth, transactions).sumOf { it.second }
+    }
+
+    /**
+     * Constrói a Projeção dos Próximos 6 Meses somando mês a mês:
+     * 1. Parcelas futuras de compras parceladas no cartão
+     * 2. Contas fixas recorrentes + despesas marcadas como recorrentes/assinaturas
+     * 3. Parcelas futuras de empréstimos "A Pagar"
+     */
+    fun buildSixMonthProjection(
+        baseYearMonth: String,
+        transactions: List<FinanceTransaction>,
+        subscriptions: List<SubscriptionBill>,
+        loans: List<LoanRecord>
+    ): List<MonthlyProjectionSummary> {
+        val activeSubs = subscriptions.filter { it.active }
+        val activeSubTitlesLower = activeSubs.map { it.title.trim().lowercase(Locale.ROOT) }.toSet()
+
+        // Despesas marcadas com tag "Despesa recorrente / assinatura" no mês base (que não sejam parcelas de cartão nem duplicatas de Contas Fixas)
+        val recurringTaggedExpenses = transactions
+            .filter {
+                it.yearMonth == baseYearMonth &&
+                    it.type == "EXPENSE" &&
+                    it.isRecurring &&
+                    !it.isCreditCard &&
+                    it.recurringSourceId.isBlank() &&
+                    it.title.trim().lowercase(Locale.ROOT) !in activeSubTitlesLower
+            }
+            .distinctBy { it.title.trim().lowercase(Locale.ROOT) }
+
+        val activePayableLoans = loans.filter {
+            it.role == "PAYABLE" && !it.isSettled && it.remainingAmountBrl > 0.009
+        }
+
+        return (1..6).map { offset ->
+            val targetYm = DateCalendarUtils.shiftYearMonth(baseYearMonth, offset)
+            val items = mutableListOf<ProjectionLineItem>()
+
+            // 1. Parcelas futuras de cartão de crédito naquele mês
+            val cardInstallments = transactions.filter {
+                it.yearMonth == targetYm &&
+                    it.type == "EXPENSE" &&
+                    it.isCreditCard &&
+                    !it.isPaid
+            }
+            cardInstallments.forEach { tx ->
+                items.add(
+                    ProjectionLineItem(
+                        title = tx.title,
+                        subtitle = "💳 Cartão ${tx.accountName} • ${tx.category}",
+                        amountBrl = tx.amountBrl,
+                        sourceType = "CREDIT_INSTALLMENT"
+                    )
+                )
+            }
+            val creditSum = cardInstallments.sumOf { it.amountBrl }
+
+            // 2. Contas fixas recorrentes + Assinaturas marcadas como recorrentes
+            activeSubs.forEach { sub ->
+                items.add(
+                    ProjectionLineItem(
+                        title = sub.title,
+                        subtitle = "📅 Conta Fixa • Vence dia ${sub.dueDayOfMonth}",
+                        amountBrl = sub.amountBrl,
+                        sourceType = "SUBSCRIPTION"
+                    )
+                )
+            }
+            recurringTaggedExpenses.forEach { rTx ->
+                items.add(
+                    ProjectionLineItem(
+                        title = rTx.title,
+                        subtitle = "🔁 Assinatura / Recorrente • ${rTx.accountName}",
+                        amountBrl = rTx.amountBrl,
+                        sourceType = "RECURRING_EXPENSE"
+                    )
+                )
+            }
+            val recurringSum = activeSubs.sumOf { it.amountBrl } + recurringTaggedExpenses.sumOf { it.amountBrl }
+
+            // 3. Parcelas futuras de empréstimos "A Pagar"
+            var loansSum = 0.0
+            activePayableLoans.forEach { loan ->
+                val count = if (loan.installmentCount > 0) loan.installmentCount else loan.totalInstallments
+                val projectedLoanAmt = if (count > 0) {
+                    val remainingInst = (count - loan.paidInstallments).coerceAtLeast(1)
+                    if (offset <= remainingInst) {
+                        loan.estimatedInstallmentBrl.coerceAtMost(loan.remainingAmountBrl)
+                    } else 0.0
+                } else if (loan.singleDueDateEpochDay > 0L) {
+                    val dueYm = DateCalendarUtils.yearMonthFromEpochDay(loan.singleDueDateEpochDay)
+                    if (dueYm == targetYm) loan.remainingAmountBrl else 0.0
+                } else 0.0
+
+                if (projectedLoanAmt > 0.009) {
+                    loansSum += projectedLoanAmt
+                    val instNumber = (loan.paidInstallments + offset).coerceAtMost(if (count > 0) count else 1)
+                    val instLabel = if (count > 0) "Parcela $instNumber/$count" else "Vencimento único"
+                    items.add(
+                        ProjectionLineItem(
+                            title = loan.title,
+                            subtitle = "🤝 Empréstimo ($instLabel) • Dia ${loan.dueDayOfMonth}",
+                            amountBrl = projectedLoanAmt,
+                            sourceType = "LOAN_INSTALLMENT"
+                        )
+                    )
+                }
+            }
+
+            MonthlyProjectionSummary(
+                yearMonth = targetYm,
+                creditInstallmentsBrl = creditSum,
+                recurringFixedBrl = recurringSum,
+                loanInstallmentsBrl = loansSum,
+                items = items.sortedByDescending { it.amountBrl }
+            )
+        }
     }
 }
 
@@ -903,8 +1070,11 @@ data class FinanceTransaction(
     val accountName: String = "Nubank",
     val destinationAccountId: String = "",
     val destinationAccountName: String = "",
-    // Receita/Despesa Fixa ou Recorrente
+    // Receita/Despesa Fixa ou Recorrente (Assinatura)
     val isRecurring: Boolean = false,
+    // Forma de pagamento: "PIX", "DEBIT", "CASH", "CREDIT", "TRANSFER"
+    val paymentMethod: String = "",
+    val digitableLine: String = "",
     // Crédito Parcelado separado do Saldo Imediato
     val isCreditCard: Boolean = false,
     val installmentCount: Int = 1,
@@ -932,7 +1102,29 @@ data class FinanceTransaction(
     val generateCalendarTask: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    val resolvedPaymentMethod: String
+        get() {
+            val explicit = paymentMethod.trim().uppercase(Locale.ROOT)
+            if (explicit in listOf("PIX", "DEBIT", "CASH", "CREDIT", "TRANSFER")) return explicit
+            if (type == "TRANSFER" || budgetBucket == "TRANSFER") return "TRANSFER"
+            if (isCreditCard) return "CREDIT"
+            val lowerAcc = accountName.lowercase(Locale.ROOT)
+            if (accountId == "acc_cash" || lowerAcc.contains("dinheiro") || lowerAcc.contains("carteira")) {
+                return "CASH"
+            }
+            return "PIX"
+        }
+
+    val paymentMethodLabelPt: String
+        get() = when (resolvedPaymentMethod) {
+            "CREDIT" -> if (installmentCount > 1) "💳 Crédito (${installmentIndex}/${installmentCount})" else "💳 Crédito"
+            "DEBIT" -> "💳 Débito"
+            "CASH" -> "💵 Dinheiro"
+            "TRANSFER" -> "🔄 Transferência"
+            else -> "⚡ Pix"
+        }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -985,6 +1177,11 @@ data class SavingsGoal(
     val incomePercentage: Long = 10L,
     val category: String = "Reserva",
     val targetYearMonth: String = "",
+    // Caixinha / Aplicação / Objetivo vinculado e ritmo mensal
+    val purposeOrInstitution: String = "",
+    val linkedAccountId: String = "",
+    val linkedAccountName: String = "",
+    val monthlyTargetContributionBrl: Double = 0.0,
     // Escopo de privacidade e identificação visual do responsável pela meta
     val privacyScope: String = PrivacyScope.FAMILY,
     val responsibleMemberId: String = "",
@@ -996,7 +1193,28 @@ data class SavingsGoal(
     val linkedTaskId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    val remainingAmountBrl: Double
+        get() = (targetAmountBrl - currentAmountBrl).coerceAtLeast(0.0)
+
+    val progressFraction: Float
+        get() = if (targetAmountBrl > 0.0) {
+            (currentAmountBrl / targetAmountBrl).toFloat().coerceIn(0f, 1f)
+        } else 0f
+
+    fun effectiveMonthlyPaceBrl(householdBaseIncomeBrl: Double = 0.0): Double {
+        if (monthlyTargetContributionBrl > 0.0) return monthlyTargetContributionBrl
+        return householdBaseIncomeBrl.coerceAtLeast(0.0) * (incomePercentage.coerceIn(0L, 100L) / 100.0)
+    }
+
+    fun estimatedMonthsToComplete(householdBaseIncomeBrl: Double = 0.0): Int? {
+        val rem = remainingAmountBrl
+        if (rem <= 0.009) return 0
+        val pace = effectiveMonthlyPaceBrl(householdBaseIncomeBrl)
+        if (pace <= 0.009) return null
+        return kotlin.math.ceil(rem / pace).toInt().coerceAtLeast(1)
+    }
+}
 
 data class CurrencyRatesState(
     val usdToBrl: Double = 5.78,
@@ -1017,6 +1235,97 @@ data class CurrencyRatesState(
         "EUR" -> "€"
         "GBP" -> "£"
         else -> "R$"
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class LoanPaymentEntry(
+    val id: String = "",
+    val dateEpochDay: Long = 0L,
+    val amountBrl: Double = 0.0,
+    val accountId: String = "",
+    val accountName: String = "",
+    val notes: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+@Keep
+@IgnoreExtraProperties
+data class LoanRecord(
+    @DocumentId val id: String = "",
+    val householdId: String = "",
+    val userId: String = "",
+    val type: String = "A_PAGAR", // "A_PAGAR" ou "A_RECEBER"
+    val title: String = "", // Descrição do empréstimo
+    val counterpartyName: String = "", // Banco ou Pessoa
+    val privacyScope: String = PrivacyScope.FAMILY, // FAMILY ou PERSONAL
+    val principalAmountBrl: Double = 0.0,
+    val totalFinalAmountBrl: Double = 0.0,
+    val installmentCount: Int = 1, // 0 = avulso/livre, >= 1 = parcelado
+    val totalInstallments: Int = installmentCount,
+    val paidInstallments: Int = 0,
+    val paidAmountBrl: Double = 0.0,
+    val dueDayOfMonth: Int = 10,
+    val singleDueDateEpochDay: Long = 0L,
+    val nextDueDateEpochDay: Long = 0L,
+    val defaultAccountId: String = "",
+    val defaultAccountName: String = "",
+    val createdByUserId: String = "",
+    val createdByName: String = "",
+    val reminderEnabled: Boolean = true,
+    val reminderHour: Int = 9,
+    val reminderMinute: Int = 0,
+    val notes: String = "",
+    val status: String = "ATIVO", // "ATIVO" ou "QUITADO"
+    val alarmEnabled: Boolean = reminderEnabled,
+    val lastPaidYearMonth: String = "",
+    val paymentHistory: List<LoanPaymentEntry> = emptyList(),
+    val paymentsHistory: List<LoanPaymentEntry> = paymentHistory,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+) {
+    val role: String
+        get() = if (type.equals("A_RECEBER", ignoreCase = true) || type.equals("RECEIVABLE", ignoreCase = true)) {
+            "RECEIVABLE"
+        } else {
+            "PAYABLE"
+        }
+
+    val effectiveTotalBrl: Double
+        get() = if (totalFinalAmountBrl > 0.0) totalFinalAmountBrl else principalAmountBrl.coerceAtLeast(0.0)
+
+    val remainingAmountBrl: Double
+        get() = (effectiveTotalBrl - paidAmountBrl).coerceAtLeast(0.0)
+
+    val isSettled: Boolean
+        get() = status.equals("QUITADO", ignoreCase = true) ||
+            (effectiveTotalBrl > 0.0 && remainingAmountBrl <= 0.009)
+
+    val progressFraction: Float
+        get() = if (effectiveTotalBrl > 0.0) {
+            (paidAmountBrl / effectiveTotalBrl).toFloat().coerceIn(0f, 1f)
+        } else 0f
+
+    val estimatedInstallmentBrl: Double
+        get() {
+            if (isSettled || remainingAmountBrl <= 0.009) return 0.0
+            val count = if (installmentCount > 0) installmentCount else totalInstallments
+            if (count > 0) {
+                val remainingInst = (count - paidInstallments).coerceAtLeast(1)
+                return remainingAmountBrl / remainingInst
+            }
+            return remainingAmountBrl
+        }
+
+    fun dueAmountForYearMonth(targetYearMonth: String): Double {
+        if (isSettled || remainingAmountBrl <= 0.009) return 0.0
+        if (lastPaidYearMonth == targetYearMonth) return 0.0
+        if (singleDueDateEpochDay > 0L) {
+            val singleYm = DateCalendarUtils.yearMonthFromEpochDay(singleDueDateEpochDay)
+            return if (singleYm == targetYearMonth) remainingAmountBrl else 0.0
+        }
+        return estimatedInstallmentBrl.coerceAtMost(remainingAmountBrl)
     }
 }
 

@@ -64,10 +64,9 @@ data class AppReleaseMetadata(
         const val GITHUB_LATEST_RELEASE_API_URL = "https://api.github.com/repos/marcussilvavaz/AuraFamily/releases/latest"
         const val GITHUB_DEFAULT_APK_DOWNLOAD_URL = "https://github.com/marcussilvavaz/AuraFamily/releases/latest/download/Omni.apk"
         const val RELEASE_NOTES_SIMPLE =
-            "• Widgets Interativos na Tela Inicial: Agenda de Hoje com '+' flutuante e conclusão em 1 toque sincronizada na nuvem\n" +
-            "• Widget Finanças & Contas 100% real (sem contas fictícias), botão de privacidade e '+ Gasto' direto da tela inicial\n" +
-            "• Widget Lista & Mural da Família com itens de compras e recados fixados (📌) sincronizados no Firestore em tempo real\n" +
-            "• Widget Saúde: Glicemia & Insulina com último registro de ambos, botão '+ Insulina' com rodízio automático de local e pré-visualização real no seletor de widgets"
+            "• Projeção dos Próximos 6 Meses & Assinaturas (v1.12.10): Parcelamento direto no crédito (1x a 24x), tag de despesa recorrente/assinatura mensal e projeção 6 meses com barras e modal de detalhamento\n" +
+            "• Leitura Inteligente via IA (gemini-4-hydrogen): Importação de comprovantes Pix, boletos (com linha digitável e agendamento de conta pendente) e extratos/faturas em PDF ou print com revisão em lote e detector de duplicados\n" +
+            "• Relatório Mensal em PDF / CSV & Controle Diário: Exportação nativa PDF/CSV em Resumo, Caixinhas vinculadas a contas com estimativa de conclusão em meses, alertas de limite/fechamento do cartão, filtro por meio de pagamento e botão 'Repetir' lançamento"
 
         const val DEFAULT_RELEASE_NOTES = RELEASE_NOTES_SIMPLE
     }

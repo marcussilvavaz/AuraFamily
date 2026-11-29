@@ -406,41 +406,32 @@ fun AuthScreen(
                     shape = RoundedCornerShape(cardRadius),
                     elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
                 ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_hero_wealth_1795185246551),
-                            contentDescription = "Banner Omni",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
-                                        )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                                        MaterialTheme.colorScheme.surface
                                     )
                                 )
-                                .padding(20.dp),
-                            contentAlignment = Alignment.BottomStart
-                        ) {
-                            Column {
-                                Text(
-                                    text = "OMNI • TAREFAS, ROTINA, FINANÇAS & SAÚDE",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Orçamento Familiar, Agenda Limpa, Saúde & Diário Privado",
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                            )
+                            .padding(20.dp),
+                    ) {
+                        Column {
+                            Text(
+                                text = "OMNI • TAREFAS, ROTINA, FINANÇAS & SAÚDE",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Orçamento Familiar, Agenda Limpa, Saúde & Diário Privado",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }

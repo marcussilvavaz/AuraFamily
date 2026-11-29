@@ -93,21 +93,28 @@ import com.example.ui.theme.WantsAmber
 import java.util.Locale
 import java.util.UUID
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FinancesScreen(
     selectedYearMonth: String,
-    bankAccounts: List<BankAccount> = BankAccountCatalog.defaultAccounts(),
+    bankAccounts: List<BankAccount> = emptyList(),
     transactions: List<FinanceTransaction>,
     subscriptions: List<SubscriptionBill>,
+    loans: List<com.example.data.LoanRecord> = emptyList(),
     currencyRates: CurrencyRatesState,
     onRefreshRates: () -> Unit,
     onUpdateManualRate: (String, Double) -> Unit,
     onOpenNewTransactionDialog: () -> Unit,
     onEditTransaction: (FinanceTransaction) -> Unit = {},
+    onRepeatTransaction: (FinanceTransaction) -> Unit = {},
     onDeleteTransaction: (String) -> Unit,
     onSetCreditTransactionPaid: (FinanceTransaction, Boolean, String, String) -> Unit = { _, _, _, _ -> },
     onPayAllCreditForMonth: (String, String, String) -> Unit = { _, _, _ -> },
+    onPayCreditCardInvoice: (String, String, String, String, String, Double) -> Unit = { _, _, _, _, _, _ -> },
+    onSelectBankForDetail: (BankAccount) -> Unit = {},
     onSaveBankAccount: (BankAccount) -> Unit = {},
     onDeleteBankAccount: (String, String) -> Unit = { _, _ -> },
     onAddSubscription: (
@@ -145,7 +152,7 @@ fun FinancesScreen(
 
     var activeSubTab by remember { mutableIntStateOf(0) } // 0 = Extrato & Lançamentos, 1 = Custos Mensais & Assinaturas
     var scopeFilter by remember { mutableStateOf("ALL") } // ALL, FAMILY, PERSONAL
-    var typeFilter by remember { mutableStateOf("ALL") } // ALL, INCOME, EXPENSE, TRANSFER, CREDIT
+    var typeFilter by remember { mutableStateOf("ALL") } // ALL, INCOME, PIX, DEBIT, CASH, CREDIT, TRANSFER
     var selectedAccountFilter by remember { mutableStateOf<String?>(null) }
 
     var showAddSubscriptionDialog by remember { mutableStateOf(false) }
@@ -156,11 +163,10 @@ fun FinancesScreen(
     var editingBankAccount by remember { mutableStateOf<BankAccount?>(null) }
     var showBankAccountDialog by remember { mutableStateOf(false) }
     var deletingBankAccount by remember { mutableStateOf<BankAccount?>(null) }
+    var payingInvoiceCardAccount by remember { mutableStateOf<BankAccount?>(null) }
     var showFullStatementModal by remember { mutableStateOf(false) }
 
     var showEditRatesDialog by remember { mutableStateOf(false) }
-    var quickConverterAmountText by remember { mutableStateOf("100") }
-    var quickConverterCurrency by remember { mutableStateOf("USD") }
 
     // Live recalculated balances across all registered bank accounts
     val allCalculatedAccounts = remember(bankAccounts, transactions) {
@@ -194,15 +200,28 @@ fun FinancesScreen(
             val matchesAccount = selectedAccountFilter == null ||
                 tx.accountId == selectedAccountFilter ||
                 tx.destinationAccountId == selectedAccountFilter
+            val pm = tx.resolvedPaymentMethod
             val matchesType = when (typeFilter) {
                 "INCOME" -> tx.type == "INCOME"
                 "EXPENSE" -> tx.type == "EXPENSE" && !tx.isCreditCard
-                "CREDIT" -> tx.type == "EXPENSE" && tx.isCreditCard
-                "TRANSFER" -> tx.type == "TRANSFER"
+                "PIX" -> pm == "PIX"
+                "DEBIT" -> pm == "DEBIT"
+                "CASH" -> pm == "CASH"
+                "CREDIT" -> tx.isCreditCard || pm == "CREDIT"
+                "TRANSFER" -> tx.type == "TRANSFER" || pm == "TRANSFER"
                 else -> true
             }
             matchesAccount && matchesType
         }
+    }
+
+    val sixMonthProjections = remember(selectedYearMonth, transactions, subscriptions, loans) {
+        BankAccountCatalog.buildSixMonthProjection(
+            baseYearMonth = selectedYearMonth,
+            transactions = transactions,
+            subscriptions = subscriptions,
+            loans = loans
+        )
     }
 
     val monthIncomesBrl = remember(scopeFilteredTransactions) {
@@ -256,17 +275,17 @@ fun FinancesScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Contas, Extrato & Lançamentos",
+                            text = "Contas Bancárias, Carteiras & Cartões",
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Mês: ${DateCalendarUtils.formatYearMonthDisplay(selectedYearMonth)} • Individual & Familiar",
+                            text = "Toque em qualquer banco ou carteira para abrir sua página dedicada",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Button(
+                    FilledTonalButton(
                         onClick = {
                             if (activeSubTab == 0) onOpenNewTransactionDialog()
                             else {
@@ -280,69 +299,38 @@ fun FinancesScreen(
                         Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            if (activeSubTab == 0) "+ Novo Lançamento" else "Novo Custo Mensal",
+                            if (activeSubTab == 0) "Novo Lançamento" else "Nova Conta Fixa",
                             fontWeight = FontWeight.Bold
                         )
                     }
                 }
 
-                // Scope Filter Bar: Tudo vs Compartilhadas (Família) vs Individuais (Só Meu)
-                Card(
+                // Scope Filter Bar: Tudo | Familiar | Individual
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(cardRadius),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                    )
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            text = "Alternar Financeiro: Tudo vs. Familiar vs. Individual",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            FilterChip(
-                                selected = scopeFilter == "ALL",
-                                onClick = { scopeFilter = "ALL" },
-                                label = { Text("Tudo (${familyItemsCount + personalItemsCount})", fontWeight = FontWeight.Bold) },
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier.testTag("finance_scope_all")
-                            )
-                            FilterChip(
-                                selected = scopeFilter == PrivacyScope.FAMILY,
-                                onClick = { scopeFilter = PrivacyScope.FAMILY },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.FamilyRestroom,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                label = { Text("Familiar ($familyItemsCount)") },
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier.testTag("finance_scope_family")
-                            )
-                            FilterChip(
-                                selected = scopeFilter == PrivacyScope.PERSONAL,
-                                onClick = { scopeFilter = PrivacyScope.PERSONAL },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.Lock,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                label = { Text("Individual ($personalItemsCount)") },
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier.testTag("finance_scope_personal")
-                            )
-                        }
-                    }
+                    FilterChip(
+                        selected = scopeFilter == "ALL",
+                        onClick = { scopeFilter = "ALL" },
+                        label = { Text("Tudo", fontWeight = FontWeight.Bold) },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.testTag("finance_scope_all")
+                    )
+                    FilterChip(
+                        selected = scopeFilter == PrivacyScope.FAMILY,
+                        onClick = { scopeFilter = PrivacyScope.FAMILY },
+                        label = { Text("👨‍👩‍👧‍👦 Familiar") },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.testTag("finance_scope_family")
+                    )
+                    FilterChip(
+                        selected = scopeFilter == PrivacyScope.PERSONAL,
+                        onClick = { scopeFilter = PrivacyScope.PERSONAL },
+                        label = { Text("🔒 Individual") },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.testTag("finance_scope_personal")
+                    )
                 }
 
                 // Saldo Total, Contas Bancárias & Resumo do Extrato
@@ -461,19 +449,23 @@ fun FinancesScreen(
                             }
                         }
 
-                        // Cartões & Faturas de cada Conta (Limite Usado x Disponível + Fechamento/Vencimento + Pagar Fatura)
+                        // Contas Bancárias, Carteiras & Cartões (Toque em qualquer card abre a Página Dedicada do Banco)
                         Text(
-                            text = "Cartões & Limites de Crédito por Conta:",
+                            text = "Contas Bancárias, Carteiras & Cartões (toque para abrir a página exclusiva do banco):",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         visibleAccounts.forEach { acc ->
+                            val isCash = acc.isCashOrWallet()
                             val accColor = if (acc.colorHex != 0L) Color(acc.colorHex.toInt()) else MaterialTheme.colorScheme.primary
-                            val openInvMonth = remember(acc.id, selectedYearMonth, transactions) {
-                                BankAccountCatalog.openInvoiceForMonthBrl(acc.id, selectedYearMonth, transactions)
+                            val openInvMonth = remember(acc.id, selectedYearMonth, transactions, isCash) {
+                                if (isCash) 0.0 else BankAccountCatalog.openInvoiceForMonthBrl(acc.id, selectedYearMonth, transactions)
                             }
-                            val usageRatio = if (acc.creditLimitBrl > 0.0) {
+                            val futureInvBrl = remember(acc.id, selectedYearMonth, transactions, isCash) {
+                                if (isCash) 0.0 else BankAccountCatalog.totalFutureInvoicesBrl(acc.id, selectedYearMonth, transactions)
+                            }
+                            val usageRatio = if (!isCash && acc.creditLimitBrl > 0.0) {
                                 (acc.usedCreditLimitBrl / acc.creditLimitBrl).toFloat().coerceIn(0f, 1f)
                             } else 0f
 
@@ -482,7 +474,10 @@ fun FinancesScreen(
                                 color = accColor.copy(alpha = 0.08f),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
                                     .border(1.dp, accColor.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+                                    .clickable { onSelectBankForDetail(acc) }
+                                    .testTag("finances_bank_card_${acc.id}")
                             ) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -495,54 +490,73 @@ fun FinancesScreen(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = "${acc.emoji} ${acc.name} • Saldo: ${formatCurrencyBrl(acc.currentBalanceBrl, hideValues)}",
+                                                text = if (isCash) {
+                                                    "${acc.emoji} ${acc.name} • Saldo em Dinheiro: ${formatNonBreakingBrl(acc.currentBalanceBrl, hideValues)}"
+                                                } else {
+                                                    "${acc.emoji} ${acc.name} • Saldo: ${formatNonBreakingBrl(acc.currentBalanceBrl, hideValues)}"
+                                                },
                                                 style = MaterialTheme.typography.labelLarge,
                                                 fontWeight = FontWeight.Bold
                                             )
                                             Text(
-                                                text = if (!acc.isCashOrWallet() && acc.creditLimitBrl > 0.0 && acc.closingDay > 0 && acc.dueDay > 0) {
-                                                    "Fecha dia ${acc.closingDay} • Vence dia ${acc.dueDay} • Fatura do mês: ${formatCurrencyBrl(openInvMonth, hideValues)}"
+                                                text = if (!isCash && acc.creditLimitBrl > 0.0 && acc.closingDay > 0 && acc.dueDay > 0) {
+                                                    "Fecha dia ${acc.closingDay} • Vence dia ${acc.dueDay} • Fatura do mês: ${formatNonBreakingBrl(openInvMonth, hideValues)}" +
+                                                        if (futureInvBrl > 0.009) " • Futuras: ${formatNonBreakingBrl(futureInvBrl, hideValues)}" else ""
+                                                } else if (isCash) {
+                                                    "Dinheiro / Carteira • Pagamentos apenas à vista"
                                                 } else {
-                                                    "${acc.institution} • Conta à vista / Carteira (sem fatura de cartão)"
+                                                    "${acc.institution} • Toque para gerenciar saldo, limite e faturas"
                                                 },
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        if (!acc.isCashOrWallet() && openInvMonth > 0.009) {
-                                            FilledTonalButton(
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (!isCash && (openInvMonth > 0.009 || futureInvBrl > 0.009)) {
+                                                FilledTonalButton(
+                                                    onClick = { payingInvoiceCardAccount = acc },
+                                                    shape = RoundedCornerShape(50),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    modifier = Modifier.testTag("finances_pay_invoice_btn_${acc.id}")
+                                                ) {
+                                                    Text(
+                                                        text = "Pagar Fatura",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
+                                            }
+                                            IconButton(
                                                 onClick = {
-                                                    onPayAllCreditForMonth(selectedYearMonth, acc.id, acc.name)
-                                                    triggerFeedback("Fatura do mês de ${acc.name} paga e limite liberado!")
+                                                    editingBankAccount = acc
+                                                    showBankAccountDialog = true
                                                 },
-                                                shape = RoundedCornerShape(50),
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                                modifier = Modifier.testTag("finances_pay_invoice_btn_${acc.id}")
+                                                modifier = Modifier.size(32.dp)
                                             ) {
-                                                Text(
-                                                    text = "Pagar Fatura do Mês",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    maxLines = 1,
-                                                    softWrap = false
+                                                Icon(
+                                                    imageVector = Icons.Default.Edit,
+                                                    contentDescription = "Editar conta ${acc.name}",
+                                                    modifier = Modifier.size(16.dp)
                                                 )
                                             }
                                         }
                                     }
-                                    if (!acc.isCashOrWallet() && acc.creditLimitBrl > 0.0) {
+                                    if (!isCash && acc.creditLimitBrl > 0.0) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
                                             Text(
-                                                text = "Usado: ${formatCurrencyBrl(acc.usedCreditLimitBrl, hideValues)}",
+                                                text = "Usado: ${formatNonBreakingBrl(acc.usedCreditLimitBrl, hideValues)}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontFamily = JetBrainsMonoFontFamily,
                                                 fontWeight = FontWeight.Bold,
                                                 color = if (usageRatio > 0.85f) ExpenseCoral else WantsAmber
                                             )
                                             Text(
-                                                text = "Disponível: ${formatCurrencyBrl(acc.availableCreditLimitBrl, hideValues)} / ${formatCurrencyBrl(acc.creditLimitBrl, hideValues)}",
+                                                text = "Disponível: ${formatNonBreakingBrl(acc.availableCreditLimitBrl, hideValues)} / ${formatNonBreakingBrl(acc.creditLimitBrl, hideValues)}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontFamily = JetBrainsMonoFontFamily,
                                                 fontWeight = FontWeight.Bold,
@@ -555,9 +569,17 @@ fun FinancesScreen(
                                                 .fillMaxWidth()
                                                 .height(6.dp)
                                                 .clip(RoundedCornerShape(50)),
-                                            color = if (usageRatio > 0.85f) ExpenseCoral else WantsAmber,
+                                            color = if (acc.isOverLimitAlertThreshold) ExpenseCoral else WantsAmber,
                                             trackColor = MaterialTheme.colorScheme.surfaceVariant
                                         )
+                                        if (acc.isOverLimitAlertThreshold) {
+                                            Text(
+                                                text = "⚠️ Limite atingiu ${acc.creditLimitUsagePercent}% (Alerta configurado em ${acc.limitAlertThresholdPercent}%)",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = ExpenseCoral
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -616,6 +638,14 @@ fun FinancesScreen(
                     }
                 }
 
+                // 6-Month Projection Card
+                SixMonthProjectionCard(
+                    projections = sixMonthProjections,
+                    hideValues = hideValues,
+                    initiallyExpanded = true,
+                    collapsible = true
+                )
+
                 TabRow(
                     selectedTabIndex = activeSubTab,
                     modifier = Modifier
@@ -637,18 +667,20 @@ fun FinancesScreen(
                     )
                 }
 
-                // Transaction type filter pills (Todos, Entradas, Saídas, Crédito, Transferências)
+                // Transaction type & payment method filter pills (Todos, ⚡ Pix, 💳 Débito, 💵 Dinheiro/Carteira, 💳 Crédito, 🔄 Transferências)
                 if (activeSubTab == 0) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         listOf(
-                            "ALL" to "Tudo",
-                            "INCOME" to "Entradas (Receitas)",
-                            "EXPENSE" to "Saídas (À Vista)",
-                            "CREDIT" to "Fatura / Crédito",
-                            "TRANSFER" to "Transferências"
+                            "ALL" to "Todos",
+                            "PIX" to "⚡ Pix",
+                            "DEBIT" to "💳 Débito",
+                            "CASH" to "💵 Dinheiro/Carteira",
+                            "CREDIT" to "💳 Crédito",
+                            "TRANSFER" to "🔄 Transferências",
+                            "INCOME" to "Entradas"
                         ).forEach { (code, label) ->
                             FilterChip(
                                 selected = typeFilter == code,
@@ -658,103 +690,6 @@ fun FinancesScreen(
                                 modifier = Modifier.testTag("extrato_type_filter_$code")
                             )
                         }
-                    }
-                }
-            }
-        }
-
-        // 2. Interactive Multi-Currency Converter Card (Menu Expansível)
-        item {
-            val amountVal = quickConverterAmountText.replace(",", ".").toDoubleOrNull() ?: 0.0
-            val rate = currencyRates.rateFor(quickConverterCurrency)
-            val convertedBrl = amountVal * rate
-
-            AuraExpandableSectionCard(
-                title = "💱 Simulador & Câmbio Automático (BRL)",
-                subtitle = "${currencyRates.lastUpdatedLabel} • 1 $quickConverterCurrency = ${String.format(Locale.forLanguageTag("pt-BR"), "R$ %.2f", rate)}",
-                icon = Icons.Default.CurrencyExchange,
-                accentColor = MaterialTheme.colorScheme.primary,
-                badgeText = formatCurrencyBrl(convertedBrl),
-                initiallyExpanded = false,
-                testTag = "expandable_currency_converter_card"
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = currencyRates.lastUpdatedLabel,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row {
-                        IconButton(
-                            onClick = { showEditRatesDialog = true },
-                            modifier = Modifier.testTag("edit_rates_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = "Ajustar taxas manualmente"
-                            )
-                        }
-                        IconButton(onClick = onRefreshRates) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "Atualizar cotações"
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = quickConverterAmountText,
-                        onValueChange = { quickConverterAmountText = it },
-                        label = { Text("Valor em $quickConverterCurrency") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("converter_amount_input")
-                    )
-
-                    Column(
-                        horizontalAlignment = Alignment.End,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            text = "Equivalente em Real",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = formatCurrencyBrl(convertedBrl),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = String.format(Locale.forLanguageTag("pt-BR"), "1 %s = R$ %.2f", quickConverterCurrency, rate),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("USD", "EUR", "GBP").forEach { code ->
-                        FilterChip(
-                            selected = quickConverterCurrency == code,
-                            onClick = { quickConverterCurrency = code },
-                            label = { Text("$code (${currencyRates.symbolFor(code)})") }
-                        )
                     }
                 }
             }
@@ -802,6 +737,7 @@ fun FinancesScreen(
                     TransactionItemCard(
                         tx = tx,
                         onEdit = { onEditTransaction(tx) },
+                        onRepeat = { onRepeatTransaction(tx) },
                         onToggleCreditPaid = {
                             val newPaid = !tx.isPaid
                             onSetCreditTransactionPaid(tx, newPaid, tx.accountId, tx.accountName)
@@ -1029,6 +965,31 @@ fun FinancesScreen(
         )
     }
 
+    payingInvoiceCardAccount?.let { cardAcc ->
+        val openCurrent = BankAccountCatalog.openInvoiceForMonthBrl(cardAcc.id, selectedYearMonth, transactions)
+        val totalOpenAll = transactions
+            .filter { it.accountId == cardAcc.id && it.type == "EXPENSE" && it.isCreditCard && !it.isPaid }
+            .sumOf { it.amountBrl }
+        PayCreditInvoiceDialog(
+            selectedYearMonth = selectedYearMonth,
+            cardAccount = cardAcc,
+            allAccounts = visibleAccounts,
+            openCurrentMonthBrl = openCurrent,
+            totalOpenAllMonthsBrl = totalOpenAll,
+            onDismiss = { payingInvoiceCardAccount = null },
+            onConfirmPayInvoice = { card, payingAcc, amount ->
+                onPayCreditCardInvoice(
+                    selectedYearMonth,
+                    card.id,
+                    card.name,
+                    payingAcc.id,
+                    payingAcc.name,
+                    amount
+                )
+            }
+        )
+    }
+
     if (showFullStatementModal) {
         FullStatementDialog(
             selectedYearMonth = selectedYearMonth,
@@ -1048,9 +1009,10 @@ fun FinancesScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TransactionItemCard(
+fun TransactionItemCard(
     tx: FinanceTransaction,
     onEdit: () -> Unit,
+    onRepeat: (() -> Unit)? = null,
     onToggleCreditPaid: () -> Unit = {},
     onDelete: () -> Unit
 ) {
@@ -1208,6 +1170,33 @@ private fun TransactionItemCard(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                             )
                         }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Text(
+                                text = tx.paymentMethodLabelPt,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
+                    if (tx.isRecurring && tx.type == "EXPENSE") {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color(0xFF0EA5E9).copy(alpha = 0.15f)
+                        ) {
+                            Text(
+                                text = "🔁 Recorrente / Assinatura",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF0EA5E9),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                            )
+                        }
                     }
 
                     // Linked Agenda Task Badge
@@ -1278,7 +1267,20 @@ private fun TransactionItemCard(
                         )
                     }
                 }
-                Row {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onRepeat != null) {
+                        TextButton(
+                            onClick = onRepeat,
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                            modifier = Modifier.testTag("repeat_tx_btn_${tx.id}")
+                        ) {
+                            Text(
+                                text = "🔁 Repetir",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onEdit,
                         modifier = Modifier
@@ -1313,7 +1315,7 @@ private fun TransactionItemCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SubscriptionBillCard(
+fun SubscriptionBillCard(
     subscription: SubscriptionBill,
     selectedYearMonth: String,
     onPostForMonth: () -> Unit,
@@ -1538,10 +1540,22 @@ private fun SubscriptionBillCard(
 fun AddTransactionDialog(
     initialEpochDay: Long,
     initialTransaction: FinanceTransaction? = null,
-    bankAccounts: List<BankAccount> = BankAccountCatalog.defaultAccounts(),
+    isRepeatingTemplate: Boolean = false,
+    presetAccountId: String? = null,
+    bankAccounts: List<BankAccount> = emptyList(),
+    existingTransactions: List<FinanceTransaction> = emptyList(),
     currencyRates: CurrencyRatesState,
     customCategories: List<String> = emptyList(),
     onAddCustomCategory: (String) -> Unit = {},
+    onPayCreditCardInvoice: (cardAccount: BankAccount, payingAccount: BankAccount, amountBrl: Double) -> Unit = { _, _, _ -> },
+    onBatchImportStatement: (targetAccount: BankAccount, items: List<com.example.data.ExtractedStatementItem>) -> Unit = { _, _ -> },
+    onSavePendingBoletoToAgenda: (
+        title: String,
+        amountBrl: Double,
+        dueEpochDay: Long,
+        category: String,
+        digitableLine: String
+    ) -> Unit = { _, _, _, _, _ -> },
     onDismiss: () -> Unit,
     onSaveTransaction: (
         title: String,
@@ -1560,15 +1574,20 @@ fun AddTransactionDialog(
         isRecurring: Boolean,
         isCreditCard: Boolean,
         installmentCount: Int,
-        isPaid: Boolean
+        isPaid: Boolean,
+        paymentMethod: String,
+        digitableLine: String
     ) -> Unit
 ) {
     val triggerFeedback = rememberOmniFeedback()
-    val effectiveAccounts = remember(bankAccounts) {
-        bankAccounts.ifEmpty { BankAccountCatalog.defaultAccounts() }
+    val effectiveAccounts = remember(bankAccounts) { bankAccounts }
+    val unlinkedPlaceholder = remember {
+        BankAccount(id = "", name = "Sem conta", institution = "Geral", iconEmoji = "💳", emoji = "💳")
     }
-    val firstAcc = effectiveAccounts.first()
+    val firstAcc = effectiveAccounts.firstOrNull() ?: unlinkedPlaceholder
     val secondAcc = effectiveAccounts.getOrNull(1) ?: firstAcc
+
+    val isCreatingNew = initialTransaction == null || isRepeatingTemplate
 
     var type by remember(initialTransaction) {
         mutableStateOf(initialTransaction?.type ?: "EXPENSE") // "EXPENSE", "INCOME", "TRANSFER"
@@ -1595,9 +1614,11 @@ fun AddTransactionDialog(
     var privacyScope by remember(initialTransaction) {
         mutableStateOf(initialTransaction?.privacyScope ?: PrivacyScope.FAMILY)
     }
-    var dateDigits by remember(initialTransaction, initialEpochDay) {
+    var dateDigits by remember(initialTransaction, initialEpochDay, isRepeatingTemplate) {
         mutableStateOf(
-            OmniDateMaskUtils.epochDayToDigits(initialTransaction?.dateEpochDay ?: initialEpochDay)
+            OmniDateMaskUtils.epochDayToDigits(
+                if (isRepeatingTemplate) initialEpochDay else (initialTransaction?.dateEpochDay ?: initialEpochDay)
+            )
         )
     }
     var generateCalendarTask by remember(initialTransaction) {
@@ -1605,9 +1626,10 @@ fun AddTransactionDialog(
     }
 
     // Bank account selection
-    var selectedAccountId by remember(initialTransaction, effectiveAccounts) {
+    var selectedAccountId by remember(initialTransaction, presetAccountId, effectiveAccounts) {
         mutableStateOf(
             initialTransaction?.accountId?.takeIf { id -> effectiveAccounts.any { it.id == id } }
+                ?: presetAccountId?.takeIf { id -> effectiveAccounts.any { it.id == id } }
                 ?: firstAcc.id
         )
     }
@@ -1618,15 +1640,31 @@ fun AddTransactionDialog(
         )
     }
 
-    // Income recurrence (Fixa/Recorrente vs Avulsa)
+    // Recurrence (Income OR Expense tagged as "🔁 Despesa recorrente / assinatura")
     var isRecurringIncome by remember(initialTransaction) {
         mutableStateOf(initialTransaction?.isRecurring ?: false)
+    }
+    var isRecurringExpense by remember(initialTransaction) {
+        mutableStateOf(initialTransaction?.type == "EXPENSE" && initialTransaction.isRecurring)
     }
 
     // Credit Card & Installments (Crédito Parcelado separado do Saldo Imediato)
     var isCreditCard by remember(initialTransaction) {
         mutableStateOf(initialTransaction?.isCreditCard ?: false)
     }
+    var paymentMethod by remember(initialTransaction) {
+        mutableStateOf(
+            initialTransaction?.resolvedPaymentMethod ?: if (initialTransaction?.isCreditCard == true) "CREDIT" else "PIX"
+        )
+    }
+    var digitableLine by remember(initialTransaction) {
+        mutableStateOf(initialTransaction?.digitableLine ?: "")
+    }
+    var isFutureBoletoDetected by remember { mutableStateOf(false) }
+    var pendingBatchStatementResult by remember {
+        mutableStateOf<com.example.data.FinanceAiExtractionResult?>(null)
+    }
+
     var installmentCountText by remember(initialTransaction) {
         mutableStateOf((initialTransaction?.installmentCount ?: 1).toString())
     }
@@ -1644,7 +1682,9 @@ fun AddTransactionDialog(
     val currencies = listOf("BRL", "USD", "EUR", "GBP")
     val defaultExpenseCategories = listOf(
         "Alimentação",
+        "Supermercado",
         "Moradia",
+        "Contas Fixas",
         "Farmácia",
         "Exames",
         "Consultas",
@@ -1677,7 +1717,7 @@ fun AddTransactionDialog(
     val convertedBrl = parsedAmount * rate
     val resolvedEpochDay = remember(dateDigits, initialEpochDay) {
         OmniDateMaskUtils.digitsToEpochDayOrNull(dateDigits)
-            ?: (initialTransaction?.dateEpochDay ?: initialEpochDay)
+            ?: (if (isRepeatingTemplate) initialEpochDay else (initialTransaction?.dateEpochDay ?: initialEpochDay))
     }
     val parsedInstallments = (installmentCountText.toIntOrNull() ?: 1).coerceIn(1, 24)
 
@@ -1685,7 +1725,11 @@ fun AddTransactionDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = if (initialTransaction == null) "+ Novo Lançamento" else "Editar Lançamento",
+                text = when {
+                    isRepeatingTemplate -> "🔁 Repetir Lançamento (Hoje)"
+                    initialTransaction == null -> "+ Novo Lançamento"
+                    else -> "Editar Lançamento"
+                },
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
@@ -1697,9 +1741,102 @@ fun AddTransactionDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // 3 Top Tabs/Chips: Despesa | Receita | Transferência
+                if (isCreatingNew) {
+                    FinanceAiImportBar(
+                        label = "🤖 Ler Comprovante Pix, Boleto ou PDF de Fatura (IA)",
+                        compact = false,
+                        onResult = { result ->
+                            if (result.mode == "MULTI_STATEMENT" && result.statementItems.isNotEmpty()) {
+                                pendingBatchStatementResult = result
+                            } else {
+                                val rec = result.singleReceipt
+                                if (rec != null) {
+                                    type = rec.transactionType
+                                    title = rec.title
+                                    if (rec.amountBrl > 0.0) {
+                                        amountText = String.format(Locale.US, "%.2f", rec.amountBrl)
+                                    }
+                                    val targetEpoch = if (rec.isFutureBoleto) rec.dueDateEpochDay else rec.dateEpochDay
+                                    dateDigits = OmniDateMaskUtils.epochDayToDigits(targetEpoch)
+                                    category = rec.suggestedCategory
+                                    digitableLine = rec.digitableLine
+                                    isFutureBoletoDetected = rec.isFutureBoleto || rec.documentKind == "BOLETO"
+                                    if (result.institutionHint.isNotBlank()) {
+                                        effectiveAccounts.firstOrNull {
+                                            it.name.contains(result.institutionHint, ignoreCase = true) ||
+                                                it.institution.contains(result.institutionHint, ignoreCase = true)
+                                        }?.let { matchedAcc ->
+                                            selectedAccountId = matchedAcc.id
+                                        }
+                                    }
+                                    if (!selectedAccount.isCashOrWallet() && rec.isCreditCard) {
+                                        isCreditCard = true
+                                        paymentMethod = "CREDIT"
+                                        installmentCountText = rec.installmentCount.toString()
+                                    } else {
+                                        isCreditCard = false
+                                        paymentMethod = if (selectedAccount.isCashOrWallet()) "CASH" else rec.paymentMethod
+                                    }
+                                    triggerFeedback("Dados extraídos com IA! Revise antes de salvar.")
+                                }
+                            }
+                        }
+                    )
+                }
+
+                if (isFutureBoletoDetected || digitableLine.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFFF59E0B).copy(alpha = 0.14f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "📄 Boleto / Conta Identificada",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFFD97706)
+                            )
+                            OutlinedTextField(
+                                value = digitableLine,
+                                onValueChange = { digitableLine = it },
+                                label = { Text("Linha Digitável / Código de Barras (opcional)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (parsedAmount > 0.0 && title.isNotBlank()) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        onSavePendingBoletoToAgenda(
+                                            title.trim(),
+                                            convertedBrl,
+                                            resolvedEpochDay,
+                                            category,
+                                            digitableLine.trim()
+                                        )
+                                        triggerFeedback("Boleto agendado como Conta Pendente + Alarme na Agenda!")
+                                        onDismiss()
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "📅 Salvar como Conta Pendente + Alarme na Agenda",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                // 4 Top Tabs/Chips: Despesa | Receita | Transferência | Pagar Fatura
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FilterChip(
@@ -1708,11 +1845,10 @@ fun AddTransactionDialog(
                             type = "EXPENSE"
                             if (category !in expenseCategories) category = "Alimentação"
                             if (budgetBucket !in listOf("NEEDS", "WANTS", "SAVINGS")) budgetBucket = "NEEDS"
+                            if (selectedAccount.isCashOrWallet()) isCreditCard = false
                         },
                         label = { Text("Despesa", fontWeight = FontWeight.Bold) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("tx_tab_expense")
+                        modifier = Modifier.testTag("tx_tab_expense")
                     )
                     FilterChip(
                         selected = type == "INCOME",
@@ -1724,9 +1860,7 @@ fun AddTransactionDialog(
                             generateCalendarTask = false
                         },
                         label = { Text("Receita", fontWeight = FontWeight.Bold) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("tx_tab_income")
+                        modifier = Modifier.testTag("tx_tab_income")
                     )
                     FilterChip(
                         selected = type == "TRANSFER",
@@ -1738,14 +1872,31 @@ fun AddTransactionDialog(
                             generateCalendarTask = false
                         },
                         label = { Text("Transferência", fontWeight = FontWeight.Bold) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("tx_tab_transfer")
+                        modifier = Modifier.testTag("tx_tab_transfer")
                     )
+                    if (initialTransaction == null && effectiveAccounts.any { !it.isCashOrWallet() }) {
+                        FilterChip(
+                            selected = type == "PAY_INVOICE",
+                            onClick = {
+                                type = "PAY_INVOICE"
+                                isCreditCard = false
+                                generateCalendarTask = false
+                                val firstCard = effectiveAccounts.firstOrNull { !it.isCashOrWallet() && it.openInvoiceBrl > 0.0 }
+                                    ?: effectiveAccounts.firstOrNull { !it.isCashOrWallet() }
+                                    ?: firstAcc
+                                selectedDestinationAccountId = firstCard.id
+                                if (firstCard.openInvoiceBrl > 0.0) {
+                                    amountText = String.format(Locale.US, "%.2f", firstCard.openInvoiceBrl)
+                                }
+                            },
+                            label = { Text("💳 Pagar Fatura", fontWeight = FontWeight.Bold) },
+                            modifier = Modifier.testTag("tx_tab_pay_invoice")
+                        )
+                    }
                 }
 
-                // Escopo Individual vs Familiar (for Expense and Income)
-                if (type != "TRANSFER") {
+                // Escopo Individual vs Familiar (for Expense and Income) - sem ícone sobreposto pelo círculo de seleção
+                if (type == "EXPENSE" || type == "INCOME") {
                     Text(
                         text = "Escopo do Lançamento",
                         style = MaterialTheme.typography.labelMedium,
@@ -1758,14 +1909,7 @@ fun AddTransactionDialog(
                         FilterChip(
                             selected = privacyScope == PrivacyScope.FAMILY,
                             onClick = { privacyScope = PrivacyScope.FAMILY },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.FamilyRestroom,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = { Text("Familiar") },
+                            label = { Text("👨‍👩‍👧‍👦 Familiar", fontWeight = FontWeight.SemiBold) },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("tx_scope_family_chip")
@@ -1773,14 +1917,7 @@ fun AddTransactionDialog(
                         FilterChip(
                             selected = privacyScope == PrivacyScope.PERSONAL,
                             onClick = { privacyScope = PrivacyScope.PERSONAL },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.Lock,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = { Text("Individual") },
+                            label = { Text("🔒 Individual", fontWeight = FontWeight.SemiBold) },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("tx_scope_personal_chip")
@@ -1865,9 +2002,13 @@ fun AddTransactionDialog(
                 }
 
                 // Bank Account Selector
-                if (type == "TRANSFER") {
+                if (type == "TRANSFER" || type == "PAY_INVOICE") {
                     Text(
-                        text = "Conta de Origem (De onde sai o valor)",
+                        text = if (type == "PAY_INVOICE") {
+                            "Conta Corrente / Carteira Pagadora (De onde sai o pagamento)"
+                        } else {
+                            "Conta de Origem (De onde sai o valor)"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -1886,7 +2027,11 @@ fun AddTransactionDialog(
                     }
 
                     Text(
-                        text = "Conta de Destino (Para onde vai o valor)",
+                        text = if (type == "PAY_INVOICE") {
+                            "Cartão de Crédito cuja Fatura será Paga"
+                        } else {
+                            "Conta de Destino (Para onde vai o valor)"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -1894,11 +2039,26 @@ fun AddTransactionDialog(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        effectiveAccounts.forEach { acc ->
+                        val destCandidates = if (type == "PAY_INVOICE") {
+                            effectiveAccounts.filter { !it.isCashOrWallet() }
+                        } else {
+                            effectiveAccounts
+                        }
+                        destCandidates.forEach { acc ->
                             FilterChip(
                                 selected = selectedDestinationAccountId == acc.id,
-                                onClick = { selectedDestinationAccountId = acc.id },
-                                label = { Text("${acc.emoji} ${acc.name}") },
+                                onClick = {
+                                    selectedDestinationAccountId = acc.id
+                                    if (type == "PAY_INVOICE" && acc.openInvoiceBrl > 0.0) {
+                                        amountText = String.format(Locale.US, "%.2f", acc.openInvoiceBrl)
+                                    }
+                                },
+                                label = {
+                                    val extra = if (type == "PAY_INVOICE" && acc.openInvoiceBrl > 0.0) {
+                                        " (Fatura: ${formatNonBreakingBrl(acc.openInvoiceBrl)})"
+                                    } else ""
+                                    Text("${acc.emoji} ${acc.name}$extra")
+                                },
                                 modifier = Modifier.testTag("tx_dest_acc_${acc.id}")
                             )
                         }
@@ -1910,7 +2070,11 @@ fun AddTransactionDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "⇄ A transferência subtrai de '${selectedAccount.name}' e soma em '${selectedDestinationAccount.name}' sem contabilizar como gasto nem receita nos relatórios mensais.",
+                            text = if (type == "PAY_INVOICE") {
+                                "💳 Debita de '${selectedAccount.name}' e quita (total ou parcialmente) a fatura do cartão '${selectedDestinationAccount.name}', liberando o limite disponível sem duplicar gastos."
+                            } else {
+                                "⇄ A transferência subtrai de '${selectedAccount.name}' e soma em '${selectedDestinationAccount.name}' sem contabilizar como gasto nem receita nos relatórios mensais."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = NeedsBlue,
                             fontWeight = FontWeight.SemiBold,
@@ -1934,7 +2098,12 @@ fun AddTransactionDialog(
                         effectiveAccounts.forEach { acc ->
                             FilterChip(
                                 selected = selectedAccountId == acc.id,
-                                onClick = { selectedAccountId = acc.id },
+                                onClick = {
+                                    selectedAccountId = acc.id
+                                    if (acc.isCashOrWallet()) {
+                                        isCreditCard = false
+                                    }
+                                },
                                 label = { Text("${acc.emoji} ${acc.name}") },
                                 modifier = Modifier.testTag("tx_account_chip_${acc.id}")
                             )
@@ -1983,43 +2152,86 @@ fun AddTransactionDialog(
                     }
                 }
 
-                // EXPENSE Specific Options: À Vista/Débito/Pix vs Crédito Parcelado
+                // EXPENSE Specific Options: À Vista/Débito/Pix vs Crédito Parcelado (Oculto para Dinheiro / Carteira)
                 if (type == "EXPENSE") {
+                    val isSelectedCashWallet = selectedAccount.isCashOrWallet()
+                    if (isSelectedCashWallet && isCreditCard) {
+                        isCreditCard = false
+                        paymentMethod = "CASH"
+                    }
                     Text(
                         text = "Forma de Pagamento",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold
                     )
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        FilterChip(
-                            selected = !isCreditCard,
-                            onClick = { isCreditCard = false },
-                            label = { Text("À Vista / Débito / Pix") },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("tx_payment_debit_chip")
-                        )
-                        FilterChip(
-                            selected = isCreditCard,
-                            onClick = { isCreditCard = true },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.CreditCard,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = { Text("Crédito Parcelado") },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("tx_payment_credit_chip")
-                        )
+                        if (isSelectedCashWallet) {
+                            FilterChip(
+                                selected = true,
+                                onClick = {
+                                    isCreditCard = false
+                                    paymentMethod = "CASH"
+                                },
+                                label = { Text("💵 Dinheiro / Carteira (À Vista)") },
+                                modifier = Modifier.testTag("tx_payment_cash_chip")
+                            )
+                        } else {
+                            FilterChip(
+                                selected = !isCreditCard && paymentMethod == "PIX",
+                                onClick = {
+                                    isCreditCard = false
+                                    paymentMethod = "PIX"
+                                },
+                                label = { Text("⚡ Pix") },
+                                modifier = Modifier.testTag("tx_payment_debit_chip")
+                            )
+                            FilterChip(
+                                selected = !isCreditCard && paymentMethod == "DEBIT",
+                                onClick = {
+                                    isCreditCard = false
+                                    paymentMethod = "DEBIT"
+                                },
+                                label = { Text("💳 Débito") },
+                                modifier = Modifier.testTag("tx_payment_debit_card_chip")
+                            )
+                            FilterChip(
+                                selected = !isCreditCard && paymentMethod == "CASH",
+                                onClick = {
+                                    isCreditCard = false
+                                    paymentMethod = "CASH"
+                                },
+                                label = { Text("💵 Dinheiro") }
+                            )
+                            FilterChip(
+                                selected = isCreditCard,
+                                onClick = {
+                                    isCreditCard = true
+                                    paymentMethod = "CREDIT"
+                                },
+                                label = { Text("💳 Cartão de Crédito / Parcelado") },
+                                modifier = Modifier.testTag("tx_payment_credit_chip")
+                            )
+                        }
                     }
 
-                    if (isCreditCard) {
+                    // Tag opcional "🔁 Despesa recorrente / assinatura"
+                    FilterChip(
+                        selected = isRecurringExpense,
+                        onClick = { isRecurringExpense = !isRecurringExpense },
+                        label = {
+                            Text(
+                                text = "🔁 Despesa recorrente / assinatura (mensal)",
+                                fontWeight = if (isRecurringExpense) FontWeight.Bold else FontWeight.Normal
+                            )
+                        },
+                        modifier = Modifier.testTag("tx_recurring_expense_chip")
+                    )
+
+                    if (isCreditCard && !isSelectedCashWallet) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = WantsAmber.copy(alpha = 0.14f),
@@ -2030,12 +2242,12 @@ fun AddTransactionDialog(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = "💳 Crédito Parcelado (Não desconta do saldo imediato)",
+                                    text = "💳 Compra no Cartão de Crédito (1x à vista na fatura ou parcelado até 24x)",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = WantsAmber
                                 )
-                                if (initialTransaction == null) {
+                                if (isCreatingNew) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2063,7 +2275,7 @@ fun AddTransactionDialog(
                                         }
                                     }
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        listOf(1, 2, 3, 4, 6, 10, 12).forEach { count ->
+                                        listOf(1, 2, 3, 4, 6, 10, 12, 18, 24).forEach { count ->
                                             FilterChip(
                                                 selected = parsedInstallments == count,
                                                 onClick = { installmentCountText = count.toString() },
@@ -2088,15 +2300,17 @@ fun AddTransactionDialog(
                                         )
                                     }
                                 }
-                                val (_, _, purchaseDayOfMonth) = DateCalendarUtils.fromEpochDay(resolvedEpochDay)
-                                val isAfterClosing = purchaseDayOfMonth > selectedAccount.closingDay
-                                Text(
-                                    text = "Limite disponível em ${selectedAccount.name}: ${formatCurrencyBrl(selectedAccount.availableCreditLimitBrl)} (Fecha dia ${selectedAccount.closingDay} • Vence dia ${selectedAccount.dueDay})" +
-                                        if (isAfterClosing) " • Compra após o fechamento: entrará na fatura do próximo mês!" else "",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isAfterClosing) NeedsBlue else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                if (selectedAccount.creditLimitBrl > 0.0) {
+                                    val (_, _, purchaseDayOfMonth) = DateCalendarUtils.fromEpochDay(resolvedEpochDay)
+                                    val isAfterClosing = selectedAccount.closingDay > 0 && purchaseDayOfMonth > selectedAccount.closingDay
+                                    Text(
+                                        text = "Limite disponível em ${selectedAccount.name}: ${formatNonBreakingBrl(selectedAccount.availableCreditLimitBrl)} (Fecha dia ${selectedAccount.closingDay} • Vence dia ${selectedAccount.dueDay})" +
+                                            if (isAfterClosing) " • Compra após o fechamento: entrará na fatura do próximo mês!" else "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isAfterClosing) NeedsBlue else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
@@ -2214,7 +2428,7 @@ fun AddTransactionDialog(
                     }
                 }
 
-                if (type != "TRANSFER") {
+                if (type != "TRANSFER" && type != "PAY_INVOICE") {
                     Text(
                         text = "Moeda (Conversão Automática para BRL)",
                         style = MaterialTheme.typography.labelMedium,
@@ -2251,14 +2465,32 @@ fun AddTransactionDialog(
             }
         },
         confirmButton = {
-            val canSave = parsedAmount > 0.0 && (type == "TRANSFER" || title.isNotBlank())
+            val canSave = parsedAmount > 0.0 && (type == "TRANSFER" || type == "PAY_INVOICE" || title.isNotBlank())
             Button(
                 onClick = {
                     if (canSave) {
+                        if (type == "PAY_INVOICE") {
+                            onPayCreditCardInvoice(selectedDestinationAccount, selectedAccount, parsedAmount)
+                            triggerFeedback("Pagamento de fatura registrado com sucesso!")
+                            onDismiss()
+                            return@Button
+                        }
                         val finalTitle = if (type == "TRANSFER" && title.isBlank()) {
                             "Transferência: ${selectedAccount.name} → ${selectedDestinationAccount.name}"
                         } else {
                             title.trim()
+                        }
+                        val effectiveIsCredit = type == "EXPENSE" && isCreditCard && !selectedAccount.isCashOrWallet()
+                        val effectivePm = when {
+                            type == "TRANSFER" -> "TRANSFER"
+                            selectedAccount.isCashOrWallet() -> "CASH"
+                            effectiveIsCredit -> "CREDIT"
+                            else -> paymentMethod.ifBlank { "PIX" }
+                        }
+                        val effectiveRecurring = when (type) {
+                            "INCOME" -> isRecurringIncome
+                            "EXPENSE" -> isRecurringExpense
+                            else -> false
                         }
                         onSaveTransaction(
                             finalTitle,
@@ -2281,13 +2513,15 @@ fun AddTransactionDialog(
                             selectedAccount.name,
                             if (type == "TRANSFER") selectedDestinationAccount.id else "",
                             if (type == "TRANSFER") selectedDestinationAccount.name else "",
-                            type == "INCOME" && isRecurringIncome,
-                            type == "EXPENSE" && isCreditCard,
-                            if (type == "EXPENSE" && isCreditCard) parsedInstallments else 1,
-                            if (type == "EXPENSE" && isCreditCard) isCreditPaid else true
+                            effectiveRecurring,
+                            effectiveIsCredit,
+                            if (effectiveIsCredit) parsedInstallments else 1,
+                            if (effectiveIsCredit) isCreditPaid else true,
+                            effectivePm,
+                            digitableLine.trim()
                         )
                         triggerFeedback(
-                            if (initialTransaction == null) "Lançamento salvo com sucesso!"
+                            if (isCreatingNew) "Lançamento salvo com sucesso!"
                             else "Lançamento atualizado e saldos recalculados!"
                         )
                         onDismiss()
@@ -2296,7 +2530,13 @@ fun AddTransactionDialog(
                 enabled = canSave,
                 modifier = Modifier.testTag("save_tx_confirm_btn")
             ) {
-                Text(if (initialTransaction == null) "Salvar Lançamento" else "Atualizar")
+                Text(
+                    when {
+                        type == "PAY_INVOICE" -> "Confirmar Pagamento"
+                        isCreatingNew -> "Salvar Lançamento"
+                        else -> "Atualizar"
+                    }
+                )
             }
         },
         dismissButton = {
@@ -2305,6 +2545,22 @@ fun AddTransactionDialog(
             }
         }
     )
+
+    pendingBatchStatementResult?.let { batchResult ->
+        BatchStatementImportReviewDialog(
+            items = batchResult.statementItems,
+            institutionHint = batchResult.institutionHint,
+            bankAccounts = effectiveAccounts,
+            defaultAccountId = selectedAccount.id,
+            existingTransactions = existingTransactions,
+            onDismiss = { pendingBatchStatementResult = null },
+            onConfirmImport = { targetAcc, selectedItems ->
+                onBatchImportStatement(targetAcc, selectedItems)
+                pendingBatchStatementResult = null
+                onDismiss()
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -2319,32 +2575,52 @@ fun BankAccountEditorDialog(
     var initialBalanceText by remember(initialAccount) {
         mutableStateOf(
             if (initialAccount != null) {
-                String.format(Locale.US, "%.2f", initialAccount.initialBalanceBrl)
-            } else "0.00"
+                String.format(Locale.US, "%.2f", initialAccount.initialBalanceBrl).replace('.', ',')
+            } else "0,00"
         )
     }
     var creditLimitText by remember(initialAccount) {
         mutableStateOf(
             if (initialAccount != null) {
-                String.format(Locale.US, "%.2f", initialAccount.creditLimitBrl)
-            } else "5000.00"
+                String.format(Locale.US, "%.2f", initialAccount.creditLimitBrl).replace('.', ',')
+            } else "5000,00"
         )
     }
     var closingDayText by remember(initialAccount) {
-        mutableStateOf((initialAccount?.closingDay ?: 25).toString())
+        mutableStateOf((initialAccount?.closingDay?.takeIf { it > 0 } ?: 25).toString())
     }
     var dueDayText by remember(initialAccount) {
-        mutableStateOf((initialAccount?.dueDay ?: 5).toString())
+        mutableStateOf((initialAccount?.dueDay?.takeIf { it > 0 } ?: 5).toString())
     }
     var emoji by remember(initialAccount) { mutableStateOf(initialAccount?.emoji ?: "🏦") }
     var colorHex by remember(initialAccount) { mutableStateOf(initialAccount?.colorHex ?: 0xFF820AD1L) }
     var privacyScope by remember(initialAccount) { mutableStateOf(initialAccount?.privacyScope ?: PrivacyScope.FAMILY) }
+    var limitAlertThresholdPercent by remember(initialAccount) {
+        mutableIntStateOf((initialAccount?.limitAlertThresholdPercent ?: 80).coerceIn(50, 95))
+    }
+    var closingDueAlarmEnabled by remember(initialAccount) {
+        mutableStateOf(initialAccount?.closingDueAlarmEnabled ?: true)
+    }
+
+    val isCashWallet = remember(institution, name, initialAccount) {
+        initialAccount?.id == "acc_dinheiro" ||
+            institution.equals("Dinheiro / Carteira", ignoreCase = true) ||
+            institution.equals("Carteira", ignoreCase = true) ||
+            name.equals("Dinheiro / Carteira", ignoreCase = true) ||
+            name.equals("Dinheiro", ignoreCase = true) ||
+            name.equals("Carteira", ignoreCase = true)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = if (initialAccount == null) "Nova Conta & Cartão de Crédito" else "Editar Conta & Cartão (${initialAccount.name})",
+                text = when {
+                    initialAccount == null && isCashWallet -> "Nova Carteira em Dinheiro"
+                    initialAccount == null -> "Nova Conta & Cartão"
+                    isCashWallet -> "Editar Carteira (${initialAccount.name})"
+                    else -> "Editar Conta & Cartão (${initialAccount.name})"
+                },
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
@@ -2384,59 +2660,107 @@ fun BankAccountEditorDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Nome da Conta (Ex: Nubank Casal, Itaú, PicPay)") },
+                    label = {
+                        Text(
+                            if (isCashWallet) "Nome da Carteira (Ex: Dinheiro / Carteira)"
+                            else "Nome da Conta (Ex: Nubank Casal, Itaú, PicPay)"
+                        )
+                    },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("bank_account_name_input")
                 )
 
-                OutlinedTextField(
+                SignedCurrencyAmountField(
                     value = initialBalanceText,
                     onValueChange = { initialBalanceText = it },
-                    label = { Text("Saldo Inicial da Conta Corrente (R$)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    label = if (isCashWallet) "Saldo em Dinheiro (R$)" else "Saldo Inicial da Conta Corrente (R$)",
+                    allowNegative = true,
+                    supportingText = "Aceita saldo negativo (toque em '+/-' para alternar o sinal).",
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("bank_account_initial_balance_input")
                 )
 
-                OutlinedTextField(
-                    value = creditLimitText,
-                    onValueChange = { creditLimitText = it },
-                    label = { Text("💳 Limite de Crédito do Cartão (R$)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("bank_account_credit_limit_input")
-                )
+                if (!isCashWallet) {
+                    SignedCurrencyAmountField(
+                        value = creditLimitText,
+                        onValueChange = { creditLimitText = it },
+                        label = "💳 Limite de Crédito do Cartão (R$)",
+                        allowNegative = false,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("bank_account_credit_limit_input")
+                    )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = closingDayText,
-                        onValueChange = { closingDayText = it.filter { ch -> ch.isDigit() }.take(2) },
-                        label = { Text("Dia Fechamento (1-28)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("bank_account_closing_day_input")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = closingDayText,
+                            onValueChange = { closingDayText = it.filter { ch -> ch.isDigit() }.take(2) },
+                            label = { Text("Dia Fechamento (1-31)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("bank_account_closing_day_input")
+                        )
+                        OutlinedTextField(
+                            value = dueDayText,
+                            onValueChange = { dueDayText = it.filter { ch -> ch.isDigit() }.take(2) },
+                            label = { Text("Dia Vencimento (1-31)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("bank_account_due_day_input")
+                        )
+                    }
+
+                    Text(
+                        text = "⚠️ Alerta Visual de Uso do Limite:",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
                     )
-                    OutlinedTextField(
-                        value = dueDayText,
-                        onValueChange = { dueDayText = it.filter { ch -> ch.isDigit() }.take(2) },
-                        label = { Text("Dia Vencimento (1-28)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("bank_account_due_day_input")
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(70, 80, 90).forEach { pct ->
+                            FilterChip(
+                                selected = limitAlertThresholdPercent == pct,
+                                onClick = { limitAlertThresholdPercent = pct },
+                                label = { Text("Avisar em $pct%") },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "⏰ Lembrete no Fechamento e Vencimento",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Notifica às 09:00 nos dias de fechamento e vencimento da fatura",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = closingDueAlarmEnabled,
+                            onCheckedChange = { closingDueAlarmEnabled = it }
+                        )
+                    }
                 }
 
                 Text(
@@ -2451,13 +2775,13 @@ fun BankAccountEditorDialog(
                     FilterChip(
                         selected = privacyScope == PrivacyScope.FAMILY,
                         onClick = { privacyScope = PrivacyScope.FAMILY },
-                        label = { Text("Familiar") },
+                        label = { Text("👨‍👩‍👧‍👦 Familiar") },
                         modifier = Modifier.weight(1f)
                     )
                     FilterChip(
                         selected = privacyScope == PrivacyScope.PERSONAL,
                         onClick = { privacyScope = PrivacyScope.PERSONAL },
-                        label = { Text("Individual") },
+                        label = { Text("🔒 Individual") },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -2467,10 +2791,10 @@ fun BankAccountEditorDialog(
             Button(
                 onClick = {
                     val cleanName = name.trim().ifBlank { institution }
-                    val initBal = initialBalanceText.replace(",", ".").toDoubleOrNull() ?: 0.0
-                    val credLim = (creditLimitText.replace(",", ".").toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
-                    val closeDay = if (credLim > 0.0) (closingDayText.toIntOrNull() ?: 25).coerceIn(1, 28) else 0
-                    val dueDay = if (credLim > 0.0) (dueDayText.toIntOrNull() ?: 5).coerceIn(1, 28) else 0
+                    val initBal = parseSignedBrlInput(initialBalanceText) ?: 0.0
+                    val credLim = if (isCashWallet) 0.0 else (parseSignedBrlInput(creditLimitText) ?: 0.0).coerceAtLeast(0.0)
+                    val closeDay = if (!isCashWallet && credLim > 0.0) (closingDayText.toIntOrNull() ?: 25).coerceIn(1, 31) else 0
+                    val dueDay = if (!isCashWallet && credLim > 0.0) (dueDayText.toIntOrNull() ?: 5).coerceIn(1, 31) else 0
                     onSave(
                         BankAccount(
                             id = initialAccount?.id ?: "acc_${UUID.randomUUID().toString().take(8)}",
@@ -2479,11 +2803,14 @@ fun BankAccountEditorDialog(
                             initialBalanceBrl = initBal,
                             currentBalanceBrl = initBal,
                             colorHex = colorHex,
+                            iconEmoji = emoji,
                             emoji = emoji,
                             privacyScope = privacyScope,
                             creditLimitBrl = credLim,
                             closingDay = closeDay,
-                            dueDay = dueDay
+                            dueDay = dueDay,
+                            limitAlertThresholdPercent = limitAlertThresholdPercent,
+                            closingDueAlarmEnabled = if (isCashWallet) false else closingDueAlarmEnabled
                         ).sanitized()
                     )
                 },
@@ -2666,7 +2993,7 @@ fun FullStatementDialog(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AddSubscriptionDialog(
+fun AddSubscriptionDialog(
     initialSubscription: SubscriptionBill? = null,
     currencyRates: CurrencyRatesState,
     onDismiss: () -> Unit,

@@ -1,101 +1,38 @@
 package com.example.ui
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.AccountBalance
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Autorenew
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CreditCard
-import androidx.compose.material.icons.filled.CurrencyExchange
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.FamilyRestroom
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.PieChart
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.ReceiptLong
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Savings
-import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.TrendingDown
-import androidx.compose.material.icons.filled.TrendingUp
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.R
-import com.example.data.BankAccount
-import com.example.data.BankAccountCatalog
-import com.example.data.CurrencyRatesState
-import com.example.data.DateCalendarUtils
-import com.example.data.FinanceTransaction
-import com.example.data.Household
-import com.example.data.PrivacyScope
-import com.example.data.SavingsGoal
-import com.example.data.SubscriptionBill
-import com.example.data.TaskItem
-import com.example.data.formatCurrencyBrl
-import com.example.ui.theme.ExpenseCoral
-import com.example.ui.theme.IncomeEmerald
-import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.LocalOrganicCardRadius
-import com.example.ui.theme.NeedsBlue
-import com.example.ui.theme.SavingsGold
-import com.example.ui.theme.WantsAmber
+import com.example.data.*
 import java.util.Locale
+import kotlin.math.roundToInt
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
     selectedYearMonth: String,
@@ -103,587 +40,592 @@ fun DashboardScreen(
     transactions: List<FinanceTransaction>,
     subscriptions: List<SubscriptionBill>,
     savingsGoals: List<SavingsGoal>,
+    loans: List<LoanRecord> = emptyList(),
     currencyRates: CurrencyRatesState,
+    currentUserId: String = "",
+    onToggleHideValues: () -> Unit = {},
     onShiftMonth: (Int) -> Unit,
     onRefreshRates: () -> Unit,
-    onOpenNewTransactionDialog: () -> Unit,
+    onOpenNewTransactionDialog: () -> Unit = {},
+    onAutoPostRecurringBills: () -> Unit = {},
+    onOpenFinanceSubSection: (Int) -> Unit = {},
+    onUpdateBudgetPlan: (Double, Int, Int, Int) -> Unit = { _, _, _, _ -> },
+    onSaveBankAccount: (BankAccount) -> Unit = {},
+    onDeleteBankAccount: (String, String) -> Unit = { _, _ -> },
+    onSelectBankForDetail: (BankAccount) -> Unit = {},
     onEditTransaction: (FinanceTransaction) -> Unit = {},
+    onRepeatTransaction: (FinanceTransaction) -> Unit = {},
     onDeleteTransaction: (String) -> Unit = {},
     onSetCreditTransactionPaid: (FinanceTransaction, Boolean, String, String) -> Unit = { _, _, _, _ -> },
     onPayAllCreditForMonth: (String, String, String) -> Unit = { _, _, _ -> },
-    onSaveBankAccount: (BankAccount) -> Unit = {},
-    onDeleteBankAccount: (String, String) -> Unit = { _, _ -> },
-    onAutoPostRecurringBills: () -> Unit,
-    onOpenFinanceSubSection: (Int) -> Unit
+    onPayCreditCardInvoice: (String, String, String, String, String, Double) -> Unit = { _, _, _, _, _, _ -> }
 ) {
-    val cardRadius = LocalOrganicCardRadius.current
     val hideValues = com.example.ui.theme.LocalFinancePrivacyHideValues.current
-    val triggerFeedback = rememberOmniFeedback()
-
-    // Escopo Individual vs Familiar vs Tudo
-    var scopeFilter by remember { mutableStateOf("ALL") } // "ALL", PrivacyScope.FAMILY, PrivacyScope.PERSONAL
-
-    // Dialog states for Bank Account Editor, Delete Confirmations, and Quick Statement Modal
+    var showBudgetEditor by remember { mutableStateOf(false) }
+    var showBankAccountModal by remember { mutableStateOf(false) }
     var editingBankAccount by remember { mutableStateOf<BankAccount?>(null) }
-    var showBankAccountDialog by remember { mutableStateOf(false) }
-    var deletingBankAccount by remember { mutableStateOf<BankAccount?>(null) }
-    var deletingTransaction by remember { mutableStateOf<FinanceTransaction?>(null) }
-    var showFullStatementModal by remember { mutableStateOf(false) }
+    var showFreeBalanceBreakdownModal by remember { mutableStateOf(false) }
+    var showMonthlyExportDialog by remember { mutableStateOf(false) }
+    var payingInvoiceCardAccount by remember { mutableStateOf<BankAccount?>(null) }
 
-    // Live recalculated balances across all registered bank accounts
-    val allCalculatedAccounts = remember(household.bankAccounts, transactions) {
-        BankAccountCatalog.calculateCurrentBalances(household.bankAccounts, transactions)
-    }
-    val visibleAccounts = remember(allCalculatedAccounts, scopeFilter) {
-        when (scopeFilter) {
-            PrivacyScope.FAMILY -> allCalculatedAccounts.filter { it.privacyScope != PrivacyScope.PERSONAL }
-            PrivacyScope.PERSONAL -> allCalculatedAccounts.filter { it.privacyScope == PrivacyScope.PERSONAL }
-            else -> allCalculatedAccounts
-        }
-    }
-    val totalAccountsBalanceBrl = remember(visibleAccounts) {
-        visibleAccounts.sumOf { it.currentBalanceBrl }
-    }
+    // Filtro de Escopo: ALL (Tudo), FAMILY (Familiar), PERSONAL (Individual)
+    var selectedFinanceScopeFilter by remember { mutableStateOf("ALL") }
+    var selectedStatementTypeFilter by remember { mutableStateOf("ALL") } // ALL, INCOME, PIX, DEBIT, CASH, CREDIT, TRANSFER
+    var selectedStatementAccountFilter by remember { mutableStateOf("ALL") }
 
-    val allMonthTransactions = remember(transactions, selectedYearMonth) {
-        transactions.filter { it.yearMonth == selectedYearMonth }
-    }
-    val monthTransactions = remember(allMonthTransactions, scopeFilter) {
-        when (scopeFilter) {
-            PrivacyScope.FAMILY -> allMonthTransactions.filter { it.privacyScope != PrivacyScope.PERSONAL }
-            PrivacyScope.PERSONAL -> allMonthTransactions.filter { it.privacyScope == PrivacyScope.PERSONAL }
-            else -> allMonthTransactions
+    val filteredAllTransactions = remember(transactions, selectedFinanceScopeFilter, currentUserId) {
+        transactions.filter { tx ->
+            when (selectedFinanceScopeFilter) {
+                PrivacyScope.FAMILY -> tx.privacyScope != PrivacyScope.PERSONAL
+                PrivacyScope.PERSONAL -> tx.privacyScope == PrivacyScope.PERSONAL &&
+                    (tx.userId == currentUserId || tx.responsibleMemberId == currentUserId || currentUserId.isBlank())
+                else -> true
+            }
         }
     }
 
-    // Logged incomes in the month + base monthly income (if viewing ALL or FAMILY)
-    val loggedIncomeBrl = remember(monthTransactions) {
-        monthTransactions.filter { it.type == "INCOME" }.sumOf { it.amountBrl }
+    val monthTx = remember(filteredAllTransactions, selectedYearMonth) {
+        filteredAllTransactions.filter { it.yearMonth == selectedYearMonth }
     }
-    val baseIncomeBrl = if (scopeFilter == PrivacyScope.PERSONAL) 0.0 else household.monthlyIncomeBrl
-    val effectiveIncomeBrl = remember(baseIncomeBrl, loggedIncomeBrl) {
-        if (baseIncomeBrl > 0.0 && loggedIncomeBrl > 0.0) {
-            baseIncomeBrl + loggedIncomeBrl
-        } else {
-            maxOf(baseIncomeBrl, loggedIncomeBrl)
+
+    val bankAccountsWithBalance = remember(household.bankAccounts, filteredAllTransactions, selectedYearMonth, selectedFinanceScopeFilter) {
+        val scopedAccounts = household.bankAccounts.filter { acc ->
+            when (selectedFinanceScopeFilter) {
+                PrivacyScope.FAMILY -> acc.privacyScope != PrivacyScope.PERSONAL
+                PrivacyScope.PERSONAL -> acc.privacyScope == PrivacyScope.PERSONAL
+                else -> true
+            }
+        }.ifEmpty { household.bankAccounts }
+        BankAccountCatalog.calculateCurrentBalances(scopedAccounts, filteredAllTransactions, selectedYearMonth)
+    }
+
+    // Saldo Total Consolidado em Contas Correntes e Carteiras
+    val totalBankBalanceBrl = remember(bankAccountsWithBalance) {
+        bankAccountsWithBalance.sumOf { it.currentBalanceBrl }
+    }
+
+    // Limites e Faturas Consolidados (excluindo Dinheiro / Carteira)
+    val creditCapableAccounts = remember(bankAccountsWithBalance) {
+        bankAccountsWithBalance.filter { !it.isCashOrWallet() }
+    }
+    val totalOpenCreditMonthBrl = remember(creditCapableAccounts) {
+        creditCapableAccounts.sumOf { it.openInvoiceBrl }
+    }
+    val totalFutureCreditConsolidatedBrl = remember(creditCapableAccounts, filteredAllTransactions, selectedYearMonth) {
+        creditCapableAccounts.sumOf { acc ->
+            BankAccountCatalog.totalFutureInvoicesBrl(acc.id, selectedYearMonth, filteredAllTransactions)
         }
     }
-
-    // Cash/Debit/Pix expenses + paid credit installments
-    val immediateAndPaidExpensesBrl = remember(monthTransactions) {
-        monthTransactions.filter {
-            it.type == "EXPENSE" && (!it.isCreditCard || it.isPaid)
-        }.sumOf { it.amountBrl }
+    val totalCreditLimitBrl = remember(creditCapableAccounts) {
+        creditCapableAccounts.sumOf { it.creditLimitBrl.coerceAtLeast(0.0) }
+    }
+    val totalAvailableCreditLimitBrl = remember(creditCapableAccounts) {
+        creditCapableAccounts.sumOf { it.availableCreditLimitBrl }
     }
 
-    // Credit card installments for the month (Fatura / Crédito do Mês)
-    val monthCreditInstallments = remember(monthTransactions) {
-        monthTransactions.filter { it.type == "EXPENSE" && it.isCreditCard }
+    // Receitas e Saídas reais do mês (Renda Base 60/20/20 NUNCA entra aqui!)
+    val loggedIncomeBrl = remember(monthTx) {
+        monthTx.filter { it.type == "INCOME" }.sumOf { it.amountBrl }
     }
-    val openCreditInvoiceBrl = remember(monthCreditInstallments) {
-        monthCreditInstallments.filter { !it.isPaid }.sumOf { it.amountBrl }
+    val immediateAndPaidExpensesBrl = remember(monthTx) {
+        monthTx.filter { it.type == "EXPENSE" && it.budgetBucket != "TRANSFER" && (!it.isCreditCard || it.isPaid) }
+            .sumOf { it.amountBrl }
     }
-    val paidCreditInvoiceBrl = remember(monthCreditInstallments) {
-        monthCreditInstallments.filter { it.isPaid }.sumOf { it.amountBrl }
+    val totalExpensesBrl = remember(monthTx) {
+        monthTx.filter { it.type == "EXPENSE" && it.budgetBucket != "TRANSFER" }.sumOf { it.amountBrl }
     }
-    val totalMonthExpensesBrl = immediateAndPaidExpensesBrl + openCreditInvoiceBrl
-    val netMonthResultBrl = effectiveIncomeBrl - immediateAndPaidExpensesBrl
+    val monthlyNetBalanceBrl = loggedIncomeBrl - immediateAndPaidExpensesBrl
 
-    val needsSpent = remember(monthTransactions) {
-        monthTransactions.filter { it.type == "EXPENSE" && it.budgetBucket == "NEEDS" }.sumOf { it.amountBrl }
+    val previousYearMonth = remember(selectedYearMonth) {
+        DateCalendarUtils.shiftYearMonth(selectedYearMonth, -1)
     }
-    val wantsSpent = remember(monthTransactions) {
-        monthTransactions.filter { it.type == "EXPENSE" && it.budgetBucket == "WANTS" }.sumOf { it.amountBrl }
-    }
-    val savingsSpent = remember(monthTransactions) {
-        monthTransactions.filter { it.type == "EXPENSE" && it.budgetBucket == "SAVINGS" }.sumOf { it.amountBrl }
+    val previousMonthExpensesBrl = remember(filteredAllTransactions, previousYearMonth) {
+        filteredAllTransactions
+            .filter { it.yearMonth == previousYearMonth && it.type == "EXPENSE" && it.budgetBucket != "TRANSFER" }
+            .sumOf { it.amountBrl }
     }
 
-    val safeBudgetBase = effectiveIncomeBrl.coerceAtLeast(0.0)
-    val needsLimit = safeBudgetBase * (household.needsPercentage / 100.0)
-    val wantsLimit = safeBudgetBase * (household.wantsPercentage / 100.0)
-    val savingsTarget = safeBudgetBase * (household.savingsPercentage / 100.0)
+    val sixMonthProjections = remember(selectedYearMonth, filteredAllTransactions, subscriptions, loans) {
+        BankAccountCatalog.buildSixMonthProjection(
+            baseYearMonth = selectedYearMonth,
+            transactions = filteredAllTransactions,
+            subscriptions = subscriptions,
+            loans = loans
+        )
+    }
 
-    val pendingSubscriptions = remember(subscriptions, selectedYearMonth, scopeFilter) {
-        subscriptions.filter {
-            it.active && it.lastPostedYearMonth != selectedYearMonth &&
-                (scopeFilter == "ALL" || it.privacyScope == scopeFilter)
+    // Contas Fixas Pendentes do Mês
+    val pendingSubscriptionsBrl = remember(subscriptions, selectedYearMonth, selectedFinanceScopeFilter) {
+        subscriptions
+            .filter { sub ->
+                sub.active && sub.lastPostedYearMonth != selectedYearMonth &&
+                    when (selectedFinanceScopeFilter) {
+                        PrivacyScope.FAMILY -> sub.privacyScope != PrivacyScope.PERSONAL
+                        PrivacyScope.PERSONAL -> sub.privacyScope == PrivacyScope.PERSONAL
+                        else -> true
+                    }
+            }
+            .sumOf { it.amountBrl }
+    }
+
+    // Parcelas de Empréstimos "A Pagar" pendentes no mês selecionado
+    val pendingLoansMonthBrl = remember(loans, selectedYearMonth, selectedFinanceScopeFilter) {
+        loans
+            .filter { loan ->
+                loan.type == "A_PAGAR" && !loan.isSettled &&
+                    when (selectedFinanceScopeFilter) {
+                        PrivacyScope.FAMILY -> loan.privacyScope != PrivacyScope.PERSONAL
+                        PrivacyScope.PERSONAL -> loan.privacyScope == PrivacyScope.PERSONAL
+                        else -> true
+                    }
+            }
+            .sumOf { it.dueAmountForYearMonth(selectedYearMonth) }
+    }
+
+    // Saldo Livre Real do Mês = Saldo Total em Contas - Faturas de Cartão em Aberto do Mês - Contas Fixas Pendentes do Mês - Parcelas de Empréstimos A Pagar do Mês
+    val realFreeMonthlyBalanceBrl = remember(
+        totalBankBalanceBrl,
+        totalOpenCreditMonthBrl,
+        pendingSubscriptionsBrl,
+        pendingLoansMonthBrl
+    ) {
+        totalBankBalanceBrl - totalOpenCreditMonthBrl - pendingSubscriptionsBrl - pendingLoansMonthBrl
+    }
+
+    // Renda Base EXCLUSIVA para o Plano 60/20/20
+    val baseIncomeFor602020 = household.monthlyIncomeBrl.coerceAtLeast(0.0)
+    val needsSpent = remember(monthTx) {
+        monthTx.filter { it.type == "EXPENSE" && it.budgetBucket == "NEEDS" }.sumOf { it.amountBrl }
+    }
+    val wantsSpent = remember(monthTx) {
+        monthTx.filter { it.type == "EXPENSE" && it.budgetBucket == "WANTS" }.sumOf { it.amountBrl }
+    }
+    val savingsSpent = remember(monthTx) {
+        monthTx.filter { it.type == "EXPENSE" && it.budgetBucket == "SAVINGS" }.sumOf { it.amountBrl }
+    }
+
+    val needsTarget = baseIncomeFor602020 * (household.needsPercentage / 100.0)
+    val wantsTarget = baseIncomeFor602020 * (household.wantsPercentage / 100.0)
+    val savingsTarget = baseIncomeFor602020 * (household.savingsPercentage / 100.0)
+
+    // Extrato filtrado na própria aba Resumo
+    val filteredStatementTransactions = remember(
+        monthTx,
+        selectedStatementTypeFilter,
+        selectedStatementAccountFilter
+    ) {
+        monthTx
+            .filter { tx ->
+                val pm = tx.resolvedPaymentMethod
+                when (selectedStatementTypeFilter) {
+                    "INCOME" -> tx.type == "INCOME"
+                    "EXPENSE" -> tx.type == "EXPENSE" && !tx.isCreditCard && tx.budgetBucket != "TRANSFER"
+                    "PIX" -> pm == "PIX"
+                    "DEBIT" -> pm == "DEBIT"
+                    "CASH" -> pm == "CASH"
+                    "CREDIT" -> tx.isCreditCard || pm == "CREDIT"
+                    "TRANSFER" -> tx.type == "TRANSFER" || tx.budgetBucket == "TRANSFER" || pm == "TRANSFER"
+                    else -> true
+                }
+            }
+            .filter { tx ->
+                selectedStatementAccountFilter == "ALL" ||
+                    tx.accountId == selectedStatementAccountFilter ||
+                    tx.destinationAccountId == selectedStatementAccountFilter
+            }
+            .sortedByDescending { it.dateEpochDay }
+    }
+
+    if (showMonthlyExportDialog) {
+        val parsedYm = try {
+            java.time.YearMonth.parse(selectedYearMonth)
+        } catch (_: Exception) {
+            java.time.YearMonth.now()
         }
+        MonthlyExportDialog(
+            yearMonth = parsedYm,
+            household = household,
+            transactions = filteredAllTransactions,
+            subscriptions = subscriptions,
+            savingsGoals = savingsGoals,
+            loans = loans,
+            onDismiss = { showMonthlyExportDialog = false }
+        )
+    }
+
+    if (showBudgetEditor) {
+        BudgetPlanEditorDialog(
+            currentIncomeBrl = household.monthlyIncomeBrl,
+            currentNeeds = household.needsPercentage.toInt(),
+            currentWants = household.wantsPercentage.toInt(),
+            currentSavings = household.savingsPercentage.toInt(),
+            onDismiss = { showBudgetEditor = false },
+            onSave = { inc, n, w, s ->
+                onUpdateBudgetPlan(inc, n, w, s)
+                showBudgetEditor = false
+            }
+        )
+    }
+
+    if (showBankAccountModal) {
+        BankAccountEditorDialog(
+            initialAccount = editingBankAccount,
+            onDismiss = {
+                showBankAccountModal = false
+                editingBankAccount = null
+            },
+            onSave = { acc ->
+                onSaveBankAccount(acc)
+                showBankAccountModal = false
+                editingBankAccount = null
+            }
+        )
+    }
+
+    payingInvoiceCardAccount?.let { cardAcc ->
+        val totalOpenAllMonths = filteredAllTransactions
+            .filter { it.accountId == cardAcc.id && it.type == "EXPENSE" && it.isCreditCard && !it.isPaid }
+            .sumOf { it.amountBrl }
+        PayCreditInvoiceDialog(
+            selectedYearMonth = selectedYearMonth,
+            cardAccount = cardAcc,
+            allAccounts = bankAccountsWithBalance,
+            openCurrentMonthBrl = cardAcc.openInvoiceBrl,
+            totalOpenAllMonthsBrl = totalOpenAllMonths,
+            onDismiss = { payingInvoiceCardAccount = null },
+            onConfirmPayInvoice = { card, payingAcc, amount ->
+                onPayCreditCardInvoice(
+                    selectedYearMonth,
+                    card.id,
+                    card.name,
+                    payingAcc.id,
+                    payingAcc.name,
+                    amount
+                )
+            }
+        )
+    }
+
+    if (showFreeBalanceBreakdownModal) {
+        AlertDialog(
+            onDismissRequest = { showFreeBalanceBreakdownModal = false },
+            title = {
+                Text(
+                    text = "💡 Detalhamento • Saldo Livre Real do Mês",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Mostra quanto realmente sobra livre em caixa após descontar todos os compromissos financeiros pendentes de ${DateCalendarUtils.formatYearMonthDisplay(selectedYearMonth)}:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BreakdownLineItem(
+                                label = "(+) Saldo Total em Contas",
+                                amountText = formatNonBreakingBrl(totalBankBalanceBrl, hideValues),
+                                color = if (totalBankBalanceBrl >= 0.0) Color(0xFF0E7C5B) else MaterialTheme.colorScheme.error
+                            )
+                            BreakdownLineItem(
+                                label = "(-) Faturas de Cartão em Aberto do Mês",
+                                amountText = formatNonBreakingBrl(totalOpenCreditMonthBrl, hideValues),
+                                color = Color(0xFFD97706)
+                            )
+                            BreakdownLineItem(
+                                label = "(-) Contas Fixas Pendentes do Mês",
+                                amountText = formatNonBreakingBrl(pendingSubscriptionsBrl, hideValues),
+                                color = Color(0xFFDC2626)
+                            )
+                            BreakdownLineItem(
+                                label = "(-) Parcelas de Empréstimos \"A Pagar\" do Mês",
+                                amountText = formatNonBreakingBrl(pendingLoansMonthBrl, hideValues),
+                                color = Color(0xFF7C3AED)
+                            )
+                            HorizontalDivider()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "(=) Saldo Livre Real do Mês",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = formatNonBreakingBrl(realFreeMonthlyBalanceBrl, hideValues),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (realFreeMonthlyBalanceBrl >= 0.0) Color(0xFF0E7C5B) else MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "Nota: A Renda Base do Plano 60/20/20 (${formatNonBreakingBrl(baseIncomeFor602020, hideValues)}) é usada exclusivamente para planejamento e nunca é somada ao seu Saldo em Contas.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showFreeBalanceBreakdownModal = false }) {
+                    Text("Fechar")
+                }
+            }
+        )
     }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .testTag("dashboard_list"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .testTag("dashboard_lazy_column"),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Month Selector & Financial Scope Toggle (Tudo / Familiar / Individual)
+        // 1. Seletor de Mês + Filtro de Escopo Simétrico (Tudo | Familiar | Individual)
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                MonthSelectorBar(
+                    selectedYearMonth = selectedYearMonth,
+                    onPrevious = { onShiftMonth(-1) },
+                    onNext = { onShiftMonth(1) }
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Finanças • ${household.name}",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = "Contas bancárias, extrato fácil, crédito parcelado e metas",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surfaceVariant
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                        ) {
-                            IconButton(
-                                onClick = { onShiftMonth(-1) },
-                                modifier = Modifier.testTag("finance_prev_month_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                    contentDescription = "Mês anterior"
-                                )
-                            }
-                            Text(
-                                text = DateCalendarUtils.formatYearMonthDisplay(selectedYearMonth),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            )
-                            IconButton(
-                                onClick = { onShiftMonth(1) },
-                                modifier = Modifier.testTag("finance_next_month_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                    contentDescription = "Próximo mês"
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Escopo Individual vs Familiar filter bar
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = scopeFilter == "ALL",
-                        onClick = { scopeFilter = "ALL" },
-                        label = { Text("Tudo (Família + Meu)", fontWeight = FontWeight.Bold) },
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier.testTag("dashboard_scope_all")
-                    )
-                    FilterChip(
-                        selected = scopeFilter == PrivacyScope.FAMILY,
-                        onClick = { scopeFilter = PrivacyScope.FAMILY },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.FamilyRestroom,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        label = { Text("Familiar") },
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier.testTag("dashboard_scope_family")
-                    )
-                    FilterChip(
-                        selected = scopeFilter == PrivacyScope.PERSONAL,
-                        onClick = { scopeFilter = PrivacyScope.PERSONAL },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.Lock,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        label = { Text("Individual") },
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier.testTag("dashboard_scope_personal")
-                    )
-                }
-            }
-        }
-
-        // 2. Hero Wealth & Total Bank Accounts Balance Banner + Quick Extrato Button
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(cardRadius),
-                elevation = CardDefaults.cardElevation(defaultElevation = 5.dp)
-            ) {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_hero_wealth_1795185246551),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(242.dp)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(242.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.76f),
-                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
-                                    )
-                                )
-                            )
-                            .padding(20.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                        listOf(
+                            "ALL" to "Tudo",
+                            PrivacyScope.FAMILY to "Familiar",
+                            PrivacyScope.PERSONAL to "Individual"
+                        ).forEach { (scopeKey, label) ->
+                            FilterChip(
+                                selected = selectedFinanceScopeFilter == scopeKey,
+                                onClick = { selectedFinanceScopeFilter = scopeKey },
+                                label = {
                                     Text(
-                                        text = when (scopeFilter) {
-                                            PrivacyScope.PERSONAL -> "SALDO TOTAL INDIVIDUAL (CONTAS)"
-                                            PrivacyScope.FAMILY -> "SALDO TOTAL FAMILIAR (CONTAS)"
-                                            else -> "SALDO TOTAL EM CONTAS (BRL)"
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = formatCurrencyBrl(totalAccountsBalanceBrl, hideValues),
-                                        style = MaterialTheme.typography.displaySmall,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (totalAccountsBalanceBrl >= 0) MaterialTheme.colorScheme.onSurface else ExpenseCoral
-                                    )
-                                    Text(
-                                        text = "Balanço do mês (Receitas - Débito/Pix): ${formatCurrencyBrl(netMonthResultBrl, hideValues)}",
+                                        text = label,
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        fontWeight = if (selectedFinanceScopeFilter == scopeKey) FontWeight.Bold else FontWeight.Medium
                                     )
                                 }
-
-                                FilledTonalButton(
-                                    onClick = { showFullStatementModal = true },
-                                    shape = RoundedCornerShape(50),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    modifier = Modifier.testTag("dashboard_open_extrato_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.ReceiptLong,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Ver Extrato", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                SummaryMetricPill(
-                                    modifier = Modifier.weight(1f),
-                                    label = "Renda Base / Receitas",
-                                    amount = formatCurrencyBrl(effectiveIncomeBrl, hideValues),
-                                    icon = Icons.Default.TrendingUp,
-                                    tint = IncomeEmerald
-                                )
-                                SummaryMetricPill(
-                                    modifier = Modifier.weight(1f),
-                                    label = "Saídas à Vista / Pagas",
-                                    amount = formatCurrencyBrl(immediateAndPaidExpensesBrl, hideValues),
-                                    icon = Icons.Default.TrendingDown,
-                                    tint = ExpenseCoral
-                                )
-                            }
+                            )
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = { showMonthlyExportDialog = true },
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.testTag("export_month_pdf_csv_btn")
+                    ) {
+                        Text(
+                            text = "📄 Exportar Mês (PDF / CSV)",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
         }
 
-        // 3. Primary Actions: "+ Novo Lançamento" (Despesa, Receita, Transferência) & "Ver Extrato Completo"
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = onOpenNewTransactionDialog,
-                    modifier = Modifier
-                        .weight(1.1f)
-                        .height(50.dp)
-                        .testTag("finance_overview_add_expense_btn"),
-                    shape = RoundedCornerShape(50)
-                ) {
-                    Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("+ Novo Lançamento", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
-                }
-                FilledTonalButton(
-                    onClick = { onOpenFinanceSubSection(1) },
-                    modifier = Modifier
-                        .weight(0.9f)
-                        .height(50.dp)
-                        .testTag("finance_overview_statement_btn"),
-                    shape = RoundedCornerShape(50)
-                ) {
-                    Icon(imageVector = Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Extrato & Contas", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        // 4. Contas Bancárias / Carteiras (Nubank, Itaú, PicPay, Dinheiro, etc.)
+        // 2. Card Limpo "Saldo Total em Contas" + Visão Total Consolidada
         item {
             Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("dashboard_bank_accounts_card"),
-                shape = RoundedCornerShape(cardRadius),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                                    MaterialTheme.colorScheme.surface
+                                )
+                            )
+                        )
                         .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.Top
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(
-                                imageVector = Icons.Default.AccountBalance,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "SALDO TOTAL EM CONTAS • ${DateCalendarUtils.formatYearMonthDisplay(selectedYearMonth).uppercase()}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = formatNonBreakingBrl(totalBankBalanceBrl, hideValues),
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (totalBankBalanceBrl >= 0.0) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                }
+                            )
+                            Text(
+                                text = "Balanço do mês (Receitas - Saídas à Vista): ${formatNonBreakingBrl(monthlyNetBalanceBrl, hideValues)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (previousMonthExpensesBrl > 0.0) {
+                                val diffPct = ((totalExpensesBrl - previousMonthExpensesBrl) / previousMonthExpensesBrl) * 100.0
+                                val isLower = diffPct <= 0.0
+                                val sign = if (diffPct > 0) "+" else ""
                                 Text(
-                                    text = "Contas Bancárias & Carteiras",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Saldo atualizado automaticamente por conta",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = String.format(
+                                        Locale("pt", "BR"),
+                                        "%s Gastos do mês: %s%.1f%% vs. %s (%s)",
+                                        if (isLower) "📉" else "📈",
+                                        sign,
+                                        diffPct,
+                                        DateCalendarUtils.formatYearMonthDisplay(previousYearMonth),
+                                        formatNonBreakingBrl(previousMonthExpensesBrl, hideValues)
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isLower) Color(0xFF0E7C5B) else Color(0xFFD97706)
                                 )
                             }
                         }
 
-                        FilledTonalButton(
-                            onClick = {
-                                editingBankAccount = null
-                                showBankAccountDialog = true
-                            },
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("dashboard_add_bank_account_btn")
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Nova Conta", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            IconButton(
+                                onClick = onToggleHideValues,
+                                modifier = Modifier.testTag("toggle_privacy_eye_btn")
+                            ) {
+                                Icon(
+                                    imageVector = if (hideValues) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (hideValues) "Mostrar valores" else "Ocultar valores",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = onOpenNewTransactionDialog,
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.testTag("quick_add_tx_hero")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Novo Lançamento", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
 
-                    visibleAccounts.forEach { acc ->
-                        val accColor = if (acc.colorHex != 0L) Color(acc.colorHex.toInt()) else MaterialTheme.colorScheme.primary
-                        val accOpenInvoiceMonthBrl = remember(acc.id, selectedYearMonth, transactions) {
-                            BankAccountCatalog.openInvoiceForMonthBrl(acc.id, selectedYearMonth, transactions)
-                        }
-                        val creditUsageRatio = if (acc.creditLimitBrl > 0.0) {
-                            (acc.usedCreditLimitBrl / acc.creditLimitBrl).toFloat().coerceIn(0f, 1f)
-                        } else 0f
+                    // Pílulas consolidadas do mês (Receitas, Saídas à Vista, Faturas do Mês)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SummaryStatPill(
+                            label = "Receitas",
+                            value = formatNonBreakingBrl(loggedIncomeBrl, hideValues),
+                            icon = Icons.Default.ArrowUpward,
+                            accent = Color(0xFF0E7C5B),
+                            modifier = Modifier.weight(1f)
+                        )
+                        SummaryStatPill(
+                            label = "Saídas à Vista",
+                            value = formatNonBreakingBrl(immediateAndPaidExpensesBrl, hideValues),
+                            icon = Icons.Default.ArrowDownward,
+                            accent = Color(0xFFDC2626),
+                            modifier = Modifier.weight(1f)
+                        )
+                        SummaryStatPill(
+                            label = "Faturas Mês",
+                            value = formatNonBreakingBrl(totalOpenCreditMonthBrl, hideValues),
+                            icon = Icons.Default.CreditCard,
+                            accent = Color(0xFFD97706),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
 
+                    // Resumo Consolidado de Cartões e Faturas Futuras (Todos os Bancos)
+                    if (creditCapableAccounts.isNotEmpty()) {
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = accColor.copy(alpha = 0.10f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .border(1.dp, accColor.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
-                                .testTag("bank_account_row_${acc.id}")
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(38.dp)
-                                                .clip(CircleShape)
-                                                .background(accColor.copy(alpha = 0.2f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(text = acc.emoji.ifBlank { "🏦" }, style = MaterialTheme.typography.titleMedium)
-                                        }
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Column {
-                                            Text(
-                                                text = acc.name,
-                                                style = MaterialTheme.typography.bodyLarge,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            val scopeLabel = if (acc.privacyScope == PrivacyScope.PERSONAL) "Individual" else "Familiar"
-                                            val cardDatesSuffix = if (!acc.isCashOrWallet() && acc.creditLimitBrl > 0.0 && acc.closingDay > 0 && acc.dueDay > 0) {
-                                                " • Fecha dia ${acc.closingDay} • Vence dia ${acc.dueDay}"
-                                            } else {
-                                                ""
-                                            }
-                                            Text(
-                                                text = "${acc.institution} • $scopeLabel$cardDatesSuffix",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "💳 Consolidado de Cartões (Todos os Bancos)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    if (totalOpenCreditMonthBrl > 0.009) {
+                                        val firstOpenCard = creditCapableAccounts.firstOrNull { it.openInvoiceBrl > 0.009 }
+                                            ?: creditCapableAccounts.first()
                                         Text(
-                                            text = formatCurrencyBrl(acc.currentBalanceBrl, hideValues),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontFamily = JetBrainsMonoFontFamily,
+                                            text = "Pagar Fatura",
+                                            style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.ExtraBold,
-                                            color = if (acc.currentBalanceBrl >= 0.0) IncomeEmerald else ExpenseCoral
-                                        )
-                                        IconButton(
-                                            onClick = {
-                                                editingBankAccount = acc
-                                                showBankAccountDialog = true
-                                            },
+                                            color = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier
-                                                .size(32.dp)
-                                                .testTag("edit_bank_account_${acc.id}")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Edit,
-                                                contentDescription = "Editar conta",
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                        if (allCalculatedAccounts.size > 1) {
-                                            IconButton(
-                                                onClick = { deletingBankAccount = acc },
-                                                modifier = Modifier
-                                                    .size(32.dp)
-                                                    .testTag("delete_bank_account_${acc.id}")
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.DeleteOutline,
-                                                    contentDescription = "Excluir conta",
-                                                    tint = MaterialTheme.colorScheme.error,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                        }
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable { payingInvoiceCardAccount = firstOpenCard }
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
                                     }
                                 }
-
-                                // Barra de progresso de Limite de Crédito (Usado x Disponível) + Botão 1-toque "Pagar Fatura do Mês"
-                                if (!acc.isCashOrWallet() && acc.creditLimitBrl > 0.0) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Text(
-                                                text = "💳 Limite Usado: ${formatCurrencyBrl(acc.usedCreditLimitBrl, hideValues)}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontFamily = JetBrainsMonoFontFamily,
-                                                color = if (creditUsageRatio > 0.85f) ExpenseCoral else WantsAmber,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                text = "Disponível: ${formatCurrencyBrl(acc.availableCreditLimitBrl, hideValues)} / ${formatCurrencyBrl(acc.creditLimitBrl, hideValues)}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontFamily = JetBrainsMonoFontFamily,
-                                                color = IncomeEmerald,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                        LinearProgressIndicator(
-                                            progress = { creditUsageRatio },
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(6.dp)
-                                                .clip(RoundedCornerShape(50)),
-                                            color = if (creditUsageRatio > 0.85f) ExpenseCoral else WantsAmber,
-                                            trackColor = MaterialTheme.colorScheme.surfaceVariant
-                                        )
-                                        if (accOpenInvoiceMonthBrl > 0.009) {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(top = 4.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = "Fatura do mês: ${formatCurrencyBrl(accOpenInvoiceMonthBrl, hideValues)}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = WantsAmber
-                                                )
-                                                FilledTonalButton(
-                                                    onClick = {
-                                                        onPayAllCreditForMonth(selectedYearMonth, acc.id, acc.name)
-                                                        triggerFeedback("Fatura de ${acc.name} paga e limite liberado!")
-                                                    },
-                                                    shape = RoundedCornerShape(50),
-                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                                    modifier = Modifier.testTag("pay_account_invoice_btn_${acc.id}")
-                                                ) {
-                                                    Text(
-                                                        text = "Pagar Fatura do Mês",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.Bold,
-                                                        maxLines = 1,
-                                                        softWrap = false
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Faturas Futuras: ${formatNonBreakingBrl(totalFutureCreditConsolidatedBrl, hideValues)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "Limite Total: ${formatNonBreakingBrl(totalCreditLimitBrl, hideValues)} • Disponível: ${formatNonBreakingBrl(totalAvailableCreditLimitBrl, hideValues)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF0E7C5B),
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                 }
                             }
                         }
@@ -692,331 +634,86 @@ fun DashboardScreen(
             }
         }
 
-        // 5. Fatura / Crédito do Mês Card (Crédito Parcelado separado do Saldo Imediato)
+        // 3. Card Clicável "Saldo Livre Real do Mês"
         item {
+            val isPositiveFree = realFreeMonthlyBalanceBrl >= 0.0
+            val accentFree = if (isPositiveFree) Color(0xFF0E7C5B) else MaterialTheme.colorScheme.error
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("dashboard_credit_invoice_card"),
-                shape = RoundedCornerShape(cardRadius),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    .clickable { showFreeBalanceBreakdownModal = true }
+                    .testTag("real_free_balance_card"),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = accentFree.copy(alpha = 0.08f)
+                )
             ) {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             Icon(
-                                imageVector = Icons.Default.CreditCard,
+                                imageVector = Icons.Default.AccountBalanceWallet,
                                 contentDescription = null,
-                                tint = WantsAmber,
-                                modifier = Modifier.size(22.dp)
+                                tint = accentFree,
+                                modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = "💳 Fatura / Crédito do Mês (${DateCalendarUtils.formatYearMonthDisplay(selectedYearMonth)})",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Parcelas no crédito não descontam do saldo até serem marcadas como Pagas",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text(
+                                text = "SALDO LIVRE REAL DO MÊS",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = accentFree
+                            )
                         }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = WantsAmber.copy(alpha = 0.14f),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Text(
-                                    text = "Fatura em Aberto",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = formatCurrencyBrl(openCreditInvoiceBrl, hideValues),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = WantsAmber
-                                )
-                            }
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = IncomeEmerald.copy(alpha = 0.14f),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Text(
-                                    text = "Fatura Paga no Mês",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = formatCurrencyBrl(paidCreditInvoiceBrl, hideValues),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = IncomeEmerald
-                                )
-                            }
-                        }
-                    }
-
-                    if (monthCreditInstallments.isEmpty()) {
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Nenhuma parcela de cartão de crédito projetada para este mês.",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = formatNonBreakingBrl(realFreeMonthlyBalanceBrl, hideValues),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = accentFree
+                        )
+                        Text(
+                            text = "Saldo em Contas menos Faturas do Mês, Contas Fixas Pendentes e Empréstimos A Pagar • Toque para detalhar",
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    } else {
-                        val defaultPayAccount = visibleAccounts.firstOrNull() ?: allCalculatedAccounts.first()
-                        if (openCreditInvoiceBrl > 0.0) {
-                            Button(
-                                onClick = {
-                                    onPayAllCreditForMonth(selectedYearMonth, defaultPayAccount.id, defaultPayAccount.name)
-                                    triggerFeedback("Fatura do mês paga pela conta ${defaultPayAccount.name}!")
-                                },
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("pay_all_credit_month_btn")
-                            ) {
-                                Text(
-                                    text = "Pagar Fatura do Mês (${formatCurrencyBrl(openCreditInvoiceBrl, hideValues)}) via ${defaultPayAccount.name}",
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        monthCreditInstallments.forEach { creditTx ->
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = creditTx.title,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = "Conta: ${creditTx.accountName} • ${formatCurrencyBrl(creditTx.amountBrl, hideValues)} • ${if (creditTx.isPaid) "Paga ✓" else "Em aberto na fatura"}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            color = if (creditTx.isPaid) IncomeEmerald else WantsAmber
-                                        )
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        FilledTonalButton(
-                                            onClick = {
-                                                val newPaid = !creditTx.isPaid
-                                                onSetCreditTransactionPaid(
-                                                    creditTx,
-                                                    newPaid,
-                                                    creditTx.accountId,
-                                                    creditTx.accountName
-                                                )
-                                                triggerFeedback(
-                                                    if (newPaid) "Parcela marcada como Paga e descontada de ${creditTx.accountName}!"
-                                                    else "Parcela voltou para Em Aberto na fatura"
-                                                )
-                                            },
-                                            shape = RoundedCornerShape(50),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                            modifier = Modifier.testTag("toggle_credit_paid_${creditTx.id}")
-                                        ) {
-                                            Text(
-                                                text = if (creditTx.isPaid) "Estornar" else "Marcar Paga",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { onEditTransaction(creditTx) },
-                                            modifier = Modifier.size(30.dp)
-                                        ) {
-                                            Icon(imageVector = Icons.Default.Edit, contentDescription = "Editar", modifier = Modifier.size(16.dp))
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
+                    Icon(
+                        imageVector = Icons.Default.Info,
+                        contentDescription = "Ver cálculo detalhado",
+                        tint = accentFree
+                    )
                 }
             }
         }
 
-        // 6. Recent Statement Preview (Últimos Lançamentos do Extrato)
+        // 3.5. Seção Expansível "📈 Projeção dos Próximos 6 Meses"
         item {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("dashboard_quick_statement_card"),
-                shape = RoundedCornerShape(cardRadius),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "📄 Extrato Rápido (${DateCalendarUtils.formatYearMonthDisplay(selectedYearMonth)})",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Entradas em verde, saídas em coral e transferências em azul",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { showFullStatementModal = true },
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            modifier = Modifier.testTag("open_full_extrato_modal_btn")
-                        ) {
-                            Text("Extrato Completo", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    if (monthTransactions.isEmpty()) {
-                        Text(
-                            text = "Nenhum lançamento neste mês. Toque em '+ Novo Lançamento' acima.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        monthTransactions.take(5).forEach { tx ->
-                            val isIncome = tx.type == "INCOME"
-                            val isTransfer = tx.type == "TRANSFER"
-                            val tint = when {
-                                isIncome -> IncomeEmerald
-                                isTransfer -> NeedsBlue
-                                else -> ExpenseCoral
-                            }
-                            val prefix = when {
-                                isIncome -> "+ "
-                                isTransfer -> "⇄ "
-                                else -> "- "
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = tint.copy(alpha = 0.08f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .border(1.dp, tint.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = tx.title,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        val accountSubtitle = if (isTransfer) {
-                                            "${tx.accountName} → ${tx.destinationAccountName}"
-                                        } else {
-                                            tx.accountName
-                                        }
-                                        val creditTag = if (tx.isCreditCard) {
-                                            if (tx.isPaid) " • Crédito Pago" else " • Crédito (Fatura)"
-                                        } else ""
-                                        Text(
-                                            text = "${DateCalendarUtils.formatEpochDayPt(tx.dateEpochDay)} • $accountSubtitle$creditTag",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = prefix + formatCurrencyBrl(tx.amountBrl, hideValues),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = tint
-                                        )
-                                        IconButton(
-                                            onClick = { onEditTransaction(tx) },
-                                            modifier = Modifier.size(30.dp)
-                                        ) {
-                                            Icon(imageVector = Icons.Default.Edit, contentDescription = "Editar", modifier = Modifier.size(15.dp))
-                                        }
-                                        IconButton(
-                                            onClick = { deletingTransaction = tx },
-                                            modifier = Modifier.size(30.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.DeleteOutline,
-                                                contentDescription = "Excluir",
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            SixMonthProjectionCard(
+                projections = sixMonthProjections,
+                hideValues = hideValues,
+                initiallyExpanded = false,
+                collapsible = true
+            )
         }
 
-        // 7. 50/30/20 Family Savings Plan Overview Card
+        // 4. Bancos & Carteiras (Toque em qualquer banco abre a Página Individual Dedicada)
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(cardRadius),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1024,270 +721,449 @@ fun DashboardScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Plano de Economia (${household.needsPercentage}/${household.wantsPercentage}/${household.savingsPercentage})",
+                                text = "Contas Bancárias & Carteiras",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Total de gastos considerados no mês: ${formatCurrencyBrl(totalMonthExpensesBrl)} • ${savingsGoals.size} meta(s)",
+                                text = "Toque em um banco para abrir sua página exclusiva (limites, faturas futuras e extrato)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        IconButton(onClick = { onOpenFinanceSubSection(2) }) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = "Ver relatórios detalhados"
-                            )
+                        FilledTonalButton(
+                            onClick = {
+                                editingBankAccount = null
+                                showBankAccountModal = true
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("add_bank_account_btn")
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Nova Conta", style = MaterialTheme.typography.labelMedium)
                         }
                     }
 
-                    BucketProgressBarRow(
-                        label = "Necessidades (${household.needsPercentage}%)",
-                        spentBrl = needsSpent,
-                        limitBrl = needsLimit,
-                        barColor = NeedsBlue
-                    )
-                    BucketProgressBarRow(
-                        label = "Desejos & Lazer (${household.wantsPercentage}%)",
-                        spentBrl = wantsSpent,
-                        limitBrl = wantsLimit,
-                        barColor = WantsAmber
-                    )
-                    BucketProgressBarRow(
-                        label = "Economia & Metas (${household.savingsPercentage}%)",
-                        spentBrl = savingsSpent,
-                        limitBrl = savingsTarget,
-                        barColor = SavingsGold
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        bankAccountsWithBalance.forEach { acc ->
+                            val isCash = acc.isCashOrWallet()
+                            val accColor = Color(acc.colorHex)
+                            val futureForAcc = if (isCash) 0.0 else BankAccountCatalog.totalFutureInvoicesBrl(
+                                acc.id,
+                                selectedYearMonth,
+                                filteredAllTransactions
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = accColor.copy(alpha = 0.09f),
+                                modifier = Modifier
+                                    .width(215.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .border(1.dp, accColor.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
+                                    .clickable { onSelectBankForDetail(acc) }
+                                    .testTag("bank_card_${acc.id}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(30.dp)
+                                                    .clip(CircleShape)
+                                                    .background(accColor.copy(alpha = 0.2f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(acc.iconEmoji, style = MaterialTheme.typography.bodyMedium)
+                                            }
+                                            Column {
+                                                Text(
+                                                    text = acc.name,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = if (acc.privacyScope == PrivacyScope.PERSONAL) "🔒 Individual" else "👨‍👩‍👧‍👦 Familiar",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Default.ChevronRight,
+                                            contentDescription = "Abrir página do banco",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = if (isCash) "Saldo em Dinheiro" else "Saldo em Conta",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = formatNonBreakingBrl(acc.currentBalanceBrl, hideValues),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (acc.currentBalanceBrl >= 0.0) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.error
+                                        }
+                                    )
+                                    if (!isCash) {
+                                        if (acc.openInvoiceBrl > 0.009) {
+                                            Text(
+                                                text = "Fatura Mês: ${formatNonBreakingBrl(acc.openInvoiceBrl, hideValues)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color(0xFFD97706),
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        if (futureForAcc > 0.009) {
+                                            Text(
+                                                text = "Futuras: ${formatNonBreakingBrl(futureForAcc, hideValues)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (acc.creditLimitBrl > 0.0) {
+                                            Text(
+                                                text = "Disp.: ${formatNonBreakingBrl(acc.availableCreditLimitBrl, hideValues)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color(0xFF0E7C5B),
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            if (acc.isOverLimitAlertThreshold) {
+                                                Text(
+                                                    text = "⚠️ Limite em ${acc.creditLimitUsagePercent}%",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.error,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // 8. Multi-Currency Live Strip (BRL, USD, EUR, GBP)
+        // 5. Plano 60/20/20 (Usa Renda Base EXCLUSIVAMENTE como referência de planejamento)
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(cardRadius),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
             ) {
-                Column(modifier = Modifier.padding(18.dp)) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.CurrencyExchange,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Plano ${household.needsPercentage}/${household.wantsPercentage}/${household.savingsPercentage} (Planejamento)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = "Conversão Automática Multi-Moeda",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = currencyRates.lastUpdatedLabel,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text(
+                                text = if (baseIncomeFor602020 > 0.0) {
+                                    "Renda Base de referência: ${formatNonBreakingBrl(baseIncomeFor602020, hideValues)} • Gasto: ${formatNonBreakingBrl(totalExpensesBrl, hideValues)}"
+                                } else {
+                                    "Toque em Editar para definir sua Renda Base de referência do Plano 60/20/20"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        IconButton(
-                            onClick = onRefreshRates,
-                            modifier = Modifier.testTag("refresh_rates_btn")
+                        TextButton(
+                            onClick = { showBudgetEditor = true },
+                            modifier = Modifier.testTag("edit_budget_plan_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "Atualizar cotações"
-                            )
+                            Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Editar")
                         }
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        CurrencyRateBadge(
-                            modifier = Modifier.weight(1f),
-                            code = "USD ($)",
-                            rateBrl = currencyRates.usdToBrl
-                        )
-                        CurrencyRateBadge(
-                            modifier = Modifier.weight(1f),
-                            code = "EUR (€)",
-                            rateBrl = currencyRates.eurToBrl
-                        )
-                        CurrencyRateBadge(
-                            modifier = Modifier.weight(1f),
-                            code = "GBP (£)",
-                            rateBrl = currencyRates.gbpToBrl
-                        )
-                    }
+
+                    BudgetBucketProgressBar(
+                        title = "Necessidades (${household.needsPercentage}%)",
+                        subtitle = "Moradia, mercado, saúde, transporte e contas essenciais",
+                        spentBrl = needsSpent,
+                        targetBrl = needsTarget,
+                        color = Color(0xFF0E7C5B),
+                        hideValues = hideValues
+                    )
+
+                    BudgetBucketProgressBar(
+                        title = "Desejos & Lazer (${household.wantsPercentage}%)",
+                        subtitle = "Restaurantes, lazer, compras pessoais e assinaturas",
+                        spentBrl = wantsSpent,
+                        targetBrl = wantsTarget,
+                        color = Color(0xFFD97706),
+                        hideValues = hideValues
+                    )
+
+                    BudgetBucketProgressBar(
+                        title = "Metas & Reserva (${household.savingsPercentage}%)",
+                        subtitle = "Poupança, investimentos e amortização de dívidas",
+                        spentBrl = savingsSpent,
+                        targetBrl = savingsTarget,
+                        color = Color(0xFF2563EB),
+                        hideValues = hideValues
+                    )
                 }
             }
         }
 
-        // 9. Pending Recurring Subscriptions & Fixed Bills Banner
-        if (pendingSubscriptions.isNotEmpty()) {
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(cardRadius),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
-                    )
+        // 6. Extrato do Mês integrado diretamente na aba "Resumo"
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "Extrato • ${DateCalendarUtils.formatYearMonthDisplay(selectedYearMonth)}",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = "${filteredStatementTransactions.size} lançamento(s) exibido(s)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = onOpenNewTransactionDialog,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Novo Lançamento", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+
+                    // Filtros rápidos por forma de pagamento
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Autorenew,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(28.dp)
+                        listOf(
+                            "ALL" to "Todos",
+                            "PIX" to "⚡ Pix",
+                            "DEBIT" to "💳 Débito",
+                            "CASH" to "💵 Dinheiro/Carteira",
+                            "CREDIT" to "💳 Crédito",
+                            "TRANSFER" to "🔄 Transferências",
+                            "INCOME" to "Receitas"
+                        ).forEach { (key, label) ->
+                            FilterChip(
+                                selected = selectedStatementTypeFilter == key,
+                                onClick = { selectedStatementTypeFilter = key },
+                                label = { Text(label) }
                             )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    text = "${pendingSubscriptions.size} Conta(s) Fixa(s) Pendente(s)",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Total estimado: ${formatCurrencyBrl(pendingSubscriptions.sumOf { it.amountBrl })}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = JetBrainsMonoFontFamily
+                        }
+                    }
+
+                    // Filtro rápido por banco/carteira
+                    if (bankAccountsWithBalance.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = selectedStatementAccountFilter == "ALL",
+                                onClick = { selectedStatementAccountFilter = "ALL" },
+                                label = { Text("Todas as Contas") }
+                            )
+                            bankAccountsWithBalance.forEach { acc ->
+                                FilterChip(
+                                    selected = selectedStatementAccountFilter == acc.id,
+                                    onClick = { selectedStatementAccountFilter = acc.id },
+                                    label = { Text("${acc.iconEmoji} ${acc.name}") }
                                 )
                             }
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Button(
-                            onClick = {
-                                onAutoPostRecurringBills()
-                                triggerFeedback("Contas fixas lançadas no mês!")
-                            },
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier.testTag("auto_post_bills_btn")
-                        ) {
-                            Text("Lançar Mês")
                         }
                     }
                 }
             }
         }
-    }
 
-    // Bank Account Create / Edit Dialog
-    if (showBankAccountDialog) {
-        BankAccountEditorDialog(
-            initialAccount = editingBankAccount,
-            onDismiss = {
-                showBankAccountDialog = false
-                editingBankAccount = null
-            },
-            onSave = { savedAcc ->
-                onSaveBankAccount(savedAcc)
-                triggerFeedback("Conta '${savedAcc.name}' salva com sucesso!")
-                showBankAccountDialog = false
-                editingBankAccount = null
+        if (filteredStatementTransactions.isEmpty()) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "Nenhum lançamento encontrado para os filtros selecionados neste mês.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
-        )
+        } else {
+            items(filteredStatementTransactions, key = { it.id }) { tx ->
+                TransactionItemCard(
+                    tx = tx,
+                    onEdit = { onEditTransaction(tx) },
+                    onRepeat = { onRepeatTransaction(tx) },
+                    onToggleCreditPaid = {
+                        onSetCreditTransactionPaid(tx, !tx.isPaid, tx.accountId, tx.accountName)
+                    },
+                    onDelete = { onDeleteTransaction(tx.id) }
+                )
+            }
+        }
     }
+}
 
-    // Bank Account Delete Confirmation
-    val accToDelete = deletingBankAccount
-    if (accToDelete != null) {
-        OmniConfirmDeleteDialog(
-            title = "Excluir Conta Bancária",
-            message = "Deseja excluir a conta '${accToDelete.name}'? Os lançamentos serão mantidos no extrato.",
-            onConfirm = {
-                onDeleteBankAccount(accToDelete.id, accToDelete.name)
-                triggerFeedback("Conta '${accToDelete.name}' removida")
-                deletingBankAccount = null
-            },
-            onDismiss = { deletingBankAccount = null }
+@Composable
+private fun BreakdownLineItem(
+    label: String,
+    amountText: String,
+    color: Color
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
         )
-    }
-
-    // Transaction Delete Confirmation
-    val txToDelete = deletingTransaction
-    if (txToDelete != null) {
-        OmniConfirmDeleteDialog(
-            title = "Excluir Lançamento",
-            message = "Deseja excluir '${txToDelete.title}' (${formatCurrencyBrl(txToDelete.amountBrl)})? O saldo da conta vinculada será recalculado automaticamente.",
-            onConfirm = {
-                onDeleteTransaction(txToDelete.id)
-                triggerFeedback("Lançamento excluído e saldo atualizado!")
-                deletingTransaction = null
-            },
-            onDismiss = { deletingTransaction = null }
-        )
-    }
-
-    // Full Extrato Modal
-    if (showFullStatementModal) {
-        FullStatementDialog(
-            selectedYearMonth = selectedYearMonth,
-            accounts = visibleAccounts,
-            transactions = monthTransactions,
-            onEditTransaction = { tx ->
-                showFullStatementModal = false
-                onEditTransaction(tx)
-            },
-            onDeleteTransaction = { tx ->
-                deletingTransaction = tx
-            },
-            onDismiss = { showFullStatementModal = false }
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = amountText,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold,
+            color = color
         )
     }
 }
 
 @Composable
-private fun SummaryMetricPill(
-    modifier: Modifier = Modifier,
+fun MonthSelectorBar(
+    selectedYearMonth: String,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onPrevious, modifier = Modifier.testTag("prev_month_button")) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Mês anterior")
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(
+                    Icons.Default.CalendarMonth,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = DateCalendarUtils.formatYearMonthDisplay(selectedYearMonth),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            IconButton(onClick = onNext, modifier = Modifier.testTag("next_month_button")) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Próximo mês")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryStatPill(
     label: String,
-    amount: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    tint: androidx.compose.ui.graphics.Color
+    value: String,
+    icon: ImageVector,
+    accent: Color,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(26.dp)
                     .clip(CircleShape)
-                    .background(tint.copy(alpha = 0.15f)),
+                    .background(accent.copy(alpha = 0.15f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = tint,
-                    modifier = Modifier.size(18.dp)
-                )
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(14.dp))
             }
-            Spacer(modifier = Modifier.width(8.dp))
             Column {
                 Text(
                     text = label,
@@ -1297,11 +1173,9 @@ private fun SummaryMetricPill(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = amount,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontFamily = JetBrainsMonoFontFamily,
+                    text = value,
+                    style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1311,136 +1185,177 @@ private fun SummaryMetricPill(
 }
 
 @Composable
-private fun CurrencyRateBadge(
-    modifier: Modifier = Modifier,
-    code: String,
-    rateBrl: Double
-) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = code,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = String.format(Locale.forLanguageTag("pt-BR"), "R$ %.2f", rateBrl),
-                style = MaterialTheme.typography.labelLarge,
-                fontFamily = JetBrainsMonoFontFamily,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-    }
-}
-
-@Composable
-fun BucketProgressBarRow(
-    label: String,
+fun BudgetBucketProgressBar(
+    title: String,
+    subtitle: String,
     spentBrl: Double,
-    limitBrl: Double,
-    barColor: androidx.compose.ui.graphics.Color
+    targetBrl: Double,
+    color: Color,
+    hideValues: Boolean = false
 ) {
-    val hideValues = com.example.ui.theme.LocalFinancePrivacyHideValues.current
-    val ratio = if (limitBrl > 0) (spentBrl / limitBrl).toFloat() else 0f
-    val clampedProgress = ratio.coerceIn(0f, 1f)
-    val isOverBudget = spentBrl > limitBrl && limitBrl > 0
+    val ratio = if (targetBrl > 0.0) (spentBrl / targetBrl).toFloat().coerceIn(0f, 1.5f) else 0f
+    val overBudget = targetBrl > 0.0 && spentBrl > targetBrl
+    val barColor = if (overBudget) MaterialTheme.colorScheme.error else color
+    val remaining = targetBrl - spentBrl
 
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = "${formatCurrencyBrl(spentBrl, hideValues)} / ${formatCurrencyBrl(limitBrl, hideValues)}",
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = JetBrainsMonoFontFamily,
-                fontWeight = FontWeight.Bold,
-                color = if (isOverBudget) ExpenseCoral else MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                Text(text = subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = "${formatNonBreakingBrl(spentBrl, hideValues)} / ${formatNonBreakingBrl(targetBrl, hideValues)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (overBudget) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = if (targetBrl <= 0.0) "Defina a Renda Base"
+                    else if (remaining >= 0) "Livre no bloco: ${formatNonBreakingBrl(remaining, hideValues)}"
+                    else "Excedido em ${formatNonBreakingBrl(-remaining, hideValues)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (overBudget) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
-        Spacer(modifier = Modifier.height(6.dp))
         LinearProgressIndicator(
-            progress = { clampedProgress },
+            progress = { ratio.coerceIn(0f, 1f) },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(10.dp)
-                .clip(RoundedCornerShape(50)),
-            color = if (isOverBudget) ExpenseCoral else barColor,
-            trackColor = MaterialTheme.colorScheme.surfaceVariant
+                .height(8.dp)
+                .clip(RoundedCornerShape(4.dp)),
+            color = barColor,
+            trackColor = barColor.copy(alpha = 0.16f)
         )
     }
 }
 
 @Composable
-fun QuickTaskCheckCard(
-    task: TaskItem,
-    onToggleCheck: () -> Unit
+fun BudgetPlanEditorDialog(
+    currentIncomeBrl: Double,
+    currentNeeds: Int,
+    currentWants: Int,
+    currentSavings: Int,
+    onDismiss: () -> Unit,
+    onSave: (Double, Int, Int, Int) -> Unit
 ) {
-    val cardRadius = LocalOrganicCardRadius.current
-    val containerColor by animateColorAsState(
-        targetValue = if (task.completed) {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        label = "taskCardBg"
-    )
+    var incomeText by remember {
+        mutableStateOf(if (currentIncomeBrl > 0.0) currentIncomeBrl.roundToInt().toString() else "")
+    }
+    var needs by remember { mutableIntStateOf(currentNeeds) }
+    var wants by remember { mutableIntStateOf(currentWants) }
+    var savings by remember { mutableIntStateOf(currentSavings) }
 
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onToggleCheck() }
-            .testTag("dashboard_task_item_${task.id}"),
-        shape = RoundedCornerShape(cardRadius),
-        colors = CardDefaults.cardColors(containerColor = containerColor)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = onToggleCheck,
-                modifier = Modifier.testTag("task_check_btn_${task.id}")
-            ) {
-                Icon(
-                    imageVector = if (task.completed) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                    contentDescription = if (task.completed) "Tarefa concluída" else "Marcar tarefa como concluída",
-                    tint = if (task.completed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
+    val sum = needs + wants + savings
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Configurar Plano 60/20/20", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = task.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    textDecoration = if (task.completed) TextDecoration.LineThrough else TextDecoration.None,
-                    color = if (task.completed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "${DateCalendarUtils.formatEpochDayPt(task.dateEpochDay)} • ${task.category}" +
-                        if (task.alarmEnabled) " • ⏰ ${DateCalendarUtils.formatTime(task.alarmHour.toInt(), task.alarmMinute.toInt())}" else "",
+                    text = "A Renda Base é usada exclusivamente como referência para planejar os blocos 60/20/20 e nunca altera o seu Saldo em Contas.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                OutlinedTextField(
+                    value = incomeText,
+                    onValueChange = { incomeText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
+                    label = { Text("Renda Base de Planejamento (R$)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("budget_income_input")
+                )
+
+                Text(
+                    text = "Divisão Percentual (Total: $sum%)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (sum == 100) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AssistChip(
+                        onClick = { needs = 60; wants = 20; savings = 20 },
+                        label = { Text("60/20/20") }
+                    )
+                    AssistChip(
+                        onClick = { needs = 50; wants = 30; savings = 20 },
+                        label = { Text("50/30/20") }
+                    )
+                    AssistChip(
+                        onClick = { needs = 70; wants = 15; savings = 15 },
+                        label = { Text("70/15/15") }
+                    )
+                }
+
+                Column {
+                    Text("Necessidades: $needs%", style = MaterialTheme.typography.labelMedium)
+                    Slider(
+                        value = needs.toFloat(),
+                        onValueChange = { needs = it.roundToInt() },
+                        valueRange = 10f..85f
+                    )
+                }
+                Column {
+                    Text("Desejos & Lazer: $wants%", style = MaterialTheme.typography.labelMedium)
+                    Slider(
+                        value = wants.toFloat(),
+                        onValueChange = { wants = it.roundToInt() },
+                        valueRange = 5f..60f
+                    )
+                }
+                Column {
+                    Text("Metas & Reserva: $savings%", style = MaterialTheme.typography.labelMedium)
+                    Slider(
+                        value = savings.toFloat(),
+                        onValueChange = { savings = it.roundToInt() },
+                        valueRange = 5f..60f
+                    )
+                }
             }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val inc = incomeText.replace(",", ".").toDoubleOrNull() ?: currentIncomeBrl
+                    val total = (needs + wants + savings).coerceAtLeast(1)
+                    val normNeeds = ((needs * 100.0) / total).roundToInt()
+                    val normWants = ((wants * 100.0) / total).roundToInt()
+                    val normSavings = (100 - normNeeds - normWants).coerceAtLeast(0)
+                    onSave(inc, normNeeds, normWants, normSavings)
+                },
+                modifier = Modifier.testTag("save_budget_plan_button")
+            ) {
+                Text("Salvar Plano")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
         }
+    )
+}
+
+fun formatBrl(amount: Double): String {
+    val sign = if (amount < 0) "-" else ""
+    val absVal = kotlin.math.abs(amount)
+    return String.format(Locale("pt", "BR"), "%sR$ %,.2f", sign, absVal)
+}
+
+fun formatCurrencySymbol(amount: Double, currency: String): String {
+    val symbol = when (currency) {
+        "USD" -> "US$"
+        "EUR" -> "€"
+        "GBP" -> "£"
+        else -> "R$"
     }
+    return String.format(Locale("pt", "BR"), "%s %,.2f", symbol, amount)
 }
