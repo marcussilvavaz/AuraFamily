@@ -10,10 +10,19 @@ import com.example.data.BankAccount
 import com.example.data.CurrencyExchangeService
 import com.example.data.CurrencyRatesState
 import com.example.data.DateCalendarUtils
+import com.example.data.DividendDestinationMode
+import com.example.data.DividendStatus
 import com.example.data.FamilyMemberBadge
 import com.example.data.FinanceTransaction
+import com.example.data.HealthRepository
 import com.example.data.Household
+import com.example.data.InvestmentAsset
+import com.example.data.InvestmentClass
+import com.example.data.InvestmentDividendRecord
+import com.example.data.InvestmentMarketAndAiService
 import com.example.data.LoanRecord
+import com.example.data.MedicalDocumentsRepository
+import com.example.data.PortfolioMetricsEngine
 import com.example.data.PriceHistoryCatalog
 import com.example.data.PriceHistoryEntry
 import com.example.data.PrivacyScope
@@ -242,6 +251,49 @@ class AuraViewModel(
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = UiState.Loading
         )
+
+    // 9. Investimentos & Proventos StateFlows
+    val investmentsState: StateFlow<UiState<List<InvestmentAsset>>> = activeHouseholdIdFlow
+        .flatMapLatest { householdId ->
+            repository.observeHouseholdInvestments(householdId)
+                .map<List<InvestmentAsset>, UiState<List<InvestmentAsset>>> { UiState.Success(it) }
+                .catch { error ->
+                    val firestoreError = unwrapFirestoreException(error)
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing investments", rootError)
+                    emit(UiState.Error(rootError.message ?: "Erro ao carregar carteira de investimentos"))
+                }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    val investmentDividendsState: StateFlow<UiState<List<InvestmentDividendRecord>>> = activeHouseholdIdFlow
+        .flatMapLatest { householdId ->
+            repository.observeHouseholdInvestmentDividends(householdId)
+                .map<List<InvestmentDividendRecord>, UiState<List<InvestmentDividendRecord>>> { UiState.Success(it) }
+                .catch { error ->
+                    val firestoreError = unwrapFirestoreException(error)
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing investment_dividends", rootError)
+                    emit(UiState.Error(rootError.message ?: "Erro ao carregar proventos"))
+                }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    private val _quoteStatusMessage = MutableStateFlow<String?>(null)
+    val quoteStatusMessage: StateFlow<String?> = _quoteStatusMessage.asStateFlow()
+
+    private val _isRefreshingQuotes = MutableStateFlow(false)
+    val isRefreshingQuotes: StateFlow<Boolean> = _isRefreshingQuotes.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -1525,26 +1577,6 @@ class AuraViewModel(
         }
     }
 
-    fun updateCategoryBudget(category: String, limitBrl: Double) {
-        viewModelScope.launch {
-            val cleanCat = category.trim()
-            if (cleanCat.isEmpty()) return@launch
-            val result = repository.updateCategoryBudget(
-                householdId = currentHouseholdId(),
-                currentHousehold = currentHousehold(),
-                category = cleanCat,
-                limitBrl = limitBrl
-            )
-            result.onSuccess {
-                _statusBannerMessage.value = if (limitBrl > 0.0) {
-                    "Teto mensal de \"$cleanCat\" definido em ${formatCurrencyBrl(limitBrl)}!"
-                } else {
-                    "Teto de gastos de \"$cleanCat\" removido."
-                }
-            }
-        }
-    }
-
     fun addCustomCategory(newCategory: String) {
         viewModelScope.launch {
             val clean = newCategory.trim().take(36)
@@ -2289,6 +2321,523 @@ class AuraViewModel(
                 _statusBannerMessage.value = err.localizedMessage ?: "Erro ao registrar movimentação do empréstimo."
             }
         }
+    }
+
+    // 9. Investimentos, Corretora, Proventos & Cotações Gratuitas
+    private fun applyBrokerageCashDelta(
+        scopeFilter: String,
+        deltaBrl: Double
+    ): Map<String, Double> {
+        val house = currentHousehold()
+        val currentMap = house?.brokerageCashByScope.orEmpty().toMutableMap()
+        val key = PortfolioMetricsEngine.brokerageScopeKey(scopeFilter, currentUserId)
+        val currentVal = (currentMap[key] ?: 0.0).coerceAtLeast(0.0)
+        val nextVal = PortfolioMetricsEngine.round2((currentVal + deltaBrl).coerceAtLeast(0.0))
+        currentMap[key] = nextVal
+        return currentMap
+    }
+
+    fun adjustBrokerageCash(
+        scopeFilter: String,
+        amountBrl: Double,
+        isDeposit: Boolean,
+        isAbsoluteSet: Boolean = false,
+        linkedAccountId: String = "",
+        linkedAccountName: String = ""
+    ) {
+        viewModelScope.launch {
+            val house = currentHousehold() ?: return@launch
+            val houseId = currentHouseholdId()
+            val cleanAmount = PortfolioMetricsEngine.round2(amountBrl.coerceAtLeast(0.0))
+            val currentMap = house.brokerageCashByScope.toMutableMap()
+            val key = PortfolioMetricsEngine.brokerageScopeKey(scopeFilter, currentUserId)
+            val currentVal = (currentMap[key] ?: 0.0).coerceAtLeast(0.0)
+            val nextVal = when {
+                isAbsoluteSet -> cleanAmount
+                isDeposit -> PortfolioMetricsEngine.round2(currentVal + cleanAmount)
+                else -> PortfolioMetricsEngine.round2((currentVal - cleanAmount).coerceAtLeast(0.0))
+            }
+            currentMap[key] = nextVal
+
+            repository.updateBrokerageCashAndTargets(
+                householdId = houseId,
+                brokerageCashByScope = currentMap,
+                investmentClassTargets = house.investmentClassTargets
+            ).onSuccess {
+                if (!isAbsoluteSet && cleanAmount > 0.0 && linkedAccountId.isNotBlank()) {
+                    val txType = if (isDeposit) "EXPENSE" else "INCOME"
+                    val txBucket = if (isDeposit) "SAVINGS" else "INCOME"
+                    val txTitle = if (isDeposit) "Transferência p/ Corretora" else "Resgate da Corretora"
+                    repository.addTransaction(
+                        householdId = houseId,
+                        title = txTitle,
+                        amountOriginal = cleanAmount,
+                        currency = "BRL",
+                        exchangeRateToBrl = 1.0,
+                        type = txType,
+                        budgetBucket = txBucket,
+                        category = "Investimentos",
+                        dateEpochDay = DateCalendarUtils.todayEpochDay(),
+                        createdByName = currentUserName(),
+                        privacyScope = if (scopeFilter == PrivacyScope.PERSONAL) PrivacyScope.PERSONAL else PrivacyScope.FAMILY,
+                        accountId = linkedAccountId,
+                        accountName = linkedAccountName.ifBlank { "Conta" },
+                        isCreditCard = false,
+                        installmentCount = 1,
+                        isPaid = true
+                    )
+                }
+                _statusBannerMessage.value = "Saldo da corretora atualizado: ${formatCurrencyBrl(nextVal)}"
+            }.onFailure { err ->
+                _statusBannerMessage.value = err.localizedMessage ?: "Falha ao atualizar saldo da corretora."
+            }
+        }
+    }
+
+    fun updateInvestmentClassTargets(targetsByClass: Map<String, Double>) {
+        viewModelScope.launch {
+            val house = currentHousehold() ?: return@launch
+            val houseId = currentHouseholdId()
+            repository.updateBrokerageCashAndTargets(
+                householdId = houseId,
+                brokerageCashByScope = house.brokerageCashByScope,
+                investmentClassTargets = targetsByClass
+            ).onSuccess {
+                _statusBannerMessage.value = "Metas de alocação por classe atualizadas!"
+            }.onFailure { err ->
+                _statusBannerMessage.value = err.localizedMessage ?: "Falha ao salvar metas de alocação."
+            }
+        }
+    }
+
+    fun saveInvestmentAsset(
+        asset: InvestmentAsset,
+        debitSourceMode: String = "NONE", // "NONE", "BROKERAGE", "BANK_ACCOUNT"
+        linkedAccountId: String = "",
+        linkedAccountName: String = ""
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val houseId = currentHouseholdId()
+            val house = currentHousehold()
+            val withUser = asset.copy(
+                householdId = houseId,
+                userId = asset.userId.ifBlank { currentUserId },
+                memberId = asset.memberId.ifBlank { currentUserId },
+                memberName = asset.memberName.ifBlank { currentUserName() }
+            )
+            val result = repository.saveInvestmentAsset(houseId, withUser)
+            _isBusy.value = false
+            result.onSuccess { saved ->
+                val initialCost = PortfolioMetricsEngine.round2(
+                    (saved.quantity * saved.averagePriceBrl) + saved.totalFeesBrl
+                )
+                if (asset.id.isBlank() && initialCost > 0.0) {
+                    if (debitSourceMode == DividendDestinationMode.BROKERAGE && house != null) {
+                        val nextCash = applyBrokerageCashDelta(saved.privacyScope, -initialCost)
+                        repository.updateBrokerageCashAndTargets(houseId, nextCash, house.investmentClassTargets)
+                    } else if (debitSourceMode == DividendDestinationMode.BANK_ACCOUNT && linkedAccountId.isNotBlank()) {
+                        repository.addTransaction(
+                            householdId = houseId,
+                            title = "Aporte ${saved.ticker}",
+                            amountOriginal = initialCost,
+                            currency = "BRL",
+                            exchangeRateToBrl = 1.0,
+                            type = "EXPENSE",
+                            budgetBucket = "SAVINGS",
+                            category = "Investimentos",
+                            dateEpochDay = DateCalendarUtils.todayEpochDay(),
+                            createdByName = currentUserName(),
+                            privacyScope = saved.privacyScope,
+                            accountId = linkedAccountId,
+                            accountName = linkedAccountName.ifBlank { "Conta" },
+                            isCreditCard = false,
+                            installmentCount = 1,
+                            isPaid = true
+                        )
+                    }
+                }
+                _statusBannerMessage.value = "${saved.ticker} salvo na carteira!"
+            }.onFailure { err ->
+                _statusBannerMessage.value = err.localizedMessage ?: "Falha ao salvar ativo."
+            }
+        }
+    }
+
+    fun contributeToInvestmentAsset(
+        asset: InvestmentAsset,
+        buyQuantity: Double,
+        buyUnitPriceBrl: Double,
+        buyFeesBrl: Double = 0.0,
+        sourceMode: String = DividendDestinationMode.BROKERAGE, // "NONE", "BROKERAGE", "BANK_ACCOUNT"
+        linkedAccountId: String = "",
+        linkedAccountName: String = ""
+    ) {
+        if (buyQuantity <= 0.0 || buyUnitPriceBrl <= 0.0) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val houseId = currentHouseholdId()
+            val house = currentHousehold()
+            val (nextQty, nextAvg, nextFees) = PortfolioMetricsEngine.calculateBuyWithAveragePrice(
+                currentQty = asset.quantity,
+                currentAvgPriceBrl = asset.averagePriceBrl,
+                currentFeesBrl = asset.totalFeesBrl,
+                buyQty = buyQuantity,
+                buyUnitPriceBrl = buyUnitPriceBrl,
+                buyFeesBrl = buyFeesBrl
+            )
+            val updatedAsset = asset.copy(
+                quantity = nextQty,
+                averagePriceBrl = nextAvg,
+                totalFeesBrl = nextFees,
+                currentPriceBrl = if (!asset.manualPriceOverride && asset.currentPriceBrl <= 0.0) buyUnitPriceBrl else asset.currentPriceBrl
+            )
+            val res = repository.saveInvestmentAsset(houseId, updatedAsset)
+            _isBusy.value = false
+            res.onSuccess { saved ->
+                val aporteTotal = PortfolioMetricsEngine.round2((buyQuantity * buyUnitPriceBrl) + buyFeesBrl)
+                if (sourceMode == DividendDestinationMode.BROKERAGE && house != null) {
+                    val nextCash = applyBrokerageCashDelta(saved.privacyScope, -aporteTotal)
+                    repository.updateBrokerageCashAndTargets(houseId, nextCash, house.investmentClassTargets)
+                } else if (sourceMode == DividendDestinationMode.BANK_ACCOUNT && linkedAccountId.isNotBlank()) {
+                    repository.addTransaction(
+                        householdId = houseId,
+                        title = "Aporte ${saved.ticker}",
+                        amountOriginal = aporteTotal,
+                        currency = "BRL",
+                        exchangeRateToBrl = 1.0,
+                        type = "EXPENSE",
+                        budgetBucket = "SAVINGS",
+                        category = "Investimentos",
+                        dateEpochDay = DateCalendarUtils.todayEpochDay(),
+                        createdByName = currentUserName(),
+                        privacyScope = saved.privacyScope,
+                        accountId = linkedAccountId,
+                        accountName = linkedAccountName.ifBlank { "Conta" },
+                        isCreditCard = false,
+                        installmentCount = 1,
+                        isPaid = true
+                    )
+                }
+                _statusBannerMessage.value = "Aporte em ${saved.ticker} registrado! Novo PM: ${formatCurrencyBrl(saved.averagePriceBrl)}"
+            }.onFailure { err ->
+                _statusBannerMessage.value = err.localizedMessage ?: "Falha ao registrar aporte."
+            }
+        }
+    }
+
+    fun sellInvestmentAsset(
+        asset: InvestmentAsset,
+        sellQuantity: Double,
+        sellUnitPriceBrl: Double,
+        sellFeesBrl: Double = 0.0,
+        destinationMode: String = DividendDestinationMode.BROKERAGE, // "BROKERAGE", "BANK_ACCOUNT", "NONE"
+        linkedAccountId: String = "",
+        linkedAccountName: String = ""
+    ) {
+        if (sellQuantity <= 0.0 || sellUnitPriceBrl <= 0.0) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val houseId = currentHouseholdId()
+            val house = currentHousehold()
+            val effectiveQty = sellQuantity.coerceAtMost(asset.quantity)
+            val netProceeds = PortfolioMetricsEngine.round2(((effectiveQty * sellUnitPriceBrl) - sellFeesBrl).coerceAtLeast(0.0))
+            val soldCost = PortfolioMetricsEngine.round2(effectiveQty * asset.averagePriceBrl)
+            val profitDelta = PortfolioMetricsEngine.round2(netProceeds - soldCost)
+            val remainingQty = (asset.quantity - effectiveQty).coerceAtLeast(0.0)
+
+            val updatedAsset = asset.copy(
+                quantity = if (remainingQty < 0.00001) 0.0 else remainingQty,
+                realizedProfitBrl = PortfolioMetricsEngine.round2(asset.realizedProfitBrl + profitDelta),
+                totalSoldProceedsBrl = PortfolioMetricsEngine.round2(asset.totalSoldProceedsBrl + netProceeds),
+                totalSoldCostBrl = PortfolioMetricsEngine.round2(asset.totalSoldCostBrl + soldCost)
+            )
+            val res = repository.saveInvestmentAsset(houseId, updatedAsset)
+            _isBusy.value = false
+            res.onSuccess { saved ->
+                if (destinationMode == DividendDestinationMode.BROKERAGE && house != null) {
+                    val nextCash = applyBrokerageCashDelta(saved.privacyScope, netProceeds)
+                    repository.updateBrokerageCashAndTargets(houseId, nextCash, house.investmentClassTargets)
+                } else if (destinationMode == DividendDestinationMode.BANK_ACCOUNT && linkedAccountId.isNotBlank()) {
+                    repository.addTransaction(
+                        householdId = houseId,
+                        title = "Resgate/Venda ${saved.ticker}",
+                        amountOriginal = netProceeds,
+                        currency = "BRL",
+                        exchangeRateToBrl = 1.0,
+                        type = "INCOME",
+                        budgetBucket = "INCOME",
+                        category = "Investimentos",
+                        dateEpochDay = DateCalendarUtils.todayEpochDay(),
+                        createdByName = currentUserName(),
+                        privacyScope = saved.privacyScope,
+                        accountId = linkedAccountId,
+                        accountName = linkedAccountName.ifBlank { "Conta" },
+                        isCreditCard = false,
+                        installmentCount = 1,
+                        isPaid = true
+                    )
+                }
+                val lucroPrefix = if (profitDelta >= 0) "Lucro" else "Prejuízo"
+                _statusBannerMessage.value = "Venda de ${saved.ticker} registrada ($lucroPrefix: ${formatCurrencyBrl(profitDelta)})."
+            }.onFailure { err ->
+                _statusBannerMessage.value = err.localizedMessage ?: "Falha ao registrar venda."
+            }
+        }
+    }
+
+    fun updateInvestmentPriceManual(
+        asset: InvestmentAsset,
+        newPriceBrl: Double,
+        manualOverride: Boolean = true
+    ) {
+        if (newPriceBrl <= 0.0) return
+        viewModelScope.launch {
+            val updated = asset.copy(
+                currentPriceBrl = PortfolioMetricsEngine.round2(newPriceBrl),
+                manualPriceOverride = manualOverride,
+                lastQuoteUpdatedAtMillis = System.currentTimeMillis()
+            )
+            repository.saveInvestmentAsset(currentHouseholdId(), updated).onSuccess {
+                _statusBannerMessage.value = "Cotação de ${updated.ticker} atualizada para ${formatCurrencyBrl(updated.currentPriceBrl)}"
+            }
+        }
+    }
+
+    fun deleteInvestmentAsset(assetId: String) {
+        viewModelScope.launch {
+            repository.deleteInvestmentAsset(currentHouseholdId(), assetId).onSuccess {
+                _statusBannerMessage.value = "Ativo removido da carteira."
+            }
+        }
+    }
+
+    fun refreshPortfolioQuotes(context: Context, forceRefresh: Boolean) {
+        if (_isRefreshingQuotes.value) return
+        val currentAssets = (investmentsState.value as? UiState.Success)?.data.orEmpty()
+        if (currentAssets.isEmpty()) return
+        viewModelScope.launch {
+            _isRefreshingQuotes.value = true
+            val result = InvestmentMarketAndAiService.fetchQuotesIfNeeded(
+                context = context,
+                assets = currentAssets,
+                forceRefresh = forceRefresh
+            )
+            if (result.updatedPricesByAssetId.isNotEmpty()) {
+                repository.updateInvestmentAssetPricesBatch(
+                    householdId = currentHouseholdId(),
+                    pricesByAssetId = result.updatedPricesByAssetId,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            }
+            _quoteStatusMessage.value = result.statusMessage
+            if (forceRefresh) {
+                _statusBannerMessage.value = result.statusMessage
+            }
+            _isRefreshingQuotes.value = false
+        }
+    }
+
+    fun saveOrConfirmDividend(
+        dividend: InvestmentDividendRecord,
+        isConfirmingAnnounced: Boolean = false
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val houseId = currentHouseholdId()
+            val house = currentHousehold()
+            val cleanStatus = if (isConfirmingAnnounced) DividendStatus.RECEIVED else DividendStatus.normalize(dividend.status)
+            val cleanDest = DividendDestinationMode.normalize(dividend.destinationMode)
+            var linkedTxId = dividend.linkedTransactionId
+
+            val shouldCreditBalance = cleanStatus == DividendStatus.RECEIVED &&
+                (isConfirmingAnnounced || dividend.id.isBlank())
+
+            if (shouldCreditBalance && cleanDest == DividendDestinationMode.BANK_ACCOUNT && dividend.linkedAccountId.isNotBlank()) {
+                val txRes = repository.addTransaction(
+                    householdId = houseId,
+                    title = "${dividend.dividendType}: ${dividend.ticker}",
+                    amountOriginal = dividend.totalAmountBrl,
+                    currency = "BRL",
+                    exchangeRateToBrl = 1.0,
+                    type = "INCOME",
+                    budgetBucket = "INCOME",
+                    category = "Dividendos",
+                    dateEpochDay = dividend.paymentDateEpochDay,
+                    createdByName = currentUserName(),
+                    privacyScope = dividend.privacyScope,
+                    accountId = dividend.linkedAccountId,
+                    accountName = dividend.linkedAccountName.ifBlank { "Conta" },
+                    isCreditCard = false,
+                    installmentCount = 1,
+                    isPaid = true
+                )
+                txRes.onSuccess { newTxId -> linkedTxId = newTxId }
+            }
+
+            val prepared = dividend.copy(
+                householdId = houseId,
+                userId = dividend.userId.ifBlank { currentUserId },
+                memberId = dividend.memberId.ifBlank { currentUserId },
+                memberName = dividend.memberName.ifBlank { currentUserName() },
+                status = cleanStatus,
+                destinationMode = cleanDest,
+                linkedTransactionId = linkedTxId
+            )
+
+            val res = repository.saveInvestmentDividend(houseId, prepared)
+            _isBusy.value = false
+            res.onSuccess { saved ->
+                if (shouldCreditBalance && cleanDest == DividendDestinationMode.BROKERAGE && house != null) {
+                    val nextCash = applyBrokerageCashDelta(saved.privacyScope, saved.totalAmountBrl)
+                    repository.updateBrokerageCashAndTargets(houseId, nextCash, house.investmentClassTargets)
+                }
+                val actionMsg = if (cleanStatus == DividendStatus.ANNOUNCED) {
+                    "Provento de ${saved.ticker} adicionado à Agenda!"
+                } else if (cleanDest == DividendDestinationMode.BROKERAGE) {
+                    "Provento de ${saved.ticker} recebido e somado ao saldo da corretora!"
+                } else {
+                    "Provento de ${saved.ticker} recebido e lançado em ${saved.linkedAccountName.ifBlank { "sua conta" }}!"
+                }
+                _statusBannerMessage.value = actionMsg
+            }.onFailure { err ->
+                _statusBannerMessage.value = err.localizedMessage ?: "Falha ao salvar provento."
+            }
+        }
+    }
+
+    fun deleteInvestmentDividend(dividendId: String) {
+        viewModelScope.launch {
+            repository.deleteInvestmentDividend(currentHouseholdId(), dividendId).onSuccess {
+                _statusBannerMessage.value = "Provento removido."
+            }
+        }
+    }
+
+    // 10. Agendamento de Vacina do Bebê na Agenda da Família
+    fun scheduleOrUpdateBabyVaccineTask(
+        context: Context,
+        vaccineName: String,
+        doseLabel: String,
+        babyDisplayLabel: String,
+        dateEpochDay: Long,
+        alarmHour: Int,
+        alarmMinute: Int,
+        notes: String,
+        existingLinkedTaskId: String = "",
+        onTaskLinked: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val houseId = currentHouseholdId()
+            val taskTitle = "💉 Vacina ($babyDisplayLabel): ${vaccineName.trim()} - $doseLabel"
+            val allTasks = (tasksState.value as? UiState.Success)?.data.orEmpty()
+            val existingTask = if (existingLinkedTaskId.isNotBlank()) {
+                allTasks.firstOrNull { it.id == existingLinkedTaskId }
+            } else null
+
+            if (existingTask != null) {
+                repository.updateTask(
+                    householdId = houseId,
+                    taskId = existingTask.id,
+                    title = taskTitle,
+                    notes = notes,
+                    location = "Posto / Clínica de Vacinação",
+                    category = "Saúde",
+                    priority = "HIGH",
+                    dateEpochDay = dateEpochDay,
+                    endDateEpochDay = 0L,
+                    alarmHour = alarmHour,
+                    alarmMinute = alarmMinute,
+                    alarmEnabled = true,
+                    privacyScope = PrivacyScope.FAMILY,
+                    estimatedCostBrl = existingTask.estimatedCostBrl,
+                    autoCreateExpenseOnComplete = false,
+                    isEssential = true,
+                    isInbox = false,
+                    durationMinutes = 45,
+                    iconEmoji = "💉",
+                    taskColorHex = currentMemberColorHex(),
+                    recurrence = TaskRecurrence.ONCE,
+                    recurrenceWeekdays = emptyList(),
+                    subtasks = existingTask.subtasks,
+                    ringtoneCategory = "SAUDE"
+                ).onSuccess {
+                    AlarmScheduler.scheduleTaskAlarm(
+                        context = context,
+                        taskId = existingTask.id,
+                        title = taskTitle,
+                        category = "Saúde",
+                        dateEpochDay = dateEpochDay,
+                        hour = alarmHour,
+                        minute = alarmMinute,
+                        ringtoneCategory = "SAUDE"
+                    )
+                    com.example.widget.OmniHomeWidgetProvider.requestUpdate(context)
+                    onTaskLinked(existingTask.id)
+                    _statusBannerMessage.value = "Vacina agendada na Agenda para ${DateCalendarUtils.formatEpochDayPt(dateEpochDay)} às ${DateCalendarUtils.formatTime(alarmHour, alarmMinute)}!"
+                }
+            } else {
+                repository.addTask(
+                    householdId = houseId,
+                    title = taskTitle,
+                    notes = notes,
+                    location = "Posto / Clínica de Vacinação",
+                    category = "Saúde",
+                    priority = "HIGH",
+                    dateEpochDay = dateEpochDay,
+                    endDateEpochDay = 0L,
+                    alarmHour = alarmHour,
+                    alarmMinute = alarmMinute,
+                    alarmEnabled = true,
+                    privacyScope = PrivacyScope.FAMILY,
+                    assignedMemberId = currentUserId,
+                    assignedMemberName = currentUserName(),
+                    assignedMemberColorHex = currentMemberColorHex(),
+                    assignedMemberEmoji = "💉",
+                    createdByName = currentUserName(),
+                    createdByColorHex = currentMemberColorHex(),
+                    isEssential = true,
+                    isInbox = false,
+                    durationMinutes = 45,
+                    iconEmoji = "💉",
+                    taskColorHex = currentMemberColorHex(),
+                    recurrence = TaskRecurrence.ONCE,
+                    ringtoneCategory = "SAUDE"
+                ).onSuccess { newTaskId ->
+                    AlarmScheduler.scheduleTaskAlarm(
+                        context = context,
+                        taskId = newTaskId,
+                        title = taskTitle,
+                        category = "Saúde",
+                        dateEpochDay = dateEpochDay,
+                        hour = alarmHour,
+                        minute = alarmMinute,
+                        ringtoneCategory = "SAUDE"
+                    )
+                    com.example.widget.OmniHomeWidgetProvider.requestUpdate(context)
+                    onTaskLinked(newTaskId)
+                    _statusBannerMessage.value = "Vacina agendada na Agenda para ${DateCalendarUtils.formatEpochDayPt(dateEpochDay)} às ${DateCalendarUtils.formatTime(alarmHour, alarmMinute)}!"
+                }
+            }
+        }
+    }
+
+    fun deleteLinkedBabyVaccineTask(
+        context: Context,
+        linkedTaskId: String
+    ) {
+        if (linkedTaskId.isBlank()) return
+        deleteLinkedMedicalOrderTask(context, linkedTaskId)
+    }
+
+    fun detachRealtimeListeners() {
+        HealthRepository.detachHouseholdRealtimeSync()
+        MedicalDocumentsRepository.detachHouseholdRealtimeSync()
+    }
+
+    override fun onCleared() {
+        detachRealtimeListeners()
+        super.onCleared()
     }
 
     companion object {

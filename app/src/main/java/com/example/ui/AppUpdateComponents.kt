@@ -76,8 +76,8 @@ fun AppUpdateTopPillBanner(
         }
     }
 
-    AnimatedVisibility(visible = (updateState.isUpdateAvailable && remote != null) || !upgradedMsg.isNullOrBlank()) {
-        if (updateState.isUpdateAvailable && remote != null) {
+    AnimatedVisibility(visible = (updateState.canTriggerUpdate && remote != null) || !upgradedMsg.isNullOrBlank()) {
+        if (updateState.canTriggerUpdate && remote != null) {
             Surface(
                 shape = RoundedCornerShape(50),
                 color = IncomeEmerald.copy(alpha = 0.16f),
@@ -86,7 +86,7 @@ fun AppUpdateTopPillBanner(
                     .padding(horizontal = 16.dp, vertical = 6.dp)
                     .border(1.5.dp, IncomeEmerald, RoundedCornerShape(50))
                     .clip(RoundedCornerShape(50))
-                    .clickable { onOpenUpdateModal() }
+                    .clickable(enabled = updateState.canTriggerUpdate) { onOpenUpdateModal() }
                     .testTag("live_update_available_banner")
             ) {
                 Row(
@@ -192,7 +192,8 @@ fun AppUpdateTopPillBanner(
 }
 
 /**
- * Modal Dialog that pops up automatically when a newer version is published in Firestore.
+ * Modal Dialog that pops up automatically ONLY when a strictly newer semantic version
+ * with a valid Omni.apk asset is confirmed on GitHub Releases.
  */
 @Composable
 fun AppUpdateAvailableDialog(
@@ -202,7 +203,7 @@ fun AppUpdateAvailableDialog(
 ) {
     val context = LocalContext.current
     val remote = updateState.remoteRelease ?: return
-    if (!updateState.showUpdateDialog) return
+    if (!updateState.showUpdateDialog || !updateState.canTriggerUpdate) return
 
     val simpleNotes = remote.releaseNotes.ifBlank { AppReleaseMetadata.RELEASE_NOTES_SIMPLE }
 
@@ -299,6 +300,7 @@ fun AppUpdateAvailableDialog(
                         onShowMessage(msg)
                     }
                 },
+                enabled = updateState.canTriggerUpdate && !updateState.isDownloading,
                 colors = ButtonDefaults.buttonColors(containerColor = IncomeEmerald),
                 shape = RoundedCornerShape(50),
                 modifier = Modifier.testTag("confirm_update_now_btn")
@@ -330,7 +332,8 @@ fun AppUpdateAvailableDialog(
  * Displays ONLY:
  * - Installed version
  * - "Verificar atualização" button
- * - And ONLY when a newer version is available in Firestore: "Baixar atualização" button + simple release notes.
+ * - And ONLY when a strictly newer semantic version with Omni.apk is available on GitHub Releases:
+ *   "Baixar atualização" button + simple release notes.
  */
 @Composable
 fun AppUpdateControlCenterCard(
@@ -372,7 +375,7 @@ fun AppUpdateControlCenterCard(
                             .size(42.dp)
                             .clip(CircleShape)
                             .background(
-                                if (updateState.isUpdateAvailable) {
+                                if (updateState.canTriggerUpdate) {
                                     SavingsGold.copy(alpha = 0.2f)
                                 } else {
                                     IncomeEmerald.copy(alpha = 0.15f)
@@ -383,7 +386,7 @@ fun AppUpdateControlCenterCard(
                         Icon(
                             imageVector = Icons.Default.SystemUpdate,
                             contentDescription = null,
-                            tint = if (updateState.isUpdateAvailable) SavingsGold else IncomeEmerald,
+                            tint = if (updateState.canTriggerUpdate) SavingsGold else IncomeEmerald,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -405,24 +408,24 @@ fun AppUpdateControlCenterCard(
 
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = if (updateState.isUpdateAvailable) {
+                    color = if (updateState.canTriggerUpdate) {
                         SavingsGold.copy(alpha = 0.2f)
                     } else {
                         IncomeEmerald.copy(alpha = 0.15f)
                     }
                 ) {
                     Text(
-                        text = if (updateState.isUpdateAvailable) "Nova versão" else "Atualizado ✓",
+                        text = if (updateState.canTriggerUpdate) "Nova versão" else "Atualizado ✓",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = if (updateState.isUpdateAvailable) SavingsGold else IncomeEmerald,
+                        color = if (updateState.canTriggerUpdate) SavingsGold else IncomeEmerald,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
             }
 
-            // Show release notes and "Baixar atualização" ONLY when a newer version is available in Firestore
-            if (updateState.isUpdateAvailable && remote != null) {
+            // Show release notes and "Baixar atualização" ONLY when a newer version with Omni.apk is available on GitHub Releases
+            if (updateState.canTriggerUpdate && remote != null) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -453,15 +456,11 @@ fun AppUpdateControlCenterCard(
             ) {
                 OutlinedButton(
                     onClick = {
-                        updateManager.checkNow()
-                        triggerFeedback(
-                            if (updateState.isUpdateAvailable && remote != null) {
-                                "Nova versão v${remote.versionName} disponível para baixar!"
-                            } else {
-                                "Você já está com a versão mais recente instalada (v${updateState.localVersionName})."
-                            }
-                        )
+                        updateManager.checkNow { _, statusMsg ->
+                            triggerFeedback(statusMsg)
+                        }
                     },
+                    enabled = !updateState.isDownloading,
                     shape = RoundedCornerShape(50),
                     modifier = Modifier
                         .weight(1f)
@@ -476,13 +475,14 @@ fun AppUpdateControlCenterCard(
                     Text("Verificar atualização", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 }
 
-                if (updateState.isUpdateAvailable && remote != null) {
+                if (updateState.canTriggerUpdate && remote != null) {
                     Button(
                         onClick = {
                             updateManager.downloadAndInstallUpdate(context) { msg ->
                                 onShowMessage(msg)
                             }
                         },
+                        enabled = updateState.canTriggerUpdate && !updateState.isDownloading,
                         colors = ButtonDefaults.buttonColors(containerColor = IncomeEmerald),
                         shape = RoundedCornerShape(50),
                         modifier = Modifier

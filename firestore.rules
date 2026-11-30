@@ -234,6 +234,7 @@ service cloud.firestore {
                          'categoryBudgetsBrl', 'customCategories', 'muralItems',
                          'insulinConfigs', 'pregnancyDppDate', 'pregnancyComparisonMode',
                          'babyName', 'babyGender', 'geminiApiKey', 'priceSearchCity', 'memberHealthSettings', 'memberThemeProfiles',
+                         'brokerageCashByScope', 'investmentClassTargets',
                          'defaultSplitMode', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidHousehold(incoming());
@@ -250,12 +251,13 @@ service cloud.firestore {
                             existing().ownerId == request.auth.uid ||
                             ('memberUids' in existing() && existing().memberUids is list && request.auth.uid in existing().memberUids)) &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
-                             'name', 'memberUids', 'inviteOpen', 'migratedTo', 'monthlyIncomeBrl',
+                             'householdId', 'name', 'memberUids', 'inviteOpen', 'migratedTo', 'monthlyIncomeBrl',
                              'needsPercentage', 'wantsPercentage', 'savingsPercentage',
                              'memberIds', 'members', 'membersMap', 'bankAccounts',
                              'categoryBudgetsBrl', 'customCategories', 'muralItems',
                              'insulinConfigs', 'pregnancyDppDate', 'pregnancyComparisonMode',
                              'babyName', 'babyGender', 'geminiApiKey', 'priceSearchCity', 'memberHealthSettings', 'memberThemeProfiles',
+                             'brokerageCashByScope', 'investmentClassTargets',
                              'defaultSplitMode', 'updatedAt'
                            ])
                          ) ||
@@ -538,6 +540,97 @@ service cloud.firestore {
         allow create, update, delete: if isSignedIn() && isValidId(letterId) && isHouseholdMember(householdId);
       }
 
+      // Subcollection: Investments Portfolio (Ações, FIIs, Renda Fixa, ETFs / BDRs, Cripto)
+      function isValidInvestmentAsset(data) {
+        return !('id' in data) &&
+               data.householdId is string && data.householdId == householdId &&
+               data.userId is string && isValidId(data.userId) &&
+               data.ticker is string && data.ticker.size() >= 1 && data.ticker.size() <= 32 &&
+               data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+               data.assetClass is string && data.assetClass in ['Ações', 'FIIs', 'Renda Fixa', 'ETFs / BDRs', 'Cripto'] &&
+               data.quantity is number && data.quantity >= 0 && data.quantity <= 1000000000 &&
+               data.averagePriceBrl is number && data.averagePriceBrl >= 0 && data.averagePriceBrl <= 1000000000 &&
+               data.currentPriceBrl is number && data.currentPriceBrl >= 0 && data.currentPriceBrl <= 1000000000 &&
+               (!('totalFeesBrl' in data) || (data.totalFeesBrl is number && data.totalFeesBrl >= 0 && data.totalFeesBrl <= 1000000000)) &&
+               (!('realizedProfitBrl' in data) || (data.realizedProfitBrl is number)) &&
+               (!('totalSoldProceedsBrl' in data) || (data.totalSoldProceedsBrl is number && data.totalSoldProceedsBrl >= 0)) &&
+               (!('totalSoldCostBrl' in data) || (data.totalSoldCostBrl is number && data.totalSoldCostBrl >= 0)) &&
+               (!('privacyScope' in data) || data.privacyScope in ['FAMILY', 'PERSONAL']);
+      }
+
+      match /investments/{investmentId} {
+        allow get, list: if isSignedIn() && isHouseholdMember(householdId);
+        allow create: if isSignedIn() &&
+                         isValidId(investmentId) &&
+                         isHouseholdMember(householdId) &&
+                         incoming().userId == request.auth.uid &&
+                         isValidInvestmentAsset(incoming());
+        allow update: if isSignedIn() &&
+                         isValidId(investmentId) &&
+                         isHouseholdMember(householdId) &&
+                         incoming().householdId == existing().householdId &&
+                         incoming().userId == existing().userId &&
+                         isValidInvestmentAsset(incoming());
+        allow delete: if isSignedIn() && isValidId(investmentId) && isHouseholdMember(householdId);
+      }
+
+      // Subcollection: Investment Dividends (Anunciados / A Receber e Recebidos)
+      function isValidInvestmentDividend(data) {
+        return !('id' in data) &&
+               data.householdId is string && data.householdId == householdId &&
+               data.userId is string && isValidId(data.userId) &&
+               data.ticker is string && data.ticker.size() >= 1 && data.ticker.size() <= 32 &&
+               data.status is string && data.status in ['ANNOUNCED', 'RECEIVED'] &&
+               data.totalAmountBrl is number && data.totalAmountBrl >= 0 && data.totalAmountBrl <= 1000000000 &&
+               (!('amountPerUnitBrl' in data) || (data.amountPerUnitBrl is number && data.amountPerUnitBrl >= 0)) &&
+               (!('destinationMode' in data) || data.destinationMode in ['BROKERAGE', 'BANK_ACCOUNT']) &&
+               (!('privacyScope' in data) || data.privacyScope in ['FAMILY', 'PERSONAL']);
+      }
+
+      match /investment_dividends/{dividendId} {
+        allow get, list: if isSignedIn() && isHouseholdMember(householdId);
+        allow create: if isSignedIn() &&
+                         isValidId(dividendId) &&
+                         isHouseholdMember(householdId) &&
+                         incoming().userId == request.auth.uid &&
+                         isValidInvestmentDividend(incoming());
+        allow update: if isSignedIn() &&
+                         isValidId(dividendId) &&
+                         isHouseholdMember(householdId) &&
+                         incoming().householdId == existing().householdId &&
+                         incoming().userId == existing().userId &&
+                         isValidInvestmentDividend(incoming());
+        allow delete: if isSignedIn() && isValidId(dividendId) && isHouseholdMember(householdId);
+      }
+
+      // Subcollection: Baby Vaccines Calendar
+      function isValidBabyVaccine(data) {
+        return !('id' in data) &&
+               data.householdId is string && data.householdId == householdId &&
+               data.userId is string && isValidId(data.userId) &&
+               data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+               data.status is string && data.status in ['PENDING', 'SCHEDULED', 'TAKEN'] &&
+               (!('recommendedAgeMonths' in data) || (data.recommendedAgeMonths is int && data.recommendedAgeMonths >= 0 && data.recommendedAgeMonths <= 240)) &&
+               (!('expectedEpochDay' in data) || (data.expectedEpochDay is int && data.expectedEpochDay >= 0 && data.expectedEpochDay <= 100000)) &&
+               (!('actionDateEpochDay' in data) || (data.actionDateEpochDay is int && data.actionDateEpochDay >= 0 && data.actionDateEpochDay <= 100000));
+      }
+
+      match /baby_vaccines/{vaccineId} {
+        allow get, list: if isSignedIn() && isHouseholdMember(householdId);
+        allow create: if isSignedIn() &&
+                         isValidId(vaccineId) &&
+                         isHouseholdMember(householdId) &&
+                         incoming().userId == request.auth.uid &&
+                         isValidBabyVaccine(incoming());
+        allow update: if isSignedIn() &&
+                         isValidId(vaccineId) &&
+                         isHouseholdMember(householdId) &&
+                         incoming().householdId == existing().householdId &&
+                         incoming().userId == existing().userId &&
+                         isValidBabyVaccine(incoming());
+        allow delete: if isSignedIn() && isValidId(vaccineId) && isHouseholdMember(householdId);
+      }
+
       // Subcollection: HealthDocuments & Multi-Page Compressed Base64 Pages (<250 KB/page, Spark Plan)
       match /health_documents/{docId} {
         allow get, list: if isSignedIn() && isHouseholdMember(householdId);
@@ -548,36 +641,6 @@ service cloud.firestore {
           allow create, update, delete: if isSignedIn() && isValidId(pageId) && isHouseholdMember(householdId);
         }
       }
-    }
-
-    // 7. App Release & Live Update Metadata (/app_releases/latest)
-    function isValidAppRelease(data) {
-      return data.buildRevision is int && data.buildRevision >= 1 && data.buildRevision <= 9999999999999 &&
-             data.versionCode is int && data.versionCode >= 1 && data.versionCode <= 1000000 &&
-             data.versionName is string && data.versionName.size() >= 1 && data.versionName.size() <= 40 &&
-             data.dexSignature is string && data.dexSignature.size() >= 1 && data.dexSignature.size() <= 128 &&
-             data.releaseNotes is string && data.releaseNotes.size() <= 1500 &&
-             data.downloadUrl is string && data.downloadUrl.size() <= 500 &&
-             data.mandatory is bool &&
-             data.publishedBy is string && data.publishedBy.size() <= 80 &&
-             data.updatedAtEpochMs is int && data.updatedAtEpochMs >= 0 &&
-             (!('buildTimestampMs' in data) || (data.buildTimestampMs is int && data.buildTimestampMs >= 0));
-    }
-
-    match /app_releases/{releaseId} {
-      allow read: if releaseId == 'latest';
-      allow create, update: if releaseId == 'latest' &&
-                               incoming().keys().hasAll([
-                                 'buildRevision', 'versionCode', 'versionName', 'dexSignature',
-                                 'releaseNotes', 'downloadUrl', 'mandatory',
-                                 'publishedBy', 'updatedAtEpochMs'
-                               ]) &&
-                               incoming().keys().hasOnly([
-                                 'buildRevision', 'versionCode', 'versionName', 'dexSignature',
-                                 'releaseNotes', 'downloadUrl', 'mandatory',
-                                 'publishedBy', 'updatedAtEpochMs', 'buildTimestampMs'
-                               ]) &&
-                               isValidAppRelease(incoming());
     }
   }
 }

@@ -13,10 +13,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -26,7 +22,6 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 enum class DayShift(
@@ -207,14 +202,6 @@ class PrivateDiaryRepository(
         )
     }.getOrNull()
     private val auth: FirebaseAuth? = runCatching { FirebaseAuth.getInstance() }.getOrNull()
-
-    private val httpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(20, TimeUnit.SECONDS)
-            .build()
-    }
 
     private val _stateFlow = MutableStateFlow(loadInitialState())
     val stateFlow: StateFlow<PrivateDiaryState> = _stateFlow.asStateFlow()
@@ -560,6 +547,7 @@ class PrivateDiaryRepository(
     ): Int {
         var addedCount = 0
         val newEntriesToSync = mutableListOf<PrivateDiaryEntry>()
+        val newLettersToSync = mutableListOf<SupportLetterRecord>()
         updateState { current ->
             val mergedEntries = current.entries.toMutableList()
             importedEntries.forEach { item ->
@@ -584,6 +572,7 @@ class PrivateDiaryRepository(
                 }
                 if (!isDuplicate) {
                     mergedLetters.add(letter)
+                    newLettersToSync.add(letter)
                     addedCount++
                 }
             }
@@ -596,6 +585,34 @@ class PrivateDiaryRepository(
             )
         }
         newEntriesToSync.forEach { syncEntryToFirestore(it) }
+        newLettersToSync.forEach { syncSupportLetterToFirestore(it) }
+        return addedCount
+    }
+
+    fun mergeImportedDiaryLetters(importedLetters: List<DiaryLetterRecord>): Int {
+        if (importedLetters.isEmpty()) return 0
+        var addedCount = 0
+        val newLettersToSync = mutableListOf<DiaryLetterRecord>()
+        updateState { current ->
+            val merged = current.diaryLetters.toMutableList()
+            importedLetters.forEach { letter ->
+                val isDuplicate = merged.any { existing ->
+                    existing.id == letter.id ||
+                        (existing.dateIso == letter.dateIso &&
+                            existing.title.trim().equals(letter.title.trim(), ignoreCase = true) &&
+                            existing.content.trim() == letter.content.trim())
+                }
+                if (!isDuplicate && letter.content.isNotBlank()) {
+                    merged.add(letter)
+                    newLettersToSync.add(letter)
+                    addedCount++
+                }
+            }
+            current.copy(
+                diaryLetters = merged.sortedByDescending { it.createdAtEpochMs }
+            )
+        }
+        newLettersToSync.forEach { syncDiaryLetterToFirestore(it) }
         return addedCount
     }
 
@@ -936,33 +953,9 @@ class PrivateDiaryRepository(
             return "" to httpResult.userFriendlyErrorMessage
         }
 
-        val bodyStr = httpResult.responseBody
-        if (bodyStr.isNotBlank()) {
-            val json = JSONObject(bodyStr)
-            val candidates = json.optJSONArray("candidates")
-            val firstCandidate = candidates?.optJSONObject(0)
-            val content = firstCandidate?.optJSONObject("content")
-            val parts = content?.optJSONArray("parts")
-            var extractedText = ""
-            if (parts != null) {
-                for (i in 0 until parts.length()) {
-                    val partObj = parts.optJSONObject(i) ?: continue
-                    if (partObj.optBoolean("thought", false)) continue
-                    val t = partObj.optString("text", "").trim()
-                    if (t.isNotBlank()) {
-                        extractedText = t
-                    }
-                }
-                if (extractedText.isBlank() && parts.length() > 0) {
-                    extractedText = parts.optJSONObject(parts.length() - 1)
-                        ?.optString("text", "")
-                        ?.trim()
-                        .orEmpty()
-                }
-            }
-            if (extractedText.isNotBlank()) {
-                return extractedText to ""
-            }
+        val extractedText = GeminiResilientClient.extractResponseText(httpResult.responseBody)
+        if (extractedText.isNotBlank()) {
+            return extractedText to ""
         }
         return "" to GeminiResilientClient.FRIENDLY_HIGH_DEMAND_MESSAGE_PT
     }

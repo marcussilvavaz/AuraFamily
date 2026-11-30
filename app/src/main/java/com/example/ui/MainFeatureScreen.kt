@@ -31,6 +31,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Book
@@ -156,6 +157,15 @@ fun MainFeatureScreen(
     var showVoiceCommandSheet by remember { mutableStateOf(false) }
     var startVoiceListeningImmediately by remember { mutableStateOf(true) }
     var showQuickCreateChooserModal by remember { mutableStateOf(false) }
+    var showOmniGuideScreen by rememberSaveable { mutableStateOf(false) }
+    var guideInitialCategoryId by rememberSaveable { mutableStateOf(com.example.data.OmniGuideCategory.ALL.id) }
+    var firstVisitTipsRefreshVersion by rememberSaveable { mutableIntStateOf(0) }
+    var healthTargetSubTab by remember { mutableStateOf<Int?>(null) }
+    var healthTargetSubTabTrigger by rememberSaveable { mutableIntStateOf(0) }
+    var diarySubTabTrigger by rememberSaveable { mutableIntStateOf(0) }
+    var currentActiveDiarySubTab by rememberSaveable { mutableIntStateOf(0) }
+    var profileExpandSectionIndex by remember { mutableIntStateOf(0) }
+    var profileExpandSectionTrigger by rememberSaveable { mutableIntStateOf(0) }
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -180,6 +190,111 @@ fun MainFeatureScreen(
             showVoiceCommandSheet = true
         } else {
             audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    val openOmniGuide: (com.example.data.OmniGuideCategory) -> Unit = { category ->
+        guideInitialCategoryId = category.id
+        showOmniGuideScreen = true
+    }
+
+    val navigateFromGuideDestination: (com.example.data.OmniGuideDestination) -> Unit = { destination ->
+        when (destination) {
+            com.example.data.OmniGuideDestination.HUB -> {
+                showOmniGuideScreen = false
+                currentTab = 0
+            }
+            com.example.data.OmniGuideDestination.AGENDA -> {
+                showOmniGuideScreen = false
+                currentTab = 1
+            }
+            com.example.data.OmniGuideDestination.VOICE_COMMAND -> {
+                showOmniGuideScreen = false
+                triggerVoiceCommandInOneTap()
+            }
+            com.example.data.OmniGuideDestination.FINANCES_SUMMARY -> {
+                showOmniGuideScreen = false
+                selectedBankForDetailId = null
+                financeSubSection = 0
+                currentTab = 2
+            }
+            com.example.data.OmniGuideDestination.FINANCES_BANKS -> {
+                showOmniGuideScreen = false
+                selectedBankForDetailId = null
+                financeSubSection = 1
+                currentTab = 2
+            }
+            com.example.data.OmniGuideDestination.FINANCES_GOALS -> {
+                showOmniGuideScreen = false
+                selectedBankForDetailId = null
+                financeSubSection = 2
+                currentTab = 2
+            }
+            com.example.data.OmniGuideDestination.FINANCES_INVESTMENTS -> {
+                showOmniGuideScreen = false
+                customizationRepo.updateInvestmentsModule(true)
+                viewModel.syncMemberHealthSettingsToCloud(
+                    customizationRepo.currentMemberHealthSettingsMap()
+                )
+                selectedBankForDetailId = null
+                financeSubSection = 3
+                currentTab = 2
+            }
+            com.example.data.OmniGuideDestination.HEALTH_ROUTINE -> {
+                showOmniGuideScreen = false
+                healthTargetSubTab = 0
+                healthTargetSubTabTrigger++
+                currentTab = 5
+            }
+            com.example.data.OmniGuideDestination.HEALTH_DOCUMENTS -> {
+                showOmniGuideScreen = false
+                healthTargetSubTab = 1
+                healthTargetSubTabTrigger++
+                currentTab = 5
+            }
+            com.example.data.OmniGuideDestination.HEALTH_CONSULTATIONS_VACCINES -> {
+                showOmniGuideScreen = false
+                healthTargetSubTab = 2
+                healthTargetSubTabTrigger++
+                currentTab = 5
+            }
+            com.example.data.OmniGuideDestination.MURAL_SHOPPING -> {
+                showOmniGuideScreen = false
+                diaryInitialSubTab = 1
+                muralInitialSubTab = 0
+                diarySubTabTrigger++
+                currentTab = 6
+            }
+            com.example.data.OmniGuideDestination.DIARY -> {
+                showOmniGuideScreen = false
+                diaryInitialSubTab = 0
+                diarySubTabTrigger++
+                currentTab = 6
+            }
+            com.example.data.OmniGuideDestination.PROFILE_GEMINI_KEY -> {
+                showOmniGuideScreen = false
+                profileExpandSectionIndex = 3
+                profileExpandSectionTrigger++
+                currentTab = 3
+            }
+            com.example.data.OmniGuideDestination.PROFILE_COLOR_STUDIO -> {
+                showOmniGuideScreen = false
+                profileExpandSectionIndex = 1
+                profileExpandSectionTrigger++
+                currentTab = 3
+            }
+            com.example.data.OmniGuideDestination.PROFILE_BACKUP -> {
+                showOmniGuideScreen = false
+                profileExpandSectionIndex = 7
+                profileExpandSectionTrigger++
+                currentTab = 3
+            }
+            com.example.data.OmniGuideDestination.OPEN_AI_STUDIO_WEB -> {
+                val opened = com.example.data.OmniShareHelper.openGoogleAiStudioApiKeyPage(context)
+                if (!opened) {
+                    localStudioBanner = "Não foi possível abrir o navegador. Acesse aistudio.google.com/apikey"
+                }
+            }
         }
     }
 
@@ -245,6 +360,10 @@ fun MainFeatureScreen(
     val savingsGoalsState by viewModel.savingsGoalsState.collectAsStateWithLifecycle()
     val loansState by viewModel.loansState.collectAsStateWithLifecycle()
     val priceHistoryState by viewModel.priceHistoryState.collectAsStateWithLifecycle()
+    val investmentsState by viewModel.investmentsState.collectAsStateWithLifecycle()
+    val investmentDividendsState by viewModel.investmentDividendsState.collectAsStateWithLifecycle()
+    val quoteStatusMessage by viewModel.quoteStatusMessage.collectAsStateWithLifecycle()
+    val isRefreshingQuotes by viewModel.isRefreshingQuotes.collectAsStateWithLifecycle()
 
     val userProfile = (userProfileState as? UiState.Success)?.data
     val loadedHousehold = (householdState as? UiState.Success)?.data
@@ -479,6 +598,8 @@ fun MainFeatureScreen(
     val subscriptions = (subscriptionsState as? UiState.Success)?.data.orEmpty()
     val savingsGoals = (savingsGoalsState as? UiState.Success)?.data.orEmpty()
     val loans = (loansState as? UiState.Success)?.data.orEmpty()
+    val investments = (investmentsState as? UiState.Success)?.data.orEmpty()
+    val investmentDividends = (investmentDividendsState as? UiState.Success)?.data.orEmpty()
 
     val migrationRepository = remember(context) {
         com.example.data.AuraFirestoreRepository(context.applicationContext)
@@ -597,7 +718,8 @@ fun MainFeatureScreen(
         showAddTransactionDialog,
         editingTransaction,
         showVoiceCommandSheet,
-        showModularOnboardingModal
+        showModularOnboardingModal,
+        showOmniGuideScreen
     ) {
         localStudioBanner = null
         viewModel.clearStatusBanner()
@@ -714,24 +836,62 @@ fun MainFeatureScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = when (currentTab) {
-                                    0 -> "🏠 ${household.name.ifBlank { "Omni Família" }}"
-                                    1 -> "📅 Agenda & Rotina"
-                                    2 -> "💳 Finanças & Cartões"
-                                    5 -> if (customizationConfig.diabetesEnabled) "🩺 Saúde & Glicemia" else "🩺 Saúde"
-                                    6 -> if (diaryInitialSubTab == 1) "📌 Mural da Família" else "📔 Diário & Mural"
-                                    else -> "Omni"
-                                },
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .padding(end = 8.dp)
-                            )
+                                    .padding(end = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = when (currentTab) {
+                                        0 -> "🏠 ${household.name.ifBlank { "Omni Família" }}"
+                                        1 -> "📅 Agenda & Rotina"
+                                        2 -> "💳 Finanças & Cartões"
+                                        5 -> if (customizationConfig.diabetesEnabled) "🩺 Saúde & Glicemia" else "🩺 Saúde"
+                                        6 -> if (currentActiveDiarySubTab == 1) "📌 Mural da Família" else "📔 Diário & Mural"
+                                        else -> "Omni"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            val category = when (currentTab) {
+                                                0 -> com.example.data.OmniGuideCategory.HUB
+                                                1 -> com.example.data.OmniGuideCategory.AGENDA_VOICE
+                                                2 -> com.example.data.OmniGuideCategory.FINANCES
+                                                5 -> com.example.data.OmniGuideCategory.HEALTH
+                                                6 -> if (currentActiveDiarySubTab == 1) {
+                                                    com.example.data.OmniGuideCategory.MURAL_SHOPPING
+                                                } else {
+                                                    com.example.data.OmniGuideCategory.DIARY
+                                                }
+                                                else -> com.example.data.OmniGuideCategory.ALL
+                                            }
+                                            openOmniGuide(category)
+                                        }
+                                        .testTag("top_bar_help_guide_btn")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                                            contentDescription = "Como Usar o Omni",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
 
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -971,6 +1131,38 @@ fun MainFeatureScreen(
                         }
                     }
 
+                    when (currentTab) {
+                        0 -> OmniFirstVisitTipBanner(
+                            tipId = com.example.data.OmniFirstVisitTipId.HUB,
+                            refreshTrigger = firstVisitTipsRefreshVersion,
+                            onOpenGuide = openOmniGuide,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 760.dp)
+                                .padding(horizontal = 16.dp)
+                        )
+                        2 -> if (selectedBankForDetailId == null) {
+                            OmniFirstVisitTipBanner(
+                                tipId = com.example.data.OmniFirstVisitTipId.FINANCES,
+                                refreshTrigger = firstVisitTipsRefreshVersion,
+                                onOpenGuide = openOmniGuide,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 760.dp)
+                                    .padding(horizontal = 16.dp)
+                            )
+                        }
+                        5 -> OmniFirstVisitTipBanner(
+                            tipId = com.example.data.OmniFirstVisitTipId.HEALTH_DOCS,
+                            refreshTrigger = firstVisitTipsRefreshVersion,
+                            onOpenGuide = openOmniGuide,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 760.dp)
+                                .padding(horizontal = 16.dp)
+                        )
+                    }
+
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1186,6 +1378,14 @@ fun MainFeatureScreen(
                                         }
                                     )
                                 } else {
+                                    val showInvestmentsSubTab = customizationConfig.investmentsEnabled ||
+                                        investments.isNotEmpty() ||
+                                        investmentDividends.isNotEmpty()
+                                    LaunchedEffect(showInvestmentsSubTab) {
+                                        if (!showInvestmentsSubTab && financeSubSection == 3) {
+                                            financeSubSection = 0
+                                        }
+                                    }
                                     Column(modifier = Modifier.fillMaxSize()) {
                                         Row(
                                             modifier = Modifier
@@ -1195,11 +1395,15 @@ fun MainFeatureScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            listOf(
-                                                0 to "Resumo",
-                                                1 to "Contas & Cartões",
-                                                2 to "Metas & Fixas"
-                                            ).forEach { (idx, title) ->
+                                            val financeSubTabs = buildList {
+                                                add(0 to "Resumo")
+                                                add(1 to "Contas & Cartões")
+                                                add(2 to "Metas & Fixas")
+                                                if (showInvestmentsSubTab) {
+                                                    add(3 to "📈 Investimentos")
+                                                }
+                                            }
+                                            financeSubTabs.forEach { (idx, title) ->
                                                 FilterChip(
                                                     selected = financeSubSection == idx,
                                                     onClick = { financeSubSection = idx },
@@ -1349,7 +1553,7 @@ fun MainFeatureScreen(
                                                     onDeleteSubscription = { viewModel.deleteSubscription(it) }
                                                 )
 
-                                                else -> SavingsReportsScreen(
+                                                2 -> SavingsReportsScreen(
                                                     selectedYearMonth = selectedYearMonth,
                                                     household = household,
                                                     transactions = transactions,
@@ -1437,6 +1641,48 @@ fun MainFeatureScreen(
                                                         viewModel.registerLoanPayment(context, loan, amt, epoch, accId, accName, notes)
                                                     }
                                                 )
+
+                                                else -> InvestmentsScreen(
+                                                    household = household,
+                                                    currentUserId = userProfile?.uid.orEmpty(),
+                                                    assets = investments,
+                                                    dividends = investmentDividends,
+                                                    isRefreshingQuotes = isRefreshingQuotes,
+                                                    quoteStatusMessage = quoteStatusMessage,
+                                                    onRefreshQuotes = { force ->
+                                                        viewModel.refreshPortfolioQuotes(context, force)
+                                                    },
+                                                    onSaveAsset = { asset, debitMode, accId, accName ->
+                                                        viewModel.saveInvestmentAsset(asset, debitMode, accId, accName)
+                                                    },
+                                                    onContributeAsset = { asset, qty, unitPrice, fees, sourceMode, accId, accName ->
+                                                        viewModel.contributeToInvestmentAsset(asset, qty, unitPrice, fees, sourceMode, accId, accName)
+                                                    },
+                                                    onSellAsset = { asset, qty, unitPrice, fees, destMode, accId, accName ->
+                                                        viewModel.sellInvestmentAsset(asset, qty, unitPrice, fees, destMode, accId, accName)
+                                                    },
+                                                    onUpdateManualPrice = { asset, newPrice, manualLock ->
+                                                        viewModel.updateInvestmentPriceManual(asset, newPrice, manualLock)
+                                                    },
+                                                    onDeleteAsset = { assetId ->
+                                                        viewModel.deleteInvestmentAsset(assetId)
+                                                    },
+                                                    onSaveOrConfirmDividend = { dividend, isConfirming ->
+                                                        viewModel.saveOrConfirmDividend(dividend, isConfirming)
+                                                    },
+                                                    onDeleteDividend = { dividendId ->
+                                                        viewModel.deleteInvestmentDividend(dividendId)
+                                                    },
+                                                    onAdjustBrokerageCash = { scopeFilter, amount, isDeposit, isAbsoluteSet, accId, accName ->
+                                                        viewModel.adjustBrokerageCash(scopeFilter, amount, isDeposit, isAbsoluteSet, accId, accName)
+                                                    },
+                                                    onUpdateClassTargets = { targets ->
+                                                        viewModel.updateInvestmentClassTargets(targets)
+                                                    },
+                                                    onShowBannerMessage = { msg ->
+                                                        localStudioBanner = msg
+                                                    }
+                                                )
                                             }
                                         }
                                     }
@@ -1450,7 +1696,7 @@ fun MainFeatureScreen(
                                 customizationConfig = customizationConfig,
                                 customizationRepo = customizationRepo,
                                 userEmail = userEmail,
-                                syncedItemsTotalCount = tasks.size + transactions.size + subscriptions.size + savingsGoals.size + loans.size + household.muralItems.size + diaryState.entries.size + healthState.glucoseRecords.size + healthState.bloodPressureRecords.size,
+                                syncedItemsTotalCount = tasks.size + transactions.size + subscriptions.size + savingsGoals.size + loans.size + investments.size + investmentDividends.size + household.muralItems.size + diaryState.entries.size + healthState.glucoseRecords.size + healthState.bloodPressureRecords.size + healthState.babyVaccines.size,
                                 onForceCloudSyncNow = {
                                     viewModel.forceFullCloudSyncNow(
                                         context = context,
@@ -1540,7 +1786,10 @@ fun MainFeatureScreen(
                                 },
                                 onReplayGuidedOnboarding = {
                                     showModularOnboardingModal = true
-                                }
+                                },
+                                onOpenGuide = openOmniGuide,
+                                externalExpandSectionTrigger = profileExpandSectionTrigger,
+                                externalExpandSectionIndex = profileExpandSectionIndex
                             )
 
                             // 5: SAÚDE (3 SUB-ABAS: Rotina, Documentos, Consultas & Dúvidas)
@@ -1605,7 +1854,23 @@ fun MainFeatureScreen(
                                 },
                                 onDeleteLinkedTask = { taskId ->
                                     viewModel.deleteLinkedMedicalOrderTask(context, taskId)
-                                }
+                                },
+                                onScheduleVaccineInAgenda = { vaccineName, doseLabel, babyDisplayLabel, dateEpochDay, alarmHour, alarmMinute, notes, existingLinkedTaskId, onTaskLinked ->
+                                    viewModel.scheduleOrUpdateBabyVaccineTask(
+                                        context = context,
+                                        vaccineName = vaccineName,
+                                        doseLabel = doseLabel,
+                                        babyDisplayLabel = babyDisplayLabel,
+                                        dateEpochDay = dateEpochDay,
+                                        alarmHour = alarmHour,
+                                        alarmMinute = alarmMinute,
+                                        notes = notes,
+                                        existingLinkedTaskId = existingLinkedTaskId,
+                                        onTaskLinked = onTaskLinked
+                                    )
+                                },
+                                externalHealthSubTab = healthTargetSubTab,
+                                externalHealthSubTabTrigger = healthTargetSubTabTrigger
                             )
 
                             // 6: DIÁRIO PRIVADO (BLOQUEADO) & MURAL DA FAMÍLIA (COMPARTILHADO)
@@ -1709,13 +1974,28 @@ fun MainFeatureScreen(
                                         targetAccount = targetAcc
                                     )
                                 },
-                                onShowBannerMessage = { localStudioBanner = it }
+                                onShowBannerMessage = { localStudioBanner = it },
+                                externalSubTabTrigger = diarySubTabTrigger,
+                                onActiveSubTabChanged = { currentActiveDiarySubTab = it },
+                                firstVisitTipsRefreshTrigger = firstVisitTipsRefreshVersion,
+                                onOpenGuide = openOmniGuide
                             )
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showOmniGuideScreen) {
+        OmniGuideScreen(
+            customizationConfig = customizationConfig,
+            initialCategory = com.example.data.OmniGuideCategory.fromId(guideInitialCategoryId),
+            onClose = { showOmniGuideScreen = false },
+            onNavigateToDestination = navigateFromGuideDestination,
+            onTipsReset = { firstVisitTipsRefreshVersion++ },
+            onShowMessage = { localStudioBanner = it }
+        )
     }
 
     // Real-time In-App Update Modal Dialog
@@ -1840,7 +2120,9 @@ fun MainFeatureScreen(
                     )
                 }
                 localStudioBanner = "🛒 ${items.size} item(ns) adicionado(s) ao Mural da Família ($category)!"
-            }
+            },
+            firstVisitTipsRefreshTrigger = firstVisitTipsRefreshVersion,
+            onOpenGuide = openOmniGuide
         )
     }
 

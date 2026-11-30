@@ -41,6 +41,12 @@ class LocalOfflineStore(context: Context) {
     private val _priceHistoryFlow = MutableStateFlow(loadPriceHistory())
     val priceHistoryFlow: StateFlow<List<PriceHistoryEntry>> = _priceHistoryFlow.asStateFlow()
 
+    private val _investmentsFlow = MutableStateFlow(loadInvestments())
+    val investmentsFlow: StateFlow<List<InvestmentAsset>> = _investmentsFlow.asStateFlow()
+
+    private val _investmentDividendsFlow = MutableStateFlow(loadInvestmentDividends())
+    val investmentDividendsFlow: StateFlow<List<InvestmentDividendRecord>> = _investmentDividendsFlow.asStateFlow()
+
     private fun loadUserProfile(): UserProfile {
         val houseId = prefs.getString(KEY_HOUSEHOLD_ID, "FAM_OMNI_LOCAL") ?: "FAM_OMNI_LOCAL"
         val theme = prefs.getString(KEY_THEME_MODE, "SYSTEM") ?: "SYSTEM"
@@ -364,6 +370,14 @@ class LocalOfflineStore(context: Context) {
         val geminiKey = prefs.getString(KEY_GEMINI_API_KEY, "") ?: ""
         val priceSearchCity = (prefs.getString(KEY_PRICE_SEARCH_CITY, "Rio de Janeiro - RJ") ?: "Rio de Janeiro - RJ")
             .ifBlank { "Rio de Janeiro - RJ" }
+        val brokerageCashRaw = prefs.getString(KEY_BROKERAGE_CASH_JSON, null)
+        val brokerageCashMap = runCatching {
+            if (brokerageCashRaw.isNullOrBlank()) emptyMap() else deserializeDoubleMap(JSONObject(brokerageCashRaw))
+        }.getOrDefault(emptyMap())
+        val targetsRaw = prefs.getString(KEY_INVESTMENT_TARGETS_JSON, null)
+        val targetsMap = runCatching {
+            if (targetsRaw.isNullOrBlank()) emptyMap() else deserializeDoubleMap(JSONObject(targetsRaw))
+        }.getOrDefault(emptyMap())
         return Household(
             id = houseId,
             householdId = houseId,
@@ -386,8 +400,27 @@ class LocalOfflineStore(context: Context) {
             bankAccounts = loadBankAccounts(),
             categoryBudgetsBrl = budgetsMap,
             customCategories = customCatsList,
-            muralItems = OmniBackupAndMigrationManager.getFamilyMuralItems(appContext)
+            muralItems = OmniBackupAndMigrationManager.getFamilyMuralItems(appContext),
+            brokerageCashByScope = brokerageCashMap,
+            investmentClassTargets = targetsMap
         )
+    }
+
+    fun updateBrokerageCashAndTargets(
+        brokerageCashByScope: Map<String, Double> = _householdFlow.value.brokerageCashByScope,
+        investmentClassTargets: Map<String, Double> = _householdFlow.value.investmentClassTargets
+    ) {
+        val cleanCash = brokerageCashByScope.mapValues { (_, v) ->
+            PortfolioMetricsEngine.round2(v.coerceAtLeast(0.0))
+        }
+        val cleanTargets = investmentClassTargets.mapValues { (_, v) ->
+            PortfolioMetricsEngine.round2(v.coerceIn(0.0, 100.0))
+        }
+        prefs.edit()
+            .putString(KEY_BROKERAGE_CASH_JSON, serializeDoubleMap(cleanCash).toString())
+            .putString(KEY_INVESTMENT_TARGETS_JSON, serializeDoubleMap(cleanTargets).toString())
+            .apply()
+        _householdFlow.value = loadHousehold()
     }
 
     fun updateHouseholdPregnancyAndBabyConfig(
@@ -418,19 +451,6 @@ class LocalOfflineStore(context: Context) {
 
     fun updateHouseholdInviteOpen(inviteOpen: Boolean) {
         prefs.edit().putBoolean(KEY_INVITE_OPEN, inviteOpen).apply()
-        _householdFlow.value = loadHousehold()
-    }
-
-    fun updateCategoryBudget(category: String, limitBrl: Double) {
-        val cleanCat = category.trim()
-        if (cleanCat.isEmpty()) return
-        val current = _householdFlow.value.categoryBudgetsBrl.toMutableMap()
-        if (limitBrl <= 0.0) {
-            current.remove(cleanCat)
-        } else {
-            current[cleanCat] = limitBrl
-        }
-        prefs.edit().putString(KEY_CATEGORY_BUDGETS_JSON, serializeDoubleMap(current).toString()).apply()
         _householdFlow.value = loadHousehold()
     }
 
@@ -1976,7 +1996,7 @@ class LocalOfflineStore(context: Context) {
      * Resolve o ID e o nome real do membro conectado atualmente (ex.: Marcus ou Nathalia),
      * evitando placeholders genéricos como "Você" ou "Família".
      */
-    fun resolveLoggedMemberBadge(fallbackName: String = "Marcus"): FamilyMemberBadge {
+    fun resolveLoggedMemberBadge(fallbackName: String = "Membro"): FamilyMemberBadge {
         val profile = _userProfileFlow.value
         val household = _householdFlow.value
         fun isBad(raw: String): Boolean {
@@ -2002,7 +2022,7 @@ class LocalOfflineStore(context: Context) {
         val resolvedName = cleanProfileName
             ?: matchedMember?.displayName?.trim()
             ?: fallbackName.trim().takeIf { !isBad(it) }
-            ?: "Marcus"
+            ?: "Membro"
         val resolvedId = matchedMember?.userId?.takeIf { it.isNotBlank() }
             ?: profile.userId.takeIf { it.isNotBlank() && it != LOCAL_USER_ID }
             ?: "mem_${resolvedName.lowercase()}"
@@ -2061,7 +2081,9 @@ class LocalOfflineStore(context: Context) {
             prevHouse.muralItems != cleanMural ||
             prevHouse.members != household.members ||
             prevHouse.name != household.name ||
-            prevHouse.priceSearchCity != cleanPriceCity
+            prevHouse.priceSearchCity != cleanPriceCity ||
+            prevHouse.brokerageCashByScope != household.brokerageCashByScope ||
+            prevHouse.investmentClassTargets != household.investmentClassTargets
 
         saveBankAccounts(sanitizedAccounts)
         saveExtraMembers(household.members)
@@ -2082,6 +2104,8 @@ class LocalOfflineStore(context: Context) {
             .putString(KEY_PRICE_SEARCH_CITY, cleanPriceCity)
             .putString(KEY_CATEGORY_BUDGETS_JSON, serializeDoubleMap(household.categoryBudgetsBrl).toString())
             .putString(KEY_CUSTOM_CATEGORIES_JSON, serializeStringList(household.customCategories).toString())
+            .putString(KEY_BROKERAGE_CASH_JSON, serializeDoubleMap(household.brokerageCashByScope).toString())
+            .putString(KEY_INVESTMENT_TARGETS_JSON, serializeDoubleMap(household.investmentClassTargets).toString())
             .apply()
 
         OmniBackupAndMigrationManager.saveFamilyMuralItems(appContext, cleanMural, notifyWidgets = false)
@@ -2492,6 +2516,257 @@ class LocalOfflineStore(context: Context) {
         _priceHistoryFlow.value = sorted
     }
 
+    // ==================== Investimentos & Proventos ====================
+
+    private fun loadInvestments(): List<InvestmentAsset> {
+        val raw = prefs.getString(KEY_INVESTMENTS_JSON, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "").trim()
+                    val ticker = obj.optString("ticker", "").trim().uppercase(Locale.ROOT)
+                    if (id.isBlank() || ticker.isBlank()) continue
+                    add(
+                        InvestmentAsset(
+                            id = id,
+                            householdId = obj.optString("householdId", "FAM_OMNI_LOCAL"),
+                            userId = obj.optString("userId", LOCAL_USER_ID),
+                            ticker = ticker,
+                            name = obj.optString("name", ticker).ifBlank { ticker },
+                            assetClass = InvestmentClass.normalizeClass(obj.optString("assetClass", InvestmentClass.ACOES)),
+                            quantity = obj.optDouble("quantity", 0.0).coerceAtLeast(0.0),
+                            averagePriceBrl = obj.optDouble("averagePriceBrl", 0.0).coerceAtLeast(0.0),
+                            totalFeesBrl = obj.optDouble("totalFeesBrl", 0.0).coerceAtLeast(0.0),
+                            currentPriceBrl = obj.optDouble("currentPriceBrl", 0.0).coerceAtLeast(0.0),
+                            lastQuoteUpdatedAtMillis = obj.optLong("lastQuoteUpdatedAtMillis", 0L),
+                            manualPriceOverride = obj.optBoolean("manualPriceOverride", false),
+                            fixedIncomeRateLabel = obj.optString("fixedIncomeRateLabel", ""),
+                            brokerName = obj.optString("brokerName", "Corretora").ifBlank { "Corretora" },
+                            privacyScope = if (obj.optString("privacyScope") == PrivacyScope.PERSONAL) PrivacyScope.PERSONAL else PrivacyScope.FAMILY,
+                            memberId = obj.optString("memberId", ""),
+                            memberName = obj.optString("memberName", ""),
+                            realizedProfitBrl = obj.optDouble("realizedProfitBrl", 0.0),
+                            totalSoldProceedsBrl = obj.optDouble("totalSoldProceedsBrl", 0.0).coerceAtLeast(0.0),
+                            totalSoldCostBrl = obj.optDouble("totalSoldCostBrl", 0.0).coerceAtLeast(0.0),
+                            notes = obj.optString("notes", ""),
+                            createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }.sortedWith(compareByDescending<InvestmentAsset> { it.currentValueBrl }.thenBy { it.ticker })
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveInvestments(list: List<InvestmentAsset>) {
+        val arr = JSONArray()
+        list.forEach { asset ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", asset.id)
+                    put("householdId", asset.householdId)
+                    put("userId", asset.userId)
+                    put("ticker", asset.ticker)
+                    put("name", asset.name)
+                    put("assetClass", InvestmentClass.normalizeClass(asset.assetClass))
+                    put("quantity", asset.quantity)
+                    put("averagePriceBrl", asset.averagePriceBrl)
+                    put("totalFeesBrl", asset.totalFeesBrl)
+                    put("currentPriceBrl", asset.currentPriceBrl)
+                    put("lastQuoteUpdatedAtMillis", asset.lastQuoteUpdatedAtMillis)
+                    put("manualPriceOverride", asset.manualPriceOverride)
+                    put("fixedIncomeRateLabel", asset.fixedIncomeRateLabel)
+                    put("brokerName", asset.brokerName)
+                    put("privacyScope", asset.privacyScope)
+                    put("memberId", asset.memberId)
+                    put("memberName", asset.memberName)
+                    put("realizedProfitBrl", asset.realizedProfitBrl)
+                    put("totalSoldProceedsBrl", asset.totalSoldProceedsBrl)
+                    put("totalSoldCostBrl", asset.totalSoldCostBrl)
+                    put("notes", asset.notes)
+                    put("createdAtMillis", asset.createdAtMillis)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_INVESTMENTS_JSON, arr.toString()).apply()
+    }
+
+    fun saveInvestmentAsset(asset: InvestmentAsset): InvestmentAsset {
+        val cleanId = asset.id.ifBlank { "inv_" + UUID.randomUUID().toString().take(8) }
+        val cleanTicker = asset.ticker.trim().uppercase(Locale.ROOT).take(32).ifBlank { "ATIVO" }
+        val cleanAsset = asset.copy(
+            id = cleanId,
+            householdId = asset.householdId.ifBlank { _householdFlow.value.householdId },
+            userId = asset.userId.ifBlank { LOCAL_USER_ID },
+            ticker = cleanTicker,
+            name = asset.name.trim().ifBlank { cleanTicker }.take(120),
+            assetClass = InvestmentClass.normalizeClass(asset.assetClass),
+            quantity = asset.quantity.coerceAtLeast(0.0),
+            averagePriceBrl = asset.averagePriceBrl.coerceAtLeast(0.0),
+            totalFeesBrl = asset.totalFeesBrl.coerceAtLeast(0.0),
+            currentPriceBrl = asset.currentPriceBrl.coerceAtLeast(0.0),
+            brokerName = asset.brokerName.trim().ifBlank { "Corretora" }.take(60),
+            privacyScope = if (asset.privacyScope == PrivacyScope.PERSONAL) PrivacyScope.PERSONAL else PrivacyScope.FAMILY
+        )
+        val current = _investmentsFlow.value.toMutableList()
+        val idx = current.indexOfFirst { it.id == cleanId }
+        if (idx >= 0) current[idx] = cleanAsset else current.add(cleanAsset)
+        val sorted = current.sortedWith(compareByDescending<InvestmentAsset> { it.currentValueBrl }.thenBy { it.ticker })
+        saveInvestments(sorted)
+        _investmentsFlow.value = sorted
+        return cleanAsset
+    }
+
+    fun updateInvestmentAssetPricesBatch(pricesByAssetId: Map<String, Double>, updatedAtMillis: Long = System.currentTimeMillis()) {
+        if (pricesByAssetId.isEmpty()) return
+        val updated = _investmentsFlow.value.map { asset ->
+            val newPrice = pricesByAssetId[asset.id]
+            if (newPrice != null && newPrice > 0.0 && !asset.manualPriceOverride) {
+                asset.copy(
+                    currentPriceBrl = PortfolioMetricsEngine.round2(newPrice),
+                    lastQuoteUpdatedAtMillis = updatedAtMillis
+                )
+            } else {
+                asset
+            }
+        }.sortedWith(compareByDescending<InvestmentAsset> { it.currentValueBrl }.thenBy { it.ticker })
+        saveInvestments(updated)
+        _investmentsFlow.value = updated
+    }
+
+    fun deleteInvestmentAsset(assetId: String) {
+        val updated = _investmentsFlow.value.filterNot { it.id == assetId }
+        saveInvestments(updated)
+        _investmentsFlow.value = updated
+    }
+
+    fun syncRemoteInvestments(list: List<InvestmentAsset>) {
+        val sorted = list.sortedWith(compareByDescending<InvestmentAsset> { it.currentValueBrl }.thenBy { it.ticker })
+        if (sorted == _investmentsFlow.value) return
+        saveInvestments(sorted)
+        _investmentsFlow.value = sorted
+    }
+
+    private fun loadInvestmentDividends(): List<InvestmentDividendRecord> {
+        val raw = prefs.getString(KEY_DIVIDENDS_JSON, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "").trim()
+                    val ticker = obj.optString("ticker", "").trim().uppercase(Locale.ROOT)
+                    if (id.isBlank() || ticker.isBlank()) continue
+                    val payEpoch = obj.optLong("paymentDateEpochDay", DateCalendarUtils.todayEpochDay())
+                    add(
+                        InvestmentDividendRecord(
+                            id = id,
+                            householdId = obj.optString("householdId", "FAM_OMNI_LOCAL"),
+                            userId = obj.optString("userId", LOCAL_USER_ID),
+                            assetId = obj.optString("assetId", ""),
+                            ticker = ticker,
+                            assetName = obj.optString("assetName", ticker).ifBlank { ticker },
+                            assetClass = InvestmentClass.normalizeClass(obj.optString("assetClass", InvestmentClass.ACOES)),
+                            dividendType = obj.optString("dividendType", "Dividendo").ifBlank { "Dividendo" },
+                            status = DividendStatus.normalize(obj.optString("status", DividendStatus.RECEIVED)),
+                            amountPerUnitBrl = obj.optDouble("amountPerUnitBrl", 0.0).coerceAtLeast(0.0),
+                            totalAmountBrl = obj.optDouble("totalAmountBrl", 0.0).coerceAtLeast(0.0),
+                            exDateEpochDay = obj.optLong("exDateEpochDay", 0L),
+                            paymentDateEpochDay = payEpoch,
+                            yearMonth = obj.optString("yearMonth", "").ifBlank { DateCalendarUtils.yearMonthFromEpochDay(payEpoch) },
+                            destinationMode = DividendDestinationMode.normalize(obj.optString("destinationMode", DividendDestinationMode.BROKERAGE)),
+                            linkedAccountId = obj.optString("linkedAccountId", ""),
+                            linkedAccountName = obj.optString("linkedAccountName", ""),
+                            linkedTransactionId = obj.optString("linkedTransactionId", ""),
+                            privacyScope = if (obj.optString("privacyScope") == PrivacyScope.PERSONAL) PrivacyScope.PERSONAL else PrivacyScope.FAMILY,
+                            memberId = obj.optString("memberId", ""),
+                            memberName = obj.optString("memberName", ""),
+                            sourceKind = obj.optString("sourceKind", "MANUAL"),
+                            notes = obj.optString("notes", ""),
+                            createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }.sortedWith(compareByDescending<InvestmentDividendRecord> { it.paymentDateEpochDay }.thenByDescending { it.createdAtMillis })
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveInvestmentDividends(list: List<InvestmentDividendRecord>) {
+        val arr = JSONArray()
+        list.forEach { div ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", div.id)
+                    put("householdId", div.householdId)
+                    put("userId", div.userId)
+                    put("assetId", div.assetId)
+                    put("ticker", div.ticker)
+                    put("assetName", div.assetName)
+                    put("assetClass", InvestmentClass.normalizeClass(div.assetClass))
+                    put("dividendType", div.dividendType)
+                    put("status", DividendStatus.normalize(div.status))
+                    put("amountPerUnitBrl", div.amountPerUnitBrl)
+                    put("totalAmountBrl", div.totalAmountBrl)
+                    put("exDateEpochDay", div.exDateEpochDay)
+                    put("paymentDateEpochDay", div.paymentDateEpochDay)
+                    put("yearMonth", div.yearMonth)
+                    put("destinationMode", DividendDestinationMode.normalize(div.destinationMode))
+                    put("linkedAccountId", div.linkedAccountId)
+                    put("linkedAccountName", div.linkedAccountName)
+                    put("linkedTransactionId", div.linkedTransactionId)
+                    put("privacyScope", div.privacyScope)
+                    put("memberId", div.memberId)
+                    put("memberName", div.memberName)
+                    put("sourceKind", div.sourceKind)
+                    put("notes", div.notes)
+                    put("createdAtMillis", div.createdAtMillis)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_DIVIDENDS_JSON, arr.toString()).apply()
+    }
+
+    fun saveInvestmentDividend(dividend: InvestmentDividendRecord): InvestmentDividendRecord {
+        val cleanId = dividend.id.ifBlank { "div_" + UUID.randomUUID().toString().take(8) }
+        val cleanPayEpoch = if (dividend.paymentDateEpochDay > 0L) dividend.paymentDateEpochDay else DateCalendarUtils.todayEpochDay()
+        val cleanDiv = dividend.copy(
+            id = cleanId,
+            householdId = dividend.householdId.ifBlank { _householdFlow.value.householdId },
+            userId = dividend.userId.ifBlank { LOCAL_USER_ID },
+            ticker = dividend.ticker.trim().uppercase(Locale.ROOT).take(32).ifBlank { "ATIVO" },
+            assetName = dividend.assetName.trim().ifBlank { dividend.ticker }.take(120),
+            assetClass = InvestmentClass.normalizeClass(dividend.assetClass),
+            status = DividendStatus.normalize(dividend.status),
+            amountPerUnitBrl = dividend.amountPerUnitBrl.coerceAtLeast(0.0),
+            totalAmountBrl = PortfolioMetricsEngine.round2(dividend.totalAmountBrl.coerceAtLeast(0.0)),
+            paymentDateEpochDay = cleanPayEpoch,
+            yearMonth = dividend.yearMonth.ifBlank { DateCalendarUtils.yearMonthFromEpochDay(cleanPayEpoch) },
+            destinationMode = DividendDestinationMode.normalize(dividend.destinationMode),
+            privacyScope = if (dividend.privacyScope == PrivacyScope.PERSONAL) PrivacyScope.PERSONAL else PrivacyScope.FAMILY
+        )
+        val current = _investmentDividendsFlow.value.toMutableList()
+        val idx = current.indexOfFirst { it.id == cleanId }
+        if (idx >= 0) current[idx] = cleanDiv else current.add(cleanDiv)
+        val sorted = current.sortedWith(compareByDescending<InvestmentDividendRecord> { it.paymentDateEpochDay }.thenByDescending { it.createdAtMillis })
+        saveInvestmentDividends(sorted)
+        _investmentDividendsFlow.value = sorted
+        return cleanDiv
+    }
+
+    fun deleteInvestmentDividend(dividendId: String) {
+        val updated = _investmentDividendsFlow.value.filterNot { it.id == dividendId }
+        saveInvestmentDividends(updated)
+        _investmentDividendsFlow.value = updated
+    }
+
+    fun syncRemoteInvestmentDividends(list: List<InvestmentDividendRecord>) {
+        val sorted = list.sortedWith(compareByDescending<InvestmentDividendRecord> { it.paymentDateEpochDay }.thenByDescending { it.createdAtMillis })
+        if (sorted == _investmentDividendsFlow.value) return
+        saveInvestmentDividends(sorted)
+        _investmentDividendsFlow.value = sorted
+    }
+
     /**
      * Substitui o cache local pelos dados reais baixados do Firestore ("Nuvem Primeiro"),
      * garantindo que os widgets da tela inicial e o modo offline reflitam exatamente a família na nuvem.
@@ -2504,7 +2779,9 @@ class LocalOfflineStore(context: Context) {
         subscriptions: List<SubscriptionBill>,
         savingsGoals: List<SavingsGoal>,
         loans: List<LoanRecord> = _loansFlow.value,
-        priceHistory: List<PriceHistoryEntry> = _priceHistoryFlow.value
+        priceHistory: List<PriceHistoryEntry> = _priceHistoryFlow.value,
+        investments: List<InvestmentAsset> = _investmentsFlow.value,
+        investmentDividends: List<InvestmentDividendRecord> = _investmentDividendsFlow.value
     ) {
         val cleanHouseholdId = household.householdId.ifBlank { household.id }.ifBlank { "FAM_OMNI2448" }
         val sanitizedAccounts = household.bankAccounts.map { it.sanitized() }
@@ -2537,6 +2814,8 @@ class LocalOfflineStore(context: Context) {
             .putString(KEY_PRICE_SEARCH_CITY, household.priceSearchCity.trim().ifBlank { "Rio de Janeiro - RJ" })
             .putString(KEY_CATEGORY_BUDGETS_JSON, serializeDoubleMap(household.categoryBudgetsBrl).toString())
             .putString(KEY_CUSTOM_CATEGORIES_JSON, serializeStringList(household.customCategories).toString())
+            .putString(KEY_BROKERAGE_CASH_JSON, serializeDoubleMap(household.brokerageCashByScope).toString())
+            .putString(KEY_INVESTMENT_TARGETS_JSON, serializeDoubleMap(household.investmentClassTargets).toString())
             .apply()
 
         val cleanMural = household.muralItems.filterNot { it.id.startsWith("mural_seed_") }
@@ -2550,6 +2829,8 @@ class LocalOfflineStore(context: Context) {
         val cleanPrices = priceHistory
             .sortedWith(compareByDescending<PriceHistoryEntry> { it.dateEpochDay }.thenByDescending { it.createdAtMillis })
             .take(600)
+        val cleanInvestments = investments.sortedWith(compareByDescending<InvestmentAsset> { it.currentValueBrl }.thenBy { it.ticker })
+        val cleanDividends = investmentDividends.sortedWith(compareByDescending<InvestmentDividendRecord> { it.paymentDateEpochDay }.thenByDescending { it.createdAtMillis })
 
         saveTasks(cleanTasks)
         saveTransactions(cleanTx)
@@ -2557,6 +2838,8 @@ class LocalOfflineStore(context: Context) {
         saveSavingsGoals(cleanGoals)
         saveLoans(cleanLoans)
         savePriceHistory(cleanPrices)
+        saveInvestments(cleanInvestments)
+        saveInvestmentDividends(cleanDividends)
 
         _userProfileFlow.value = loadUserProfile()
         _householdFlow.value = loadHousehold()
@@ -2566,6 +2849,8 @@ class LocalOfflineStore(context: Context) {
         _savingsGoalsFlow.value = cleanGoals
         _loansFlow.value = cleanLoans
         _priceHistoryFlow.value = cleanPrices
+        _investmentsFlow.value = cleanInvestments
+        _investmentDividendsFlow.value = cleanDividends
         com.example.widget.OmniHomeWidgetProvider.requestUpdate(appContext)
     }
 
@@ -2597,6 +2882,10 @@ class LocalOfflineStore(context: Context) {
         private const val KEY_GOALS_JSON = "goals_json"
         private const val KEY_LOANS_JSON = "loans_json"
         private const val KEY_PRICE_HISTORY_JSON = "price_history_json"
+        private const val KEY_INVESTMENTS_JSON = "investments_json"
+        private const val KEY_DIVIDENDS_JSON = "dividends_json"
+        private const val KEY_BROKERAGE_CASH_JSON = "brokerage_cash_json"
+        private const val KEY_INVESTMENT_TARGETS_JSON = "investment_targets_json"
         private const val KEY_CATEGORY_BUDGETS_JSON = "category_budgets_json"
         private const val KEY_CUSTOM_CATEGORIES_JSON = "custom_categories_json"
         private const val KEY_INVITE_OPEN = "household_invite_open"

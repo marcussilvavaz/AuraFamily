@@ -101,7 +101,6 @@ fun SavingsReportsScreen(
     onSaveLoan: (LoanRecord) -> Unit = {},
     onDeleteLoan: (String) -> Unit = {},
     onRegisterLoanPayment: (LoanRecord, Double, Long, String, String, String) -> Unit = { _, _, _, _, _, _ -> },
-    onUpdateCategoryBudget: (String, Double) -> Unit = { _, _ -> },
     onAddCustomCategory: (String) -> Unit = {}
 ) {
     val cardRadius = LocalOrganicCardRadius.current
@@ -187,7 +186,7 @@ fun SavingsReportsScreen(
         modifier = Modifier
             .fillMaxSize()
             .testTag("savings_reports_list"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // 1. Cabeçalho + Filtro de Escopo Simétrico (Tudo | Familiar | Individual)
@@ -210,7 +209,15 @@ fun SavingsReportsScreen(
                         FilterChip(
                             selected = scopeFilter == key,
                             onClick = { scopeFilter = key },
-                            label = { Text(label, fontWeight = if (scopeFilter == key) FontWeight.Bold else FontWeight.Medium) },
+                            label = {
+                                Text(
+                                    label,
+                                    fontWeight = if (scopeFilter == key) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             shape = RoundedCornerShape(50)
                         )
                     }
@@ -329,7 +336,13 @@ fun SavingsReportsScreen(
                             onClick = { loanSubTab = "A_PAGAR" },
                             label = {
                                 val count = filteredLoans.count { it.type == "A_PAGAR" && !it.isSettled }
-                                Text("📉 A Pagar • Peguei ($count)", fontWeight = FontWeight.Bold)
+                                Text(
+                                    "📉 A Pagar • Peguei ($count)",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -340,7 +353,13 @@ fun SavingsReportsScreen(
                             onClick = { loanSubTab = "A_RECEBER" },
                             label = {
                                 val count = filteredLoans.count { it.type == "A_RECEBER" && !it.isSettled }
-                                Text("📈 A Receber • Emprestei ($count)", fontWeight = FontWeight.Bold)
+                                Text(
+                                    "📈 A Receber • Emprestei ($count)",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             },
                             modifier = Modifier
                                 .weight(1f)

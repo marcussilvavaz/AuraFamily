@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.*
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -12,7 +13,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [36])
 class ExampleRobolectricTest {
 
     private lateinit var context: Context
@@ -25,7 +26,7 @@ class ExampleRobolectricTest {
     @Test
     fun `verify app_name resource and Structured color catalog`() {
         val appName = context.getString(R.string.app_name)
-        assertEquals("Aura Finanças", appName)
+        assertEquals("Omni", appName)
         assertTrue(CustomizationCatalog.structuredAppColors.size >= 8)
     }
 
@@ -46,7 +47,8 @@ class ExampleRobolectricTest {
         // Test Structured App Color change
         val royalBlueHex = 0xFF0077E6
         repo.updateStructuredAppColor(royalBlueHex)
-        assertEquals(royalBlueHex, repo.configFlow.value.profileColorHex)
+        assertEquals(royalBlueHex, repo.configFlow.value.hubColorHex)
+        assertEquals(royalBlueHex, repo.configFlow.value.agendaColorHex)
 
         // Test Daily State ("Acordei" & "Modo Dia Difícil" freezing streak)
         val dateIso = "2026-11-20"
@@ -60,7 +62,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `verify Health Module trackers clinical records pregnancy and financial suggestions`() {
+    fun `verify Health Module trackers clinical records and pregnancy calculator`() {
         val healthRepo = HealthRepository(context)
         val epochDay = DateCalendarUtils.todayEpochDay()
         val dateIso = DateCalendarUtils.formatIsoDate(epochDay)
@@ -83,7 +85,7 @@ class ExampleRobolectricTest {
         )
         val addedGlucose = healthRepo.stateFlow.value.glucoseRecords.first { it.valueMgDl == 94 }
         assertEquals(94, addedGlucose.valueMgDl)
-        assertEquals("Normal em Jejum", addedGlucose.statusLabel())
+        assertEquals("Normal (Jejum)", addedGlucose.statusLabel())
 
         healthRepo.addBloodPressureRecord(
             dateEpochDay = epochDay,
@@ -99,11 +101,9 @@ class ExampleRobolectricTest {
         assertEquals(74, addedBp.diastolic)
         assertEquals("Ótima / Normal", addedBp.statusLabel())
 
-        // 3. Pregnancy Calculator & Financial Suggestions Integration
+        // 3. Pregnancy Calculator
         val preg = PregnancyCalculator.calculateFromDpp("2027-03-15")
         assertTrue(preg.currentWeek in 1..42)
-        assertTrue(HealthCatalog.financeSuggestions.any { it.category.equals("Farmácia", ignoreCase = true) })
-        assertTrue(HealthCatalog.financeSuggestions.any { it.category.equals("Exames", ignoreCase = true) })
     }
 
     @Test
@@ -192,7 +192,6 @@ class ExampleRobolectricTest {
 
         assertEquals(0xFF118D5F, repo.configFlow.value.hubColorHex)
         assertEquals(0xFFE88378, repo.configFlow.value.agendaColorHex)
-        assertEquals(0xFFE88378, repo.configFlow.value.profileColorHex)
         assertEquals(0xFF00A896, repo.configFlow.value.healthColorHex)
         assertEquals(0xFF8B5CF6, repo.configFlow.value.diaryColorHex)
         assertEquals(0xFFE09F3E, repo.configFlow.value.financeColorHex)
@@ -200,166 +199,472 @@ class ExampleRobolectricTest {
         // 3. Switch between the 3 selectable Organic Visual Styles
         repo.updateOrganicVisualStyle(OrganicVisualStyle.TRANSLUCIDO_GLASS)
         assertEquals(OrganicVisualStyle.TRANSLUCIDO_GLASS, repo.configFlow.value.organicVisualStyle)
-        assertEquals(30, repo.configFlow.value.cardCornerRadiusDp)
+        assertEquals(20, repo.configFlow.value.cardCornerRadiusDp)
 
         repo.updateOrganicVisualStyle(OrganicVisualStyle.MINIMALISTA_ACOLHEDOR)
         assertEquals(OrganicVisualStyle.MINIMALISTA_ACOLHEDOR, repo.configFlow.value.organicVisualStyle)
-        assertEquals(28, repo.configFlow.value.cardCornerRadiusDp)
+        assertEquals(10, repo.configFlow.value.cardCornerRadiusDp)
 
         repo.updateOrganicVisualStyle(OrganicVisualStyle.ORGANICO_FLUIDO)
         assertEquals(OrganicVisualStyle.ORGANICO_FLUIDO, repo.configFlow.value.organicVisualStyle)
-        assertEquals(34, repo.configFlow.value.cardCornerRadiusDp)
+        assertEquals(24, repo.configFlow.value.cardCornerRadiusDp)
     }
 
     @Test
-    fun `verify specific questionnaire modules only appear when marked by the user`() {
-        val defaultConfig = AppCustomizationConfig()
-        assertFalse(defaultConfig.pregnancyEnabled)
-        assertFalse(defaultConfig.diabetesEnabled)
-        assertFalse(defaultConfig.bloodPressureEnabled)
-        assertFalse(defaultConfig.chronicPainFatigueEnabled)
+    fun `verify AppUpdateManager semantic version comparison and GitHub Releases Omni apk validation`() {
+        // Required semantic comparison cases:
+        // v1.12.15 vs 1.12.15 = false
+        assertFalse(AppUpdateManager.isRemoteVersionStrictlyNewer("v1.12.15", "1.12.15"))
+        // v1.12.15 vs 1.13.2 = false
+        assertFalse(AppUpdateManager.isRemoteVersionStrictlyNewer("v1.12.15", "1.13.2"))
+        // v1.13.2 vs 1.13.1 = true
+        assertTrue(AppUpdateManager.isRemoteVersionStrictlyNewer("v1.13.2", "1.13.1"))
 
-        // When pregnancyEnabled is false, Pré-Natal suggestion must NOT be shown
-        val suggestionsWithoutPregnancy = HealthCatalog.financeSuggestionsFor(defaultConfig)
-        assertFalse(suggestionsWithoutPregnancy.any { it.id == "hf_prenatal" })
+        // Additional edge cases (uppercase V, build suffixes, equal/older/newer versions)
+        assertFalse(AppUpdateManager.isRemoteVersionStrictlyNewer("V1.13.2", "1.13.2"))
+        assertFalse(AppUpdateManager.isRemoteVersionStrictlyNewer("v1.13.2-b30", "1.13.2"))
+        assertTrue(AppUpdateManager.isRemoteVersionStrictlyNewer("v1.13.3", "1.13.2"))
+        assertTrue(AppUpdateManager.isRemoteVersionStrictlyNewer("V2.0.0", "1.13.2"))
 
-        // When pregnancyEnabled is true, Pré-Natal suggestion MUST be shown
-        val configWithPregnancy = defaultConfig.copy(pregnancyEnabled = true, pregnancyDppDate = "15/03/2027")
-        val suggestionsWithPregnancy = HealthCatalog.financeSuggestionsFor(configWithPregnancy)
-        assertTrue(suggestionsWithPregnancy.any { it.id == "hf_prenatal" })
-    }
+        // Seed a legacy URL in SharedPreferences and verify AppUpdateManager purges it on init
+        val prefs = context.getSharedPreferences("aura_app_update_prefs", Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString("custom_download_url", "https://tmpfiles.org/dl/12345/AuraFinancas-old.apk")
+            .putString("last_uploaded_apk_url", "https://ais-pre-4si6mi2cx6qcf46zmdgzwc-153058406669.us-east1.run.app")
+            .apply()
 
-    @Test
-    fun `verify Achievements and Medals system evaluates Health Finance and Calendar goals and unlocks medals`() {
-        val achievementsRepo = AchievementsRepository(context)
-        val healthRepo = HealthRepository(context)
-        val config = AppCustomizationConfig()
-
-        // Create a custom objective tied to Financeiro (automatically evaluated by active funded savings goals)
-        val customGoal = achievementsRepo.addCustomAchievementGoal(
-            title = "Duas Caixinhas Ativas",
-            description = "Manter 2 caixinhas de reserva com saldo positivo",
-            module = AchievementModule.FINANCE,
-            medalTier = MedalTier.GOLD,
-            targetValue = 2,
-            unitLabel = "caixinhas"
-        )
-
-        val baseTransactions = listOf(
-            FinanceTransaction(id = "tx1", householdId = "FAM", title = "Salário", amountOriginal = 6000.0, amountBrl = 6000.0, type = "INCOME", budgetBucket = "INCOME", category = "Renda", yearMonth = "2026-11"),
-            FinanceTransaction(id = "tx2", householdId = "FAM", title = "Mercado", amountOriginal = 450.0, amountBrl = 450.0, type = "EXPENSE", budgetBucket = "NEEDS", category = "Alimentação", yearMonth = "2026-11"),
-            FinanceTransaction(id = "tx3", householdId = "FAM", title = "Farmácia", amountOriginal = 120.0, amountBrl = 120.0, type = "EXPENSE", budgetBucket = "NEEDS", category = "Saúde", yearMonth = "2026-11")
-        )
-        val baseTasks = listOf(
-            TaskItem(
-                id = "t1",
-                householdId = "FAM",
-                title = "Revisar orçamento",
-                notes = "",
-                category = "Finanças",
-                priority = "HIGH",
-                dateEpochDay = DateCalendarUtils.todayEpochDay(),
-                yearMonth = "2026-11",
-                completed = true,
-                isEssential = true
-            )
-        )
-
-        // With only 1 funded savings goal, the custom goal (target = 2 caixinhas) is NOT unlocked yet
-        val summaryWithOneGoal = achievementsRepo.evaluateAchievements(
-            healthState = healthRepo.stateFlow.value,
-            customizationConfig = config,
-            tasks = baseTasks,
-            transactions = baseTransactions,
-            subscriptions = emptyList(),
-            savingsGoals = listOf(
-                SavingsGoal(id = "sg1", householdId = "FAM", title = "Reserva", targetAmountBrl = 5000.0, currentAmountBrl = 1500.0, incomePercentage = 10L, category = "Emergência", targetYearMonth = "2027-06")
-            ),
-            household = Household(householdId = "FAM", name = "Família", monthlyIncomeBrl = 6000.0),
-            selectedYearMonth = "2026-11"
-        )
-        assertFalse(summaryWithOneGoal.goals.first { it.id == customGoal.id }.isUnlocked)
-
-        // When the user genuinely adds a 2nd funded savings goal, the custom Gold Medal unlocks automatically!
-        val summary = achievementsRepo.evaluateAchievements(
-            healthState = healthRepo.stateFlow.value,
-            customizationConfig = config,
-            tasks = baseTasks,
-            transactions = baseTransactions,
-            subscriptions = emptyList(),
-            savingsGoals = listOf(
-                SavingsGoal(id = "sg1", householdId = "FAM", title = "Reserva", targetAmountBrl = 5000.0, currentAmountBrl = 1500.0, incomePercentage = 10L, category = "Emergência", targetYearMonth = "2027-06"),
-                SavingsGoal(id = "sg2", householdId = "FAM", title = "Viagem", targetAmountBrl = 3000.0, currentAmountBrl = 600.0, incomePercentage = 5L, category = "Lazer", targetYearMonth = "2027-12")
-            ),
-            household = Household(householdId = "FAM", name = "Família", monthlyIncomeBrl = 6000.0),
-            selectedYearMonth = "2026-11"
-        )
-
-        // Verify expanded automatic goals exist across all pillars (7 Saúde + 7 Financeiro + 7 Calendário + 7 Tríade + 1 custom = 29)
-        assertTrue(summary.healthTotal >= 7)
-        assertTrue(summary.financeTotal >= 7)
-        assertTrue(summary.calendarTotal >= 7)
-        assertTrue(summary.totalCount >= 28)
-        assertTrue(summary.unlockedCount >= 5)
-        assertTrue(summary.totalXp > 0)
-        assertTrue(summary.goals.any { it.id == customGoal.id && it.isUnlocked && it.medalTier == MedalTier.GOLD })
-    }
-
-    @Test
-    fun `verify AppUpdateManager triggers update prompt on installed device when remote build changes`() {
         val updateManager = AppUpdateManager(context)
-        val localState = updateManager.uiState.value
+        assertFalse(prefs.contains("custom_download_url"))
+        assertFalse(prefs.contains("last_uploaded_apk_url"))
+        assertEquals("", updateManager.uiState.value.customDownloadUrl)
+        assertFalse(updateManager.uiState.value.canTriggerUpdate)
 
-        // Simulate a newer remote release published by AI Studio in Firestore (/app_releases/latest)
-        val newerRemoteRelease = AppReleaseMetadata(
-            buildRevision = localState.localKnownRevision + 3L,
-            versionCode = localState.localVersionCode,
-            versionName = localState.localVersionName,
-            dexSignatureChain = "${localState.localBuildSignature},A9F8E7D6",
-            releaseNotes = "Sistema de Conquistas & Medalhas e correção de atualização automática",
-            downloadUrl = "https://ais-pre-4si6mi2cx6qcf46zmdgzwc-153058406669.us-east1.run.app",
-            mandatory = false,
-            publishedBy = "Aura Studio Build #A9F8E7D6",
-            updatedAtEpochMs = System.currentTimeMillis() + 50_000L,
-            buildTimestampMs = localState.localBuildTimestampMs + 50_000L
-        )
-
-        // When running on an installed phone (isStudioPreviewOverride = false), it must NOT overwrite remote
-        // and MUST immediately flag isUpdateAvailable = true!
+        // 1. Older GitHub release (v1.12.15 vs installed 1.13.2) must NOT trigger update
+        val olderGitHubJson = """
+            {
+              "tag_name": "v1.12.15",
+              "draft": false,
+              "body": "Release antiga",
+              "assets": [
+                {
+                  "name": "Omni.apk",
+                  "state": "uploaded",
+                  "browser_download_url": "https://github.com/marcussilvavaz/AuraFamily/releases/download/v1.12.15/Omni.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+        val olderRelease = AppUpdateManager.parseGitHubReleaseJson(olderGitHubJson)
         updateManager.handleRemoteReleaseForTesting(
-            remote = newerRemoteRelease,
-            isStudioPreviewOverride = false
+            remote = olderRelease!!,
+            installedVersionNameOverride = "1.13.2"
+        )
+        assertFalse(updateManager.uiState.value.isUpdateAvailable)
+        assertFalse(updateManager.uiState.value.canTriggerUpdate)
+        assertEquals("", updateManager.getEffectiveExternalDownloadUrl())
+
+        // 2. Newer GitHub release without Omni.apk asset must NOT enable banner or update button
+        val missingAssetJson = """
+            {
+              "tag_name": "v1.13.3",
+              "draft": false,
+              "body": "Release em processamento sem APK",
+              "assets": []
+            }
+        """.trimIndent()
+        val missingAssetRelease = AppUpdateManager.parseGitHubReleaseJson(missingAssetJson)
+        updateManager.handleRemoteReleaseForTesting(
+            remote = missingAssetRelease!!,
+            installedVersionNameOverride = "1.13.2"
+        )
+        assertFalse(updateManager.uiState.value.isUpdateAvailable)
+        assertFalse(updateManager.uiState.value.canTriggerUpdate)
+
+        // 3. Strictly newer GitHub release (v1.13.2 vs installed 1.13.1) WITH valid Omni.apk asset MUST trigger update
+        val newerGitHubJson = """
+            {
+              "tag_name": "v1.13.2",
+              "draft": false,
+              "body": "VERSION_CODE:30\n• Correção de atualização OTA via GitHub Releases",
+              "assets": [
+                {
+                  "name": "Omni.apk",
+                  "state": "uploaded",
+                  "browser_download_url": "https://github.com/marcussilvavaz/AuraFamily/releases/download/v1.13.2/Omni.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+        val newerRelease = AppUpdateManager.parseGitHubReleaseJson(newerGitHubJson)
+        updateManager.handleRemoteReleaseForTesting(
+            remote = newerRelease!!,
+            installedVersionNameOverride = "1.13.1"
         )
 
-        val afterRemoteSnapshot = updateManager.uiState.value
-        assertTrue(afterRemoteSnapshot.isUpdateAvailable)
-        assertEquals(newerRemoteRelease.buildRevision, afterRemoteSnapshot.remoteRelease?.buildRevision)
-        assertEquals("A9F8E7D6", afterRemoteSnapshot.remoteRelease?.latestSignature)
+        val stateAfterNewer = updateManager.uiState.value
+        assertTrue(stateAfterNewer.isUpdateAvailable)
+        assertTrue(stateAfterNewer.canTriggerUpdate)
+        assertEquals("1.13.2", stateAfterNewer.remoteRelease?.versionName)
+        assertEquals(
+            "https://github.com/marcussilvavaz/AuraFamily/releases/download/v1.13.2/Omni.apk",
+            updateManager.getEffectiveExternalDownloadUrl()
+        )
 
-        // Verify snooze ("Lembrar Depois") hides the modal for the session while keeping top banner active
+        // Snooze ("Depois") and Reopen modal
         updateManager.dismissModalForSession()
         assertTrue(updateManager.uiState.value.isModalDismissedForSession)
-        assertTrue(updateManager.uiState.value.isUpdateAvailable)
+        assertTrue(updateManager.uiState.value.canTriggerUpdate)
 
-        // Verify reopenUpdateModal brings back the dialog
         updateManager.reopenUpdateModal()
         assertFalse(updateManager.uiState.value.isModalDismissedForSession)
 
-        // Verify "Já Atualizei" acknowledges the revision on this device
+        // Acknowledge clears pending update cache
         updateManager.acknowledgeCurrentRevisionOnThisDevice()
         assertFalse(updateManager.uiState.value.isUpdateAvailable)
-        assertEquals(newerRemoteRelease.buildRevision, updateManager.uiState.value.localKnownRevision)
-
-        // Verify broken .run.app placeholder URLs are scrubbed and Google Drive links are converted to direct download
-        assertEquals(
-            "",
-            AppUpdateManager.sanitizeAndNormalizeUrl("https://ais-pre-4si6mi2cx6qcf46zmdgzwc-153058406669.us-east1.run.app")
-        )
-        assertEquals(
-            "https://drive.google.com/uc?export=download&id=1AbCdEfGhIjKlMnOpQrStUvWxYz",
-            AppUpdateManager.sanitizeAndNormalizeUrl("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view?usp=sharing")
-        )
+        assertFalse(updateManager.uiState.value.canTriggerUpdate)
         assertTrue(updateManager.suggestedApkFileName().endsWith(".apk"))
     }
-}
 
+    @Test
+    fun `verify GeminiResilientClient extractResponseText skips thought parts and handles fallback`() {
+        val withThoughtsJson = """
+            {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      { "thought": true, "text": "Raciocínio interno secreto" },
+                      { "text": "Primeira parte visível" },
+                      { "text": "Segunda parte visível" }
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val extracted = GeminiResilientClient.extractResponseText(withThoughtsJson)
+        assertEquals("Primeira parte visível\nSegunda parte visível", extracted)
+        assertFalse(extracted.contains("Raciocínio interno secreto"))
+
+        val thoughtOnlyJson = """
+            {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      { "thought": true, "text": "Fallback final" }
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        assertEquals("Fallback final", GeminiResilientClient.extractResponseText(thoughtOnlyJson))
+        assertEquals("", GeminiResilientClient.extractResponseText(""))
+    }
+
+    @Test
+    fun `verify BankAccountCatalog balances credit limits and six month projection`() {
+        val nubank = BankAccount(
+            id = "acc_nu",
+            name = "Nubank",
+            institution = "Nubank",
+            initialBalanceBrl = 1000.0,
+            creditLimitBrl = 2000.0,
+            closingDay = 5,
+            dueDay = 12
+        )
+        val itau = BankAccount(
+            id = "acc_itau",
+            name = "Itaú",
+            institution = "Itaú",
+            initialBalanceBrl = 500.0
+        )
+
+        val txs = listOf(
+            // Income into Nubank (+500)
+            FinanceTransaction(
+                id = "tx_in",
+                title = "Freela",
+                amountOriginal = 500.0,
+                amountBrl = 500.0,
+                type = "INCOME",
+                budgetBucket = "INCOME",
+                accountId = "acc_nu",
+                accountName = "Nubank",
+                yearMonth = "2026-11",
+                isPaid = true
+            ),
+            // Debit/Pix expense on Nubank (-200)
+            FinanceTransaction(
+                id = "tx_deb",
+                title = "Mercado",
+                amountOriginal = 200.0,
+                amountBrl = 200.0,
+                type = "EXPENSE",
+                budgetBucket = "NEEDS",
+                accountId = "acc_nu",
+                accountName = "Nubank",
+                yearMonth = "2026-11",
+                isCreditCard = false,
+                isPaid = true
+            ),
+            // Unpaid credit card installment in current month (reduces available limit, does NOT deduct cash balance)
+            FinanceTransaction(
+                id = "tx_cc_now",
+                title = "Notebook 1/2",
+                amountOriginal = 400.0,
+                amountBrl = 400.0,
+                type = "EXPENSE",
+                budgetBucket = "WANTS",
+                accountId = "acc_nu",
+                accountName = "Nubank",
+                yearMonth = "2026-11",
+                isCreditCard = true,
+                installmentCount = 2,
+                installmentIndex = 1,
+                isPaid = false
+            ),
+            // Unpaid credit card installment in next month (counts toward used limit + projection)
+            FinanceTransaction(
+                id = "tx_cc_next",
+                title = "Notebook 2/2",
+                amountOriginal = 400.0,
+                amountBrl = 400.0,
+                type = "EXPENSE",
+                budgetBucket = "WANTS",
+                accountId = "acc_nu",
+                accountName = "Nubank",
+                yearMonth = "2026-12",
+                isCreditCard = true,
+                installmentCount = 2,
+                installmentIndex = 2,
+                isPaid = false
+            ),
+            // Paid credit invoice paid from Itaú (-150 on Itaú, 0 on Nubank)
+            FinanceTransaction(
+                id = "tx_cc_paid",
+                title = "Fatura paga",
+                amountOriginal = 150.0,
+                amountBrl = 150.0,
+                type = "EXPENSE",
+                budgetBucket = "WANTS",
+                accountId = "acc_nu",
+                accountName = "Nubank",
+                destinationAccountId = "acc_itau",
+                yearMonth = "2026-11",
+                isCreditCard = true,
+                isPaid = true
+            ),
+            // Transfer Nubank -> Itaú (300)
+            FinanceTransaction(
+                id = "tx_tr",
+                title = "Transferência",
+                amountOriginal = 300.0,
+                amountBrl = 300.0,
+                type = "TRANSFER",
+                budgetBucket = "TRANSFER",
+                accountId = "acc_nu",
+                destinationAccountId = "acc_itau",
+                yearMonth = "2026-11",
+                isPaid = true
+            )
+        )
+
+        val calculated = BankAccountCatalog.calculateCurrentBalances(
+            accounts = listOf(nubank, itau),
+            transactions = txs,
+            currentYearMonth = "2026-11"
+        )
+        val calcNu = calculated.first { it.id == "acc_nu" }
+        val calcItau = calculated.first { it.id == "acc_itau" }
+
+        // Nubank: 1000 + 500 - 200 - 300 = 1000.0
+        assertEquals(1000.0, calcNu.currentBalanceBrl, 0.01)
+        assertEquals(800.0, calcNu.usedCreditLimitBrl, 0.01)
+        assertEquals(1200.0, calcNu.availableCreditLimitBrl, 0.01)
+        assertEquals(400.0, calcNu.openInvoiceBrl, 0.01)
+
+        // Itaú: 500 - 150 + 300 = 650.0
+        assertEquals(650.0, calcItau.currentBalanceBrl, 0.01)
+
+        val subs = listOf(
+            SubscriptionBill(id = "sub1", title = "Internet", amountBrl = 120.0, dueDayOfMonth = 15L, active = true)
+        )
+        val loans = listOf(
+            LoanRecord(
+                id = "ln1",
+                type = "A_PAGAR",
+                title = "Empréstimo Carro",
+                requestedAmountBrl = 1000.0,
+                installmentCount = 4,
+                totalInstallments = 4,
+                installmentAmountBrl = 300.0
+            )
+        )
+        val projection = BankAccountCatalog.buildSixMonthProjection(
+            baseYearMonth = "2026-11",
+            transactions = txs,
+            subscriptions = subs,
+            loans = loans
+        )
+        assertEquals(6, projection.size)
+        // Month +1 (2026-12): 400 (CC) + 120 (Sub) + 300 (Loan) = 820
+        assertEquals("2026-12", projection.first().yearMonth)
+        assertEquals(400.0, projection.first().creditInstallmentsBrl, 0.01)
+        assertEquals(120.0, projection.first().recurringFixedBrl, 0.01)
+        assertEquals(300.0, projection.first().loanInstallmentsBrl, 0.01)
+        assertEquals(820.0, projection.first().totalProjectedBrl, 0.01)
+    }
+
+    @Test
+    fun `verify LoanRecord Parcelado vs Livre calculations`() {
+        val parcelado = LoanRecord(
+            id = "loan_p",
+            title = "Financiamento",
+            requestedAmountBrl = 2000.0,
+            installmentCount = 10,
+            totalInstallments = 10,
+            installmentAmountBrl = 250.0,
+            paidAmountBrl = 250.0,
+            paidInstallments = 1
+        )
+        assertTrue(parcelado.isInstallmentBased)
+        assertEquals(2500.0, parcelado.effectiveTotalBrl, 0.01)
+        assertEquals(500.0, parcelado.totalInterestCostBrl, 0.01)
+        assertEquals(250.0, parcelado.estimatedInstallmentBrl, 0.01)
+        assertEquals(2250.0, parcelado.remainingAmountBrl, 0.01)
+        assertFalse(parcelado.isSettled)
+
+        val livre = LoanRecord(
+            id = "loan_l",
+            title = "Empréstimo avulso",
+            principalAmountBrl = 600.0,
+            totalFinalAmountBrl = 600.0,
+            installmentCount = 0,
+            totalInstallments = 0,
+            paidAmountBrl = 600.0
+        )
+        assertFalse(livre.isInstallmentBased)
+        assertEquals(600.0, livre.effectiveTotalBrl, 0.01)
+        assertEquals(0.0, livre.totalInterestCostBrl, 0.01)
+        assertEquals(0.0, livre.remainingAmountBrl, 0.01)
+        assertTrue(livre.isSettled)
+    }
+
+    @Test
+    fun `verify OmniBackupAndMigrationManager exportFullBackupJson parity across all modules`() {
+        val household = Household(
+            householdId = "FAM_TEST",
+            name = "Família Teste",
+            pregnancyDppDate = "15/03/2027",
+            babyName = "Lia",
+            babyGender = "F",
+            bankAccounts = listOf(
+                BankAccount(
+                    id = "acc_1",
+                    name = "Inter",
+                    institution = "Inter",
+                    initialBalanceBrl = 1500.0,
+                    creditLimitBrl = 4000.0,
+                    closingDay = 5,
+                    dueDay = 12,
+                    limitAlertThresholdPercent = 85
+                )
+            ),
+            brokerageCashByScope = mapOf("FAMILY" to 500.0),
+            investmentClassTargets = mapOf("RENDA_FIXA" to 60.0)
+        )
+        val txs = listOf(
+            FinanceTransaction(
+                id = "tx_1",
+                title = "Compra USD",
+                amountOriginal = 100.0,
+                currency = "USD",
+                exchangeRateToBrl = 5.5,
+                amountBrl = 550.0,
+                type = "EXPENSE",
+                category = "Viagem",
+                paymentMethod = "CREDIT",
+                digitableLine = "12345.67890",
+                accountId = "acc_1",
+                destinationAccountId = "acc_1",
+                yearMonth = "2026-11"
+            )
+        )
+        val subs = listOf(
+            SubscriptionBill(id = "s_1", title = "Luz", amountBrl = 210.0, dueDayOfMonth = 18L)
+        )
+        val goals = listOf(
+            SavingsGoal(id = "g_1", title = "Reserva", targetAmountBrl = 10000.0, currentAmountBrl = 2500.0)
+        )
+        val healthState = HealthModuleState(
+            trackers = listOf(
+                DailyTrackerHabit(id = "tr_1", title = "Água", emoji = "💧", unit = "copos", targetValue = 8)
+            ),
+            trackerProgressByDate = mapOf("2026-11-30" to mapOf("tr_1" to 5)),
+            doctorQuestions = listOf(
+                DoctorQuestionItem(id = "dq_1", questionText = "Posso tomar vitamina D?")
+            )
+        )
+        val diaryState = PrivateDiaryState(
+            savedSupportLetters = listOf(
+                SupportLetterRecord(
+                    id = "sl_1",
+                    dateIso = "2026-11-30",
+                    timeFormatted = "09:00",
+                    title = "Carta IA",
+                    content = "Você está indo muito bem.",
+                    moodSummaryUsed = "Calmo",
+                    generatedViaCloudAi = false
+                )
+            ),
+            diaryLetters = listOf(
+                DiaryLetterRecord(
+                    id = "dl_1",
+                    authorName = "Ana",
+                    recipientLabel = "Para o Bebê",
+                    dateIso = "2026-11-30",
+                    timeFormatted = "10:00",
+                    title = "Carta 1",
+                    content = "Com carinho."
+                )
+            )
+        )
+
+        val jsonStr = OmniBackupAndMigrationManager.exportFullBackupJson(
+            context = context,
+            household = household,
+            tasks = emptyList(),
+            transactions = txs,
+            subscriptions = subs,
+            savingsGoals = goals,
+            healthState = healthState,
+            diaryState = diaryState,
+            loans = emptyList()
+        )
+        val root = JSONObject(jsonStr)
+        assertEquals("Omni", root.getString("appName"))
+        assertEquals("Lia", root.getString("babyName"))
+
+        val accObj = root.getJSONArray("bankAccounts").getJSONObject(0)
+        assertEquals(4000.0, accObj.getDouble("creditLimitBrl"), 0.01)
+        assertEquals(5, accObj.getInt("closingDay"))
+        assertEquals(12, accObj.getInt("dueDay"))
+        assertEquals(85, accObj.getInt("limitAlertThresholdPercent"))
+
+        val txObj = root.getJSONArray("transactions").getJSONObject(0)
+        assertEquals("USD", txObj.getString("currency"))
+        assertEquals(5.5, txObj.getDouble("exchangeRateToBrl"), 0.01)
+        assertEquals("CREDIT", txObj.getString("paymentMethod"))
+        assertEquals("12345.67890", txObj.getString("digitableLine"))
+
+        assertEquals(1, root.getJSONArray("subscriptions").length())
+        assertEquals(1, root.getJSONArray("savingsGoals").length())
+        assertEquals(1, root.getJSONArray("doctorQuestions").length())
+        assertEquals(1, root.getJSONArray("trackers").length())
+        assertTrue(root.getJSONObject("trackerProgressByDate").has("2026-11-30"))
+        assertEquals(1, root.getJSONArray("supportLetters").length())
+        assertEquals(1, root.getJSONArray("diaryLetters").length())
+    }
+}

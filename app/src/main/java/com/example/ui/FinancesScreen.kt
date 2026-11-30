@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CreditCard
-import androidx.compose.material.icons.filled.CurrencyExchange
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FamilyRestroom
@@ -73,6 +72,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.BankAccount
 import com.example.data.BankAccountCatalog
@@ -262,7 +262,7 @@ fun FinancesScreen(
         modifier = Modifier
             .fillMaxSize()
             .testTag("finances_screen_list"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // 1. Header & Sub-Tab selector
@@ -313,21 +313,21 @@ fun FinancesScreen(
                     FilterChip(
                         selected = scopeFilter == "ALL",
                         onClick = { scopeFilter = "ALL" },
-                        label = { Text("Tudo", fontWeight = FontWeight.Bold) },
+                        label = { Text("Tudo", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                         shape = RoundedCornerShape(50),
                         modifier = Modifier.testTag("finance_scope_all")
                     )
                     FilterChip(
                         selected = scopeFilter == PrivacyScope.FAMILY,
                         onClick = { scopeFilter = PrivacyScope.FAMILY },
-                        label = { Text("👨‍👩‍👧‍👦 Familiar") },
+                        label = { Text("👨‍👩‍👧‍👦 Familiar", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                         shape = RoundedCornerShape(50),
                         modifier = Modifier.testTag("finance_scope_family")
                     )
                     FilterChip(
                         selected = scopeFilter == PrivacyScope.PERSONAL,
                         onClick = { scopeFilter = PrivacyScope.PERSONAL },
-                        label = { Text("🔒 Individual") },
+                        label = { Text("🔒 Individual", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                         shape = RoundedCornerShape(50),
                         modifier = Modifier.testTag("finance_scope_personal")
                     )
@@ -685,7 +685,15 @@ fun FinancesScreen(
                             FilterChip(
                                 selected = typeFilter == code,
                                 onClick = { typeFilter = code },
-                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 shape = RoundedCornerShape(50),
                                 modifier = Modifier.testTag("extrato_type_filter_$code")
                             )

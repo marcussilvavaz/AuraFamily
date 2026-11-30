@@ -157,7 +157,7 @@ fun MedicalDocumentsCenterCard(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val medDocsRepo = remember(context) { MedicalDocumentsRepository(context) }
+    val medDocsRepo = remember(context) { MedicalDocumentsRepository.getInstance(context) }
     val allDocuments by medDocsRepo.documentsFlow.collectAsState()
 
     LaunchedEffect(householdId) {
@@ -166,8 +166,8 @@ fun MedicalDocumentsCenterCard(
         }
     }
 
-    val memberFilterOptions = remember(familyMembers, loggedMemberName) {
-        val base = mutableListOf("Todos", "Nathalia", "Marcus")
+    val memberFilterOptions = remember(familyMembers, loggedMemberName, allDocuments) {
+        val base = mutableListOf("Todos")
         familyMembers.forEach { m ->
             val firstName = m.displayName.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
             if (firstName.isNotBlank() && base.none { it.equals(firstName, ignoreCase = true) }) {
@@ -177,6 +177,12 @@ fun MedicalDocumentsCenterCard(
         val loggedFirstName = loggedMemberName.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
         if (loggedFirstName.isNotBlank() && base.none { it.equals(loggedFirstName, ignoreCase = true) }) {
             base.add(loggedFirstName)
+        }
+        allDocuments.forEach { d ->
+            val firstName = d.memberName.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+            if (firstName.isNotBlank() && base.none { it.equals(firstName, ignoreCase = true) }) {
+                base.add(firstName)
+            }
         }
         base.distinct()
     }
@@ -1277,11 +1283,8 @@ private fun MultiPageCaptureAndAnalyzeDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val memberChoices = remember(familyMembers, defaultMemberName) {
-        val list = mutableListOf(
-            "Nathalia" to "mem_nathalia",
-            "Marcus" to "mem_marcus"
-        )
+    val memberChoices = remember(familyMembers, defaultMemberName, defaultMemberId) {
+        val list = mutableListOf<Pair<String, String>>()
         familyMembers.forEach { m ->
             val firstName = m.displayName.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
             if (firstName.isNotBlank()) {
@@ -1292,6 +1295,13 @@ private fun MultiPageCaptureAndAnalyzeDialog(
                     list.add(firstName to m.userId)
                 }
             }
+        }
+        val defFirst = defaultMemberName.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+        if (defFirst.isNotBlank() && list.none { it.first.equals(defFirst, ignoreCase = true) }) {
+            list.add(0, defFirst to defaultMemberId)
+        }
+        if (list.isEmpty()) {
+            list.add("Membro" to defaultMemberId.ifBlank { "member_primary" })
         }
         list
     }
@@ -1766,9 +1776,24 @@ private fun ConfirmOrEditMedicalDocumentDialog(
 ) {
     var category by remember(initialRecord) { mutableStateOf(initialRecord.category) }
     var title by remember(initialRecord) { mutableStateOf(initialRecord.title) }
-    var memberName by remember(initialRecord) {
+    val dialogMemberOptions = remember(familyMembers, initialRecord.memberName) {
+        val list = mutableListOf<String>()
+        familyMembers.forEach { m ->
+            val firstName = m.displayName.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+            if (firstName.isNotBlank() && list.none { it.equals(firstName, ignoreCase = true) }) {
+                list.add(firstName)
+            }
+        }
         val initFirst = initialRecord.memberName.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
-        mutableStateOf(initFirst.ifBlank { "Nathalia" })
+        if (initFirst.isNotBlank() && list.none { it.equals(initFirst, ignoreCase = true) }) {
+            list.add(0, initFirst)
+        }
+        if (list.isEmpty()) list.add("Membro")
+        list
+    }
+    var memberName by remember(initialRecord, dialogMemberOptions) {
+        val initFirst = initialRecord.memberName.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+        mutableStateOf(initFirst.ifBlank { dialogMemberOptions.first() })
     }
     var dateBr by remember(initialRecord) { mutableStateOf(initialRecord.dateBr) }
     var doctorName by remember(initialRecord) { mutableStateOf(initialRecord.doctorName) }
@@ -1855,14 +1880,22 @@ private fun ConfirmOrEditMedicalDocumentDialog(
                 }
 
                 // Member choice
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf("Nathalia", "Marcus").forEach { mOpt ->
+                    dialogMemberOptions.forEach { mOpt ->
                         FilterChip(
                             selected = memberName.equals(mOpt, ignoreCase = true),
                             onClick = { memberName = mOpt },
-                            label = { Text("👤 $mOpt", style = MaterialTheme.typography.labelSmall) }
+                            label = {
+                                Text(
+                                    "👤 $mOpt",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         )
                     }
                 }

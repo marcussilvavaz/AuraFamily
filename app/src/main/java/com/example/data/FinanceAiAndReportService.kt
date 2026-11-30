@@ -255,17 +255,7 @@ object GeminiFinanceExtractor {
                     IllegalStateException(httpResult.userFriendlyErrorMessage)
                 )
             }
-            val responseText = httpResult.responseBody
-
-            val root = JSONObject(responseText)
-            val rawText = root.optJSONArray("candidates")
-                ?.optJSONObject(0)
-                ?.optJSONObject("content")
-                ?.optJSONArray("parts")
-                ?.optJSONObject(0)
-                ?.optString("text")
-                ?.trim()
-                .orEmpty()
+            val rawText = GeminiResilientClient.extractResponseText(httpResult.responseBody)
 
             if (rawText.isBlank()) {
                 return@withContext Result.failure(
@@ -488,6 +478,7 @@ object FinanceMonthlyReportExporter {
             val receivableLoans = loans.filter { !it.isSettled && it.role == "RECEIVABLE" }
 
             val pdfDoc = PdfDocument()
+            try {
             val pageWidth = 595
             val pageHeight = 842
             var pageNumber = 1
@@ -706,8 +697,10 @@ object FinanceMonthlyReportExporter {
             FileOutputStream(outFile).use { fos ->
                 pdfDoc.writeTo(fos)
             }
-            pdfDoc.close()
             Result.success(outFile)
+            } finally {
+                runCatching { pdfDoc.close() }
+            }
         } catch (e: Exception) {
             Result.failure(e)
         }

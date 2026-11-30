@@ -326,7 +326,7 @@ object AlarmScheduler {
         val hour = loan.reminderHour.coerceIn(0, 23)
         val minute = loan.reminderMinute.coerceIn(0, 59)
         val todayEpoch = DateCalendarUtils.todayEpochDay()
-        val triggerAtMillis = if (loan.installmentCount == 0 && loan.singleDueDateEpochDay > 0L) {
+        val triggerAtMillis = if (loan.effectiveInstallmentCount == 0 && loan.singleDueDateEpochDay > 0L) {
             DateCalendarUtils.epochMillisForAlarm(loan.singleDueDateEpochDay, hour, minute)
         } else {
             val (y, m, _) = DateCalendarUtils.fromEpochDay(todayEpoch)

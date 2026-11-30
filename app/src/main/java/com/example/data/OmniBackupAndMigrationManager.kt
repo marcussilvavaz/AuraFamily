@@ -818,6 +818,14 @@ object OmniBackupAndMigrationManager {
         root.put("babyName", household.babyName)
         root.put("babyGender", household.babyGender)
 
+        val brokerageCashObj = JSONObject()
+        household.brokerageCashByScope.forEach { (k, v) -> brokerageCashObj.put(k, v) }
+        root.put("brokerageCashByScope", brokerageCashObj)
+
+        val targetsObj = JSONObject()
+        household.investmentClassTargets.forEach { (k, v) -> targetsObj.put(k, v) }
+        root.put("investmentClassTargets", targetsObj)
+
         // Family Members
         val membersArr = JSONArray()
         household.membersWithAssignedColors().forEach { m ->
@@ -844,6 +852,12 @@ object OmniBackupAndMigrationManager {
                     put("initialBalanceBrl", acc.initialBalanceBrl)
                     put("colorHex", acc.colorHex)
                     put("iconEmoji", acc.iconEmoji)
+                    put("emoji", acc.emoji)
+                    put("creditLimitBrl", acc.creditLimitBrl)
+                    put("closingDay", acc.closingDay)
+                    put("dueDay", acc.dueDay)
+                    put("limitAlertThresholdPercent", acc.limitAlertThresholdPercent)
+                    put("closingDueAlarmEnabled", acc.closingDueAlarmEnabled)
                     put("privacyScope", acc.privacyScope)
                 }
             )
@@ -907,12 +921,16 @@ object OmniBackupAndMigrationManager {
                 JSONObject().apply {
                     put("id", tx.id)
                     put("title", tx.title)
+                    put("amountOriginal", tx.amountOriginal)
+                    put("currency", tx.currency)
+                    put("exchangeRateToBrl", tx.exchangeRateToBrl)
                     put("amountBrl", tx.amountBrl)
                     put("type", tx.type)
                     put("category", tx.category)
                     put("budgetBucket", tx.budgetBucket)
                     put("isRecurring", tx.isRecurring)
                     put("dateEpochDay", tx.dateEpochDay)
+                    put("yearMonth", tx.yearMonth)
                     put("privacyScope", tx.privacyScope)
                     put("responsibleMemberId", tx.responsibleMemberId)
                     put("responsibleMemberName", tx.responsibleMemberName)
@@ -920,9 +938,14 @@ object OmniBackupAndMigrationManager {
                     put("responsibleMemberEmoji", tx.responsibleMemberEmoji)
                     put("accountId", tx.accountId)
                     put("accountName", tx.accountName)
+                    put("destinationAccountId", tx.destinationAccountId)
+                    put("destinationAccountName", tx.destinationAccountName)
+                    put("paymentMethod", tx.paymentMethod)
+                    put("digitableLine", tx.digitableLine)
                     put("isCreditCard", tx.isCreditCard)
                     put("installmentIndex", tx.installmentIndex)
                     put("installmentCount", tx.installmentCount)
+                    put("parentTransactionId", tx.parentTransactionId)
                     put("isPaid", tx.isPaid)
                 }
             )
@@ -936,12 +959,23 @@ object OmniBackupAndMigrationManager {
                 JSONObject().apply {
                     put("id", s.id)
                     put("title", s.title)
+                    put("amountOriginal", s.amountOriginal)
+                    put("currency", s.currency)
+                    put("exchangeRateToBrl", s.exchangeRateToBrl)
                     put("amountBrl", s.amountBrl)
                     put("category", s.category)
                     put("budgetBucket", s.budgetBucket)
                     put("dueDayOfMonth", s.dueDayOfMonth)
+                    put("reminderDaysBefore", s.reminderDaysBefore)
+                    put("autoPostEnabled", s.autoPostEnabled)
+                    put("lastPostedYearMonth", s.lastPostedYearMonth)
                     put("active", s.active)
                     put("privacyScope", s.privacyScope)
+                    put("responsibleMemberId", s.responsibleMemberId)
+                    put("responsibleMemberName", s.responsibleMemberName)
+                    put("responsibleMemberColorHex", s.responsibleMemberColorHex)
+                    put("responsibleMemberEmoji", s.responsibleMemberEmoji)
+                    put("syncDueDayToCalendar", s.syncDueDayToCalendar)
                     put("ringtoneCategory", s.ringtoneCategory)
                 }
             )
@@ -957,8 +991,18 @@ object OmniBackupAndMigrationManager {
                     put("title", g.title)
                     put("targetAmountBrl", g.targetAmountBrl)
                     put("currentAmountBrl", g.currentAmountBrl)
+                    put("incomePercentage", g.incomePercentage)
                     put("category", g.category)
+                    put("targetYearMonth", g.targetYearMonth)
+                    put("purposeOrInstitution", g.purposeOrInstitution)
+                    put("linkedAccountId", g.linkedAccountId)
+                    put("linkedAccountName", g.linkedAccountName)
+                    put("monthlyTargetContributionBrl", g.monthlyTargetContributionBrl)
                     put("privacyScope", g.privacyScope)
+                    put("responsibleMemberId", g.responsibleMemberId)
+                    put("responsibleMemberName", g.responsibleMemberName)
+                    put("responsibleMemberColorHex", g.responsibleMemberColorHex)
+                    put("responsibleMemberEmoji", g.responsibleMemberEmoji)
                 }
             )
         }
@@ -1068,28 +1112,144 @@ object OmniBackupAndMigrationManager {
                 JSONObject().apply {
                     put("id", rec.id)
                     put("dateIso", rec.dateIso)
+                    put("dateEpochDay", rec.dateEpochDay)
+                    put("timeHHmm", rec.timeHHmm)
                     put("timeFormatted", rec.timeFormatted)
                     put("insulinType", rec.insulinType)
+                    put("doseUnits", rec.doseUnits)
                     put("units", rec.units)
+                    put("site", rec.site)
                     put("injectionSite", rec.injectionSite)
                     put("memberId", rec.memberId)
+                    put("memberName", rec.memberName)
                     put("notes", rec.notes)
+                    put("createdAtMillis", rec.createdAtMillis)
                     put("timestampEpochMillis", rec.timestampEpochMillis)
                 }
             )
         }
         root.put("insulinRecords", insulinArr)
 
+        val insulinConfigsArr = JSONArray()
+        healthState.insulinConfigs.forEach { cfg ->
+            insulinConfigsArr.put(
+                JSONObject().apply {
+                    put("id", cfg.id)
+                    put("insulinType", cfg.insulinType)
+                    put("defaultDoseUnits", cfg.defaultDoseUnits)
+                    put("fixedTimeHHmm", cfg.fixedTimeHHmm)
+                    put("alarmEnabled", cfg.alarmEnabled)
+                    put("memberId", cfg.memberId)
+                    put("memberName", cfg.memberName)
+                }
+            )
+        }
+        root.put("insulinConfigs", insulinConfigsArr)
+
+        // Health Extras: Doctor Questions, Trackers, Pregnancy Checklist & Notes
+        val doctorQuestionsArr = JSONArray()
+        healthState.doctorQuestions.forEach { dq ->
+            doctorQuestionsArr.put(
+                JSONObject().apply {
+                    put("id", dq.id)
+                    put("questionText", dq.questionText)
+                    put("specialtyOrDoctor", dq.specialtyOrDoctor)
+                    put("memberId", dq.memberId)
+                    put("memberName", dq.memberName)
+                    put("dateIso", dq.dateIso)
+                    put("answeredInConsultation", dq.answeredInConsultation)
+                    put("answerNotes", dq.answerNotes)
+                    put("createdAtMillis", dq.createdAtMillis)
+                }
+            )
+        }
+        root.put("doctorQuestions", doctorQuestionsArr)
+
+        val trackersArr = JSONArray()
+        healthState.trackers.forEach { tr ->
+            trackersArr.put(
+                JSONObject().apply {
+                    put("id", tr.id)
+                    put("title", tr.title)
+                    put("emoji", tr.emoji)
+                    put("unit", tr.unit)
+                    put("targetValue", tr.targetValue)
+                    put("stepValue", tr.stepValue)
+                    put("colorHex", tr.colorHex)
+                    put("privacyScope", tr.privacyScope)
+                }
+            )
+        }
+        root.put("trackers", trackersArr)
+
+        val trackerProgressObj = JSONObject()
+        healthState.trackerProgressByDate.forEach { (dateIso, dayMap) ->
+            val dayObj = JSONObject()
+            dayMap.forEach { (habitId, value) -> dayObj.put(habitId, value) }
+            trackerProgressObj.put(dateIso, dayObj)
+        }
+        root.put("trackerProgressByDate", trackerProgressObj)
+
+        val pregChecklistArr = JSONArray()
+        healthState.pregnancyChecklist.forEach { item ->
+            pregChecklistArr.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("title", item.title)
+                    put("trimester", item.trimester)
+                    put("recommendedWeek", item.recommendedWeek)
+                    put("completed", item.completed)
+                    put("notes", item.notes)
+                    put("suggestedFinanceCategory", item.suggestedFinanceCategory)
+                    put("estimatedCostBrl", item.estimatedCostBrl)
+                }
+            )
+        }
+        root.put("pregnancyChecklist", pregChecklistArr)
+
+        val pregNotesArr = JSONArray()
+        healthState.pregnancyNotesLog.forEach { pregNotesArr.put(it) }
+        root.put("pregnancyNotesLog", pregNotesArr)
+
+        // Baby Vaccines
+        val babyVaccinesArr = JSONArray()
+        healthState.babyVaccines.forEach { bv ->
+            babyVaccinesArr.put(
+                JSONObject().apply {
+                    put("id", bv.id)
+                    put("householdId", bv.householdId)
+                    put("userId", bv.userId)
+                    put("name", bv.name)
+                    put("protectionInfo", bv.protectionInfo)
+                    put("doseLabel", bv.doseLabel)
+                    put("recommendedAgeLabel", bv.recommendedAgeLabel)
+                    put("recommendedAgeMonths", bv.recommendedAgeMonths)
+                    put("expectedEpochDay", bv.expectedEpochDay)
+                    put("expectedDateBr", bv.expectedDateBr)
+                    put("status", bv.status)
+                    put("actionDateEpochDay", bv.actionDateEpochDay)
+                    put("actionDateBr", bv.actionDateBr)
+                    put("linkedTaskId", bv.linkedTaskId)
+                    put("isPediatricianExtra", bv.isPediatricianExtra)
+                    put("notes", bv.notes)
+                    put("memberId", bv.memberId)
+                    put("memberName", bv.memberName)
+                    put("createdAtMillis", bv.createdAtMillis)
+                }
+            )
+        }
+        root.put("babyVaccines", babyVaccinesArr)
+
         // Medical Documents (structured metadata without Base64 page bloat)
         val medDocsArr = JSONArray()
         runCatching {
-            MedicalDocumentsRepository(context).documentsFlow.value.forEach { doc ->
+            MedicalDocumentsRepository.getInstance(context).documentsFlow.value.forEach { doc ->
                 medDocsArr.put(MedicalDocumentsRepository.recordToJson(doc))
             }
         }
         root.put("healthDocuments", medDocsArr)
 
-        // Private Diary
+        // Private Diary & Letters
         val diaryArr = JSONArray()
         diaryState.entries.forEach { entry ->
             diaryArr.put(
@@ -1110,6 +1270,43 @@ object OmniBackupAndMigrationManager {
             )
         }
         root.put("diaryEntries", diaryArr)
+
+        val supportLettersArr = JSONArray()
+        diaryState.savedSupportLetters.forEach { letter ->
+            supportLettersArr.put(
+                JSONObject().apply {
+                    put("id", letter.id)
+                    put("userId", letter.userId)
+                    put("dateIso", letter.dateIso)
+                    put("timeFormatted", letter.timeFormatted)
+                    put("title", letter.title)
+                    put("content", letter.content)
+                    put("moodSummaryUsed", letter.moodSummaryUsed)
+                    put("generatedViaCloudAi", letter.generatedViaCloudAi)
+                    put("createdAtEpochMs", letter.createdAtEpochMs)
+                }
+            )
+        }
+        root.put("supportLetters", supportLettersArr)
+
+        val diaryLettersArr = JSONArray()
+        diaryState.diaryLetters.forEach { letter ->
+            diaryLettersArr.put(
+                JSONObject().apply {
+                    put("id", letter.id)
+                    put("authorUserId", letter.authorUserId)
+                    put("authorName", letter.authorName)
+                    put("recipientLabel", letter.recipientLabel)
+                    put("dateIso", letter.dateIso)
+                    put("timeFormatted", letter.timeFormatted)
+                    put("title", letter.title)
+                    put("content", letter.content)
+                    put("sharedWithFamily", letter.sharedWithFamily)
+                    put("createdAtEpochMs", letter.createdAtEpochMs)
+                }
+            )
+        }
+        root.put("diaryLetters", diaryLettersArr)
 
         // Family Mural & Shopping List
         val muralArr = JSONArray()
@@ -1168,6 +1365,72 @@ object OmniBackupAndMigrationManager {
             }
         }
         root.put("priceHistory", priceHistoryArr)
+
+        // Investments & Dividends
+        val localStoreForBackup = LocalOfflineStore(context)
+        val investmentsArr = JSONArray()
+        localStoreForBackup.investmentsFlow.value.forEach { asset ->
+            investmentsArr.put(
+                JSONObject().apply {
+                    put("id", asset.id)
+                    put("householdId", asset.householdId)
+                    put("userId", asset.userId)
+                    put("ticker", asset.ticker)
+                    put("name", asset.name)
+                    put("assetClass", asset.assetClass)
+                    put("quantity", asset.quantity)
+                    put("averagePriceBrl", asset.averagePriceBrl)
+                    put("totalFeesBrl", asset.totalFeesBrl)
+                    put("currentPriceBrl", asset.currentPriceBrl)
+                    put("lastQuoteUpdatedAtMillis", asset.lastQuoteUpdatedAtMillis)
+                    put("manualPriceOverride", asset.manualPriceOverride)
+                    put("fixedIncomeRateLabel", asset.fixedIncomeRateLabel)
+                    put("brokerName", asset.brokerName)
+                    put("privacyScope", asset.privacyScope)
+                    put("memberId", asset.memberId)
+                    put("memberName", asset.memberName)
+                    put("realizedProfitBrl", asset.realizedProfitBrl)
+                    put("totalSoldProceedsBrl", asset.totalSoldProceedsBrl)
+                    put("totalSoldCostBrl", asset.totalSoldCostBrl)
+                    put("notes", asset.notes)
+                    put("createdAtMillis", asset.createdAtMillis)
+                }
+            )
+        }
+        root.put("investments", investmentsArr)
+
+        val dividendsArr = JSONArray()
+        localStoreForBackup.investmentDividendsFlow.value.forEach { div ->
+            dividendsArr.put(
+                JSONObject().apply {
+                    put("id", div.id)
+                    put("householdId", div.householdId)
+                    put("userId", div.userId)
+                    put("assetId", div.assetId)
+                    put("ticker", div.ticker)
+                    put("assetName", div.assetName)
+                    put("assetClass", div.assetClass)
+                    put("dividendType", div.dividendType)
+                    put("status", div.status)
+                    put("amountPerUnitBrl", div.amountPerUnitBrl)
+                    put("totalAmountBrl", div.totalAmountBrl)
+                    put("exDateEpochDay", div.exDateEpochDay)
+                    put("paymentDateEpochDay", div.paymentDateEpochDay)
+                    put("yearMonth", div.yearMonth)
+                    put("destinationMode", div.destinationMode)
+                    put("linkedAccountId", div.linkedAccountId)
+                    put("linkedAccountName", div.linkedAccountName)
+                    put("linkedTransactionId", div.linkedTransactionId)
+                    put("privacyScope", div.privacyScope)
+                    put("memberId", div.memberId)
+                    put("memberName", div.memberName)
+                    put("sourceKind", div.sourceKind)
+                    put("notes", div.notes)
+                    put("createdAtMillis", div.createdAtMillis)
+                }
+            )
+        }
+        root.put("investmentDividends", dividendsArr)
 
         return root.toString(2)
     }
@@ -1276,9 +1539,9 @@ object OmniBackupAndMigrationManager {
                     val res = repository.addTransaction(
                         householdId = activeHouseholdId,
                         title = tx.title,
-                        amountOriginal = tx.amountBrl,
-                        currency = "BRL",
-                        exchangeRateToBrl = 1.0,
+                        amountOriginal = if (tx.amountOriginal > 0.0) tx.amountOriginal else tx.amountBrl,
+                        currency = tx.currency.ifBlank { "BRL" },
+                        exchangeRateToBrl = if (tx.exchangeRateToBrl > 0.0) tx.exchangeRateToBrl else 1.0,
                         type = tx.type,
                         budgetBucket = tx.budgetBucket,
                         category = tx.category,
@@ -1290,10 +1553,15 @@ object OmniBackupAndMigrationManager {
                         responsibleMemberEmoji = tx.responsibleMemberEmoji,
                         accountId = tx.accountId,
                         accountName = tx.accountName,
+                        destinationAccountId = tx.destinationAccountId,
+                        destinationAccountName = tx.destinationAccountName,
                         isRecurring = tx.isRecurring,
                         isCreditCard = tx.isCreditCard,
                         installmentCount = 1,
-                        isPaid = tx.isPaid
+                        isPaid = tx.isPaid,
+                        accountClosingDay = 31,
+                        paymentMethod = tx.paymentMethod,
+                        digitableLine = tx.digitableLine
                     )
                     if (res.isSuccess) transactionsMerged++
                 }
@@ -1320,7 +1588,7 @@ object OmniBackupAndMigrationManager {
                     }
                 }
                 if (importedDocs.isNotEmpty()) {
-                    healthMerged += MedicalDocumentsRepository(appContext).mergeImportedDocuments(importedDocs)
+                    healthMerged += MedicalDocumentsRepository.getInstance(appContext).mergeImportedDocuments(importedDocs)
                 }
             }
             val importedBabyName = root.optString("babyName", "").trim()
@@ -1336,11 +1604,96 @@ object OmniBackupAndMigrationManager {
                 )
             }
 
-            // 5. Private Diary
+            // 4c. Baby Vaccines
+            root.optJSONArray("babyVaccines")?.let { bvArr ->
+                val importedVaccines = buildList {
+                    for (i in 0 until bvArr.length()) {
+                        val obj = bvArr.optJSONObject(i) ?: continue
+                        val name = obj.optString("name", "").trim()
+                        if (name.isBlank()) continue
+                        add(
+                            BabyVaccineRecord(
+                                id = obj.optString("id", "vac_" + UUID.randomUUID().toString().take(8)),
+                                householdId = activeHouseholdId,
+                                userId = "",
+                                name = name,
+                                protectionInfo = obj.optString("protectionInfo", ""),
+                                doseLabel = obj.optString("doseLabel", "Dose única").ifBlank { "Dose única" },
+                                recommendedAgeLabel = obj.optString("recommendedAgeLabel", "Ao nascer").ifBlank { "Ao nascer" },
+                                recommendedAgeMonths = obj.optInt("recommendedAgeMonths", 0).coerceIn(0, 240),
+                                expectedEpochDay = obj.optLong("expectedEpochDay", 0L).coerceIn(0L, 100000L),
+                                expectedDateBr = obj.optString("expectedDateBr", ""),
+                                status = BabyVaccineStatus.normalize(obj.optString("status", BabyVaccineStatus.PENDING)),
+                                actionDateEpochDay = obj.optLong("actionDateEpochDay", 0L).coerceIn(0L, 100000L),
+                                actionDateBr = obj.optString("actionDateBr", ""),
+                                linkedTaskId = obj.optString("linkedTaskId", ""),
+                                isPediatricianExtra = obj.optBoolean("isPediatricianExtra", false),
+                                notes = obj.optString("notes", ""),
+                                memberId = obj.optString("memberId", ""),
+                                memberName = obj.optString("memberName", ""),
+                                createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis())
+                            )
+                        )
+                    }
+                }
+                if (importedVaccines.isNotEmpty()) {
+                    healthRepo.mergeImportedBabyVaccines(importedVaccines)
+                    healthMerged += importedVaccines.size
+                }
+            }
+
+            // 4d. Health Extras (Doctor Questions, Daily Trackers, Pregnancy Checklist/Notes & Insulin Configs)
+            val importedDoctorQuestions = root.optJSONArray("doctorQuestions")?.let { parseDoctorQuestionsFromJsonArray(it) }.orEmpty()
+            val importedTrackers = root.optJSONArray("trackers")?.let { parseTrackersFromJsonArray(it) }.orEmpty()
+            val importedTrackerProgress = root.optJSONObject("trackerProgressByDate")?.let { parseTrackerProgressFromJsonObject(it) }.orEmpty()
+            val importedPregChecklist = root.optJSONArray("pregnancyChecklist")?.let { parsePregnancyChecklistFromJsonArray(it) }.orEmpty()
+            val importedPregNotes = root.optJSONArray("pregnancyNotesLog")?.let { arr ->
+                (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+            }.orEmpty()
+            val importedInsulinConfigs = root.optJSONArray("insulinConfigs")?.let { arr ->
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        add(
+                            InsulinScheduleConfig(
+                                id = obj.optString("id", "inscfg_" + UUID.randomUUID().toString().take(8)),
+                                insulinType = obj.optString("insulinType", InsulinTypeCatalog.BASAL).ifBlank { InsulinTypeCatalog.BASAL },
+                                defaultDoseUnits = obj.optInt("defaultDoseUnits", 10).coerceIn(1, 300),
+                                fixedTimeHHmm = obj.optString("fixedTimeHHmm", "08:00").ifBlank { "08:00" },
+                                alarmEnabled = obj.optBoolean("alarmEnabled", true),
+                                memberId = obj.optString("memberId", ""),
+                                memberName = obj.optString("memberName", "")
+                            )
+                        )
+                    }
+                }
+            }.orEmpty()
+            if (importedDoctorQuestions.isNotEmpty() ||
+                importedTrackers.isNotEmpty() ||
+                importedTrackerProgress.isNotEmpty() ||
+                importedPregChecklist.isNotEmpty() ||
+                importedPregNotes.isNotEmpty() ||
+                importedInsulinConfigs.isNotEmpty()
+            ) {
+                healthMerged += healthRepo.mergeImportedHealthExtras(
+                    importedDoctorQuestions = importedDoctorQuestions,
+                    importedTrackers = importedTrackers,
+                    importedTrackerProgressByDate = importedTrackerProgress,
+                    importedPregnancyChecklist = importedPregChecklist,
+                    importedPregnancyNotesLog = importedPregNotes,
+                    importedInsulinConfigs = importedInsulinConfigs
+                )
+            }
+
+            // 5. Private Diary & Letters
             val importedDiary = root.optJSONArray("diaryEntries")?.let { parseDiaryEntriesFromJsonArray(it) }.orEmpty()
             val importedLetters = root.optJSONArray("supportLetters")?.let { parseSupportLettersFromJsonArray(it) }.orEmpty()
             if (importedDiary.isNotEmpty() || importedLetters.isNotEmpty()) {
                 diaryMerged += diaryRepo.mergeImportedDiaryEntries(importedDiary, importedLetters)
+            }
+            val importedDiaryLetters = root.optJSONArray("diaryLetters")?.let { parseDiaryLettersFromJsonArray(it) }.orEmpty()
+            if (importedDiaryLetters.isNotEmpty()) {
+                diaryMerged += diaryRepo.mergeImportedDiaryLetters(importedDiaryLetters)
             }
 
             // 6. Family Mural Items
@@ -1415,7 +1768,7 @@ object OmniBackupAndMigrationManager {
                             PriceHistoryEntry(
                                 id = obj.optString("id", "ph_" + UUID.randomUUID().toString().take(8)),
                                 householdId = activeHouseholdId,
-                                userId = obj.optString("userId", ""),
+                                userId = "",
                                 normalizedProduct = norm,
                                 productName = prodName,
                                 unitPriceBrl = Math.round(unitPrice * 100.0) / 100.0,
@@ -1506,6 +1859,191 @@ object OmniBackupAndMigrationManager {
                 }
             }
 
+            // 8. Brokerage Cash, Class Targets, Investments & Dividends
+            val importedBrokerageCash = mutableMapOf<String, Double>()
+            root.optJSONObject("brokerageCashByScope")?.let { obj ->
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optDouble(k, 0.0)
+                    if (!v.isNaN() && v >= 0.0) importedBrokerageCash[k] = v
+                }
+            }
+            val importedTargets = mutableMapOf<String, Double>()
+            root.optJSONObject("investmentClassTargets")?.let { obj ->
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optDouble(k, 0.0)
+                    if (!v.isNaN() && v >= 0.0) importedTargets[k] = v
+                }
+            }
+            if (importedBrokerageCash.isNotEmpty() || importedTargets.isNotEmpty()) {
+                val mergedCash = currentHousehold.brokerageCashByScope + importedBrokerageCash
+                val mergedTargets = currentHousehold.investmentClassTargets + importedTargets
+                repository.updateBrokerageCashAndTargets(activeHouseholdId, mergedCash, mergedTargets)
+            }
+
+            root.optJSONArray("investments")?.let { arr ->
+                val localStore = LocalOfflineStore(appContext)
+                val existingSigs = localStore.investmentsFlow.value
+                    .map { "${it.ticker.trim().uppercase()}_${it.assetClass}_${it.privacyScope}" }
+                    .toMutableSet()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val ticker = obj.optString("ticker", "").trim().uppercase()
+                    if (ticker.isBlank()) continue
+                    val cls = InvestmentClass.normalizeClass(obj.optString("assetClass", InvestmentClass.ACOES))
+                    val scope = obj.optString("privacyScope", PrivacyScope.FAMILY)
+                    val sig = "${ticker}_${cls}_${scope}"
+                    if (sig !in existingSigs) {
+                        existingSigs.add(sig)
+                        val asset = InvestmentAsset(
+                            id = obj.optString("id", "inv_" + UUID.randomUUID().toString().take(8)),
+                            householdId = activeHouseholdId,
+                            userId = "",
+                            ticker = ticker,
+                            name = obj.optString("name", ticker).ifBlank { ticker },
+                            assetClass = cls,
+                            quantity = obj.optDouble("quantity", 0.0).coerceAtLeast(0.0),
+                            averagePriceBrl = obj.optDouble("averagePriceBrl", 0.0).coerceAtLeast(0.0),
+                            totalFeesBrl = obj.optDouble("totalFeesBrl", 0.0).coerceAtLeast(0.0),
+                            currentPriceBrl = obj.optDouble("currentPriceBrl", 0.0).coerceAtLeast(0.0),
+                            lastQuoteUpdatedAtMillis = obj.optLong("lastQuoteUpdatedAtMillis", 0L),
+                            manualPriceOverride = obj.optBoolean("manualPriceOverride", false),
+                            fixedIncomeRateLabel = obj.optString("fixedIncomeRateLabel", ""),
+                            brokerName = obj.optString("brokerName", "Corretora").ifBlank { "Corretora" },
+                            privacyScope = scope,
+                            memberId = obj.optString("memberId", ""),
+                            memberName = obj.optString("memberName", ""),
+                            realizedProfitBrl = obj.optDouble("realizedProfitBrl", 0.0),
+                            totalSoldProceedsBrl = obj.optDouble("totalSoldProceedsBrl", 0.0).coerceAtLeast(0.0),
+                            totalSoldCostBrl = obj.optDouble("totalSoldCostBrl", 0.0).coerceAtLeast(0.0),
+                            notes = obj.optString("notes", ""),
+                            createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis())
+                        )
+                        val res = repository.saveInvestmentAsset(activeHouseholdId, asset)
+                        if (res.isSuccess) transactionsMerged++
+                    }
+                }
+            }
+
+            root.optJSONArray("investmentDividends")?.let { arr ->
+                val localStore = LocalOfflineStore(appContext)
+                val existingSigs = localStore.investmentDividendsFlow.value
+                    .map { "${it.ticker.trim().uppercase()}_${it.paymentDateEpochDay}_${kotlin.math.round(it.totalAmountBrl * 100)}_${it.status}" }
+                    .toMutableSet()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val ticker = obj.optString("ticker", "").trim().uppercase()
+                    val total = obj.optDouble("totalAmountBrl", 0.0).coerceAtLeast(0.0)
+                    val payEpoch = obj.optLong("paymentDateEpochDay", DateCalendarUtils.todayEpochDay())
+                    val status = DividendStatus.normalize(obj.optString("status", DividendStatus.RECEIVED))
+                    val sig = "${ticker}_${payEpoch}_${kotlin.math.round(total * 100)}_${status}"
+                    if (ticker.isNotBlank() && total > 0.0 && sig !in existingSigs) {
+                        existingSigs.add(sig)
+                        val div = InvestmentDividendRecord(
+                            id = obj.optString("id", "div_" + UUID.randomUUID().toString().take(8)),
+                            householdId = activeHouseholdId,
+                            userId = "",
+                            assetId = obj.optString("assetId", ""),
+                            ticker = ticker,
+                            assetName = obj.optString("assetName", ticker).ifBlank { ticker },
+                            assetClass = InvestmentClass.normalizeClass(obj.optString("assetClass", InvestmentClass.ACOES)),
+                            dividendType = obj.optString("dividendType", "Dividendo"),
+                            status = status,
+                            amountPerUnitBrl = obj.optDouble("amountPerUnitBrl", 0.0).coerceAtLeast(0.0),
+                            totalAmountBrl = total,
+                            exDateEpochDay = obj.optLong("exDateEpochDay", 0L),
+                            paymentDateEpochDay = payEpoch,
+                            yearMonth = obj.optString("yearMonth", "").ifBlank { DateCalendarUtils.yearMonthFromEpochDay(payEpoch) },
+                            destinationMode = DividendDestinationMode.normalize(obj.optString("destinationMode", DividendDestinationMode.BROKERAGE)),
+                            linkedAccountId = obj.optString("linkedAccountId", ""),
+                            linkedAccountName = obj.optString("linkedAccountName", ""),
+                            linkedTransactionId = obj.optString("linkedTransactionId", ""),
+                            privacyScope = obj.optString("privacyScope", PrivacyScope.FAMILY),
+                            memberId = obj.optString("memberId", ""),
+                            memberName = obj.optString("memberName", ""),
+                            sourceKind = obj.optString("sourceKind", "MANUAL"),
+                            notes = obj.optString("notes", ""),
+                            createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis())
+                        )
+                        val res = repository.saveInvestmentDividend(activeHouseholdId, div)
+                        if (res.isSuccess) transactionsMerged++
+                    }
+                }
+            }
+
+            // 9. Subscriptions (Contas Fixas)
+            root.optJSONArray("subscriptions")?.let { arr ->
+                val localStore = LocalOfflineStore(appContext)
+                val existingSubTitles = localStore.subscriptionsFlow.value
+                    .map { it.title.trim().lowercase() }
+                    .toMutableSet()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val title = obj.optString("title", "").trim()
+                    val amountOriginal = obj.optDouble("amountOriginal", obj.optDouble("amountBrl", 0.0))
+                    if (title.isNotBlank() && amountOriginal > 0.0 && title.lowercase() !in existingSubTitles) {
+                        existingSubTitles.add(title.lowercase())
+                        val res = repository.addSubscriptionBill(
+                            householdId = activeHouseholdId,
+                            title = title,
+                            amountOriginal = amountOriginal,
+                            currency = obj.optString("currency", "BRL").ifBlank { "BRL" },
+                            exchangeRateToBrl = obj.optDouble("exchangeRateToBrl", 1.0).takeIf { it > 0.0 } ?: 1.0,
+                            category = obj.optString("category", "Assinatura").ifBlank { "Assinatura" },
+                            budgetBucket = obj.optString("budgetBucket", "NEEDS").ifBlank { "NEEDS" },
+                            dueDayOfMonth = obj.optInt("dueDayOfMonth", 10).coerceIn(1, 31),
+                            reminderDaysBefore = obj.optInt("reminderDaysBefore", 2).coerceIn(0, 15),
+                            autoPostEnabled = obj.optBoolean("autoPostEnabled", true),
+                            privacyScope = obj.optString("privacyScope", PrivacyScope.FAMILY),
+                            responsibleMemberId = obj.optString("responsibleMemberId", ""),
+                            responsibleMemberName = obj.optString("responsibleMemberName", "Família"),
+                            responsibleMemberColorHex = obj.optLong("responsibleMemberColorHex", 0xFF0E7C5B),
+                            responsibleMemberEmoji = obj.optString("responsibleMemberEmoji", "🌿"),
+                            syncDueDayToCalendar = false
+                        )
+                        if (res.isSuccess) transactionsMerged++
+                    }
+                }
+            }
+
+            // 10. Savings Goals (Metas de Economia)
+            root.optJSONArray("savingsGoals")?.let { arr ->
+                val localStore = LocalOfflineStore(appContext)
+                val existingGoalTitles = localStore.savingsGoalsFlow.value
+                    .map { it.title.trim().lowercase() }
+                    .toMutableSet()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val title = obj.optString("title", "").trim()
+                    val target = obj.optDouble("targetAmountBrl", 0.0)
+                    if (title.isNotBlank() && target > 0.0 && title.lowercase() !in existingGoalTitles) {
+                        existingGoalTitles.add(title.lowercase())
+                        val res = repository.addSavingsGoal(
+                            householdId = activeHouseholdId,
+                            title = title,
+                            targetAmountBrl = target,
+                            currentAmountBrl = obj.optDouble("currentAmountBrl", 0.0).coerceAtLeast(0.0),
+                            incomePercentage = obj.optInt("incomePercentage", 10).coerceIn(0, 100),
+                            category = obj.optString("category", "Reserva").ifBlank { "Reserva" },
+                            targetYearMonth = obj.optString("targetYearMonth", ""),
+                            purposeOrInstitution = obj.optString("purposeOrInstitution", ""),
+                            linkedAccountId = obj.optString("linkedAccountId", ""),
+                            linkedAccountName = obj.optString("linkedAccountName", ""),
+                            monthlyTargetContributionBrl = obj.optDouble("monthlyTargetContributionBrl", 0.0).coerceAtLeast(0.0),
+                            privacyScope = obj.optString("privacyScope", PrivacyScope.FAMILY),
+                            responsibleMemberId = obj.optString("responsibleMemberId", ""),
+                            responsibleMemberName = obj.optString("responsibleMemberName", "Família"),
+                            responsibleMemberColorHex = obj.optLong("responsibleMemberColorHex", 0xFF0E7C5B),
+                            responsibleMemberEmoji = obj.optString("responsibleMemberEmoji", "🌿")
+                        )
+                        if (res.isSuccess) transactionsMerged++
+                    }
+                }
+            }
+
             OmniHomeWidgetProvider.requestUpdate(appContext)
 
             OmniMigrationResult(
@@ -1592,21 +2130,25 @@ object OmniBackupAndMigrationManager {
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val title = obj.optString("title", "").trim()
-                val amount = obj.optDouble("amountBrl", obj.optDouble("amountOriginal", 0.0))
-                if (title.isEmpty() || amount <= 0.0) continue
+                val amountBrl = obj.optDouble("amountBrl", obj.optDouble("amountOriginal", 0.0))
+                val amountOriginal = obj.optDouble("amountOriginal", amountBrl).takeIf { it > 0.0 } ?: amountBrl
+                if (title.isEmpty() || amountBrl <= 0.0) continue
                 val epoch = obj.optLong("dateEpochDay", DateCalendarUtils.todayEpochDay())
+                val rawYm = obj.optString("yearMonth", "").trim()
                 add(
                     FinanceTransaction(
                         id = obj.optString("id", "tx_$i"),
                         title = title,
-                        amountOriginal = amount,
-                        amountBrl = amount,
+                        amountOriginal = amountOriginal,
+                        currency = obj.optString("currency", "BRL").ifBlank { "BRL" },
+                        exchangeRateToBrl = obj.optDouble("exchangeRateToBrl", 1.0).takeIf { it > 0.0 } ?: 1.0,
+                        amountBrl = amountBrl,
                         type = obj.optString("type", "EXPENSE"),
                         category = obj.optString("category", "Geral"),
                         budgetBucket = obj.optString("budgetBucket", obj.optString("bucket503020", "NEEDS")),
                         isRecurring = obj.optBoolean("isRecurring", false),
                         dateEpochDay = epoch,
-                        yearMonth = DateCalendarUtils.yearMonthFromEpochDay(epoch),
+                        yearMonth = rawYm.ifBlank { DateCalendarUtils.yearMonthFromEpochDay(epoch) },
                         privacyScope = obj.optString("privacyScope", PrivacyScope.FAMILY),
                         responsibleMemberId = obj.optString("responsibleMemberId", ""),
                         responsibleMemberName = obj.optString("responsibleMemberName", "Família"),
@@ -1614,9 +2156,14 @@ object OmniBackupAndMigrationManager {
                         responsibleMemberEmoji = obj.optString("responsibleMemberEmoji", "🌿"),
                         accountId = obj.optString("accountId", obj.optString("bankAccountId", "acc_nubank")),
                         accountName = obj.optString("accountName", obj.optString("bankAccountName", "Nubank")),
+                        destinationAccountId = obj.optString("destinationAccountId", ""),
+                        destinationAccountName = obj.optString("destinationAccountName", ""),
+                        paymentMethod = obj.optString("paymentMethod", ""),
+                        digitableLine = obj.optString("digitableLine", ""),
                         isCreditCard = obj.optBoolean("isCreditCard", false),
                         installmentIndex = obj.optInt("installmentIndex", obj.optInt("installmentNumber", 1)),
                         installmentCount = obj.optInt("installmentCount", 1),
+                        parentTransactionId = obj.optString("parentTransactionId", ""),
                         isPaid = obj.optBoolean("isPaid", true)
                     )
                 )
@@ -1630,6 +2177,7 @@ object OmniBackupAndMigrationManager {
                 val obj = arr.optJSONObject(i) ?: continue
                 val name = obj.optString("name", "").trim()
                 if (name.isEmpty()) continue
+                val iconEmoji = obj.optString("iconEmoji", obj.optString("emoji", "🏦")).ifBlank { "🏦" }
                 add(
                     BankAccount(
                         id = obj.optString("id", "acc_$i"),
@@ -1637,7 +2185,13 @@ object OmniBackupAndMigrationManager {
                         institution = obj.optString("institution", "Banco"),
                         initialBalanceBrl = obj.optDouble("initialBalanceBrl", 0.0),
                         colorHex = obj.optLong("colorHex", 0xFF0E7C5B),
-                        iconEmoji = obj.optString("iconEmoji", "🏦"),
+                        iconEmoji = iconEmoji,
+                        emoji = obj.optString("emoji", iconEmoji).ifBlank { iconEmoji },
+                        creditLimitBrl = obj.optDouble("creditLimitBrl", 0.0).coerceAtLeast(0.0),
+                        closingDay = obj.optInt("closingDay", 0).coerceIn(0, 31),
+                        dueDay = obj.optInt("dueDay", 0).coerceIn(0, 31),
+                        limitAlertThresholdPercent = obj.optInt("limitAlertThresholdPercent", 80).coerceIn(0, 100),
+                        closingDueAlarmEnabled = obj.optBoolean("closingDueAlarmEnabled", true),
                         privacyScope = obj.optString("privacyScope", PrivacyScope.FAMILY)
                     )
                 )
@@ -1712,7 +2266,7 @@ object OmniBackupAndMigrationManager {
                         notes = obj.optString("notes", ""),
                         privacyScope = obj.optString("privacyScope", PrivacyScope.PERSONAL),
                         memberId = obj.optString("memberId", ""),
-                        memberName = obj.optString("memberName", "Marcus"),
+                        memberName = obj.optString("memberName", ""),
                         createdAtMillis = createdAt
                     )
                 )
@@ -1724,19 +2278,34 @@ object OmniBackupAndMigrationManager {
         return buildList {
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                val units = obj.optInt("units", 0)
-                if (units <= 0) continue
+                val dose = obj.optInt("doseUnits", obj.optInt("units", 0))
+                if (dose <= 0) continue
+                val rawDateIso = obj.optString("dateIso", "")
+                val epochDay = obj.optLong(
+                    "dateEpochDay",
+                    runCatching { java.time.LocalDate.parse(rawDateIso).toEpochDay() }
+                        .getOrDefault(DateCalendarUtils.todayEpochDay())
+                )
+                val dateIso = rawDateIso.ifBlank { DateCalendarUtils.formatIsoDate(epochDay) }
+                val timeHHmm = obj.optString("timeHHmm", obj.optString("timeFormatted", "08:00")).ifBlank { "08:00" }
+                val site = InsulinSiteCatalog.normalizeSite(
+                    obj.optString("site", obj.optString("injectionSite", InsulinSiteCatalog.ABDOMEN_ESQ))
+                )
+                val createdAt = obj.optLong("createdAtMillis", obj.optLong("timestampEpochMillis", System.currentTimeMillis()))
                 add(
                     InsulinRecord(
                         id = obj.optString("id", "ins_$i"),
-                        dateIso = obj.optString("dateIso", DateCalendarUtils.todayIsoDate()),
-                        timeFormatted = obj.optString("timeFormatted", "08:00"),
-                        insulinType = obj.optString("insulinType", "Basal / Glargina"),
-                        units = units,
-                        injectionSite = obj.optString("injectionSite", InsulinSiteCatalog.ABDOMEN_ESQ),
-                        memberId = obj.optString("memberId", "Marcus"),
+                        householdId = obj.optString("householdId", ""),
+                        dateIso = dateIso,
+                        dateEpochDay = epochDay,
+                        timeHHmm = timeHHmm,
+                        insulinType = obj.optString("insulinType", InsulinTypeCatalog.BASAL),
+                        doseUnits = dose,
+                        site = site,
                         notes = obj.optString("notes", ""),
-                        timestampEpochMillis = obj.optLong("timestampEpochMillis", System.currentTimeMillis())
+                        memberId = obj.optString("memberId", ""),
+                        memberName = obj.optString("memberName", ""),
+                        createdAtMillis = createdAt
                     )
                 )
             }
@@ -1786,6 +2355,116 @@ object OmniBackupAndMigrationManager {
                         moodSummaryUsed = obj.optString("moodSummaryUsed", ""),
                         generatedViaCloudAi = obj.optBoolean("generatedViaCloudAi", false),
                         createdAtEpochMs = obj.optLong("createdAtEpochMs", System.currentTimeMillis())
+                    )
+                )
+            }
+        }
+    }
+
+    private fun parseDiaryLettersFromJsonArray(arr: JSONArray): List<DiaryLetterRecord> {
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val content = obj.optString("content", "").trim()
+                if (content.isEmpty()) continue
+                add(
+                    DiaryLetterRecord(
+                        id = obj.optString("id", "dletter_$i"),
+                        authorUserId = obj.optString("authorUserId", LocalOfflineStore.LOCAL_USER_ID),
+                        authorName = obj.optString("authorName", "Família"),
+                        recipientLabel = obj.optString("recipientLabel", "Para o Bebê"),
+                        dateIso = obj.optString("dateIso", LocalDate.now().toString()),
+                        timeFormatted = obj.optString("timeFormatted", "12:00"),
+                        title = obj.optString("title", "Carta do Diário"),
+                        content = content,
+                        sharedWithFamily = obj.optBoolean("sharedWithFamily", true),
+                        createdAtEpochMs = obj.optLong("createdAtEpochMs", System.currentTimeMillis())
+                    )
+                )
+            }
+        }
+    }
+
+    private fun parseDoctorQuestionsFromJsonArray(arr: JSONArray): List<DoctorQuestionItem> {
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val qText = obj.optString("questionText", "").trim()
+                if (qText.isEmpty()) continue
+                add(
+                    DoctorQuestionItem(
+                        id = obj.optString("id", "dq_$i"),
+                        questionText = qText,
+                        specialtyOrDoctor = obj.optString("specialtyOrDoctor", ""),
+                        memberId = obj.optString("memberId", ""),
+                        memberName = obj.optString("memberName", ""),
+                        dateIso = obj.optString("dateIso", DateCalendarUtils.todayIsoDate()),
+                        answeredInConsultation = obj.optBoolean("answeredInConsultation", false),
+                        answerNotes = obj.optString("answerNotes", ""),
+                        createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis())
+                    )
+                )
+            }
+        }
+    }
+
+    private fun parseTrackersFromJsonArray(arr: JSONArray): List<DailyTrackerHabit> {
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val title = obj.optString("title", "").trim()
+                val id = obj.optString("id", "").trim()
+                if (title.isEmpty() || id.isEmpty()) continue
+                add(
+                    DailyTrackerHabit(
+                        id = id,
+                        title = title,
+                        emoji = obj.optString("emoji", "💧"),
+                        unit = obj.optString("unit", "un"),
+                        targetValue = obj.optInt("targetValue", 1).coerceAtLeast(1),
+                        stepValue = obj.optInt("stepValue", 1).coerceAtLeast(1),
+                        colorHex = obj.optLong("colorHex", 0xFF0B6E4F),
+                        privacyScope = obj.optString("privacyScope", PrivacyScope.PERSONAL)
+                    )
+                )
+            }
+        }
+    }
+
+    private fun parseTrackerProgressFromJsonObject(obj: JSONObject): Map<String, Map<String, Int>> {
+        val result = mutableMapOf<String, Map<String, Int>>()
+        val dateKeys = obj.keys()
+        while (dateKeys.hasNext()) {
+            val dateIso = dateKeys.next()
+            val dayObj = obj.optJSONObject(dateIso) ?: continue
+            val dayMap = mutableMapOf<String, Int>()
+            val habitKeys = dayObj.keys()
+            while (habitKeys.hasNext()) {
+                val habitId = habitKeys.next()
+                dayMap[habitId] = dayObj.optInt(habitId, 0).coerceAtLeast(0)
+            }
+            if (dayMap.isNotEmpty()) result[dateIso] = dayMap
+        }
+        return result
+    }
+
+    private fun parsePregnancyChecklistFromJsonArray(arr: JSONArray): List<PregnancyChecklistItem> {
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id", "").trim()
+                val title = obj.optString("title", "").trim()
+                if (id.isEmpty() || title.isEmpty()) continue
+                add(
+                    PregnancyChecklistItem(
+                        id = id,
+                        title = title,
+                        trimester = obj.optInt("trimester", 1).coerceIn(1, 3),
+                        recommendedWeek = obj.optInt("recommendedWeek", 12).coerceIn(1, 42),
+                        completed = obj.optBoolean("completed", false),
+                        notes = obj.optString("notes", ""),
+                        suggestedFinanceCategory = obj.optString("suggestedFinanceCategory", "Exames"),
+                        estimatedCostBrl = obj.optDouble("estimatedCostBrl", 0.0).coerceAtLeast(0.0)
                     )
                 )
             }

@@ -287,6 +287,7 @@ data class AppCustomizationConfig(
     val bloodPressureEnabled: Boolean = false,
     val bloodPressureReminderTime: String = "21:30 (Antes de dormir)",
     val chronicPainFatigueEnabled: Boolean = false,
+    val investmentsEnabled: Boolean = false,
     val geminiApiKey: String = "",
     val priceSearchCity: String = "Rio de Janeiro - RJ",
     val alwaysUseFreePriceEstimate: Boolean = false,
@@ -956,6 +957,7 @@ class CustomizationRepository(context: Context) {
             bloodPressureReminderTime = prefs.getString(KEY_BP_REMINDER_TIME, "21:30 (Antes de dormir)")
                 ?: "21:30 (Antes de dormir)",
             chronicPainFatigueEnabled = readMemberBool(KEY_PAIN_FATIGUE_ENABLED, false),
+            investmentsEnabled = readMemberBool(KEY_INVESTMENTS_ENABLED, false),
             geminiApiKey = (prefs.getString(KEY_GEMINI_API_KEY, "") ?: "").trim(),
             priceSearchCity = (prefs.getString(KEY_PRICE_SEARCH_CITY, "Rio de Janeiro - RJ") ?: "Rio de Janeiro - RJ")
                 .trim().ifBlank { "Rio de Janeiro - RJ" },
@@ -1096,6 +1098,7 @@ class CustomizationRepository(context: Context) {
             .putBoolean(KEY_BP_ENABLED, updated.bloodPressureEnabled)
             .putString(KEY_BP_REMINDER_TIME, updated.bloodPressureReminderTime)
             .putBoolean(KEY_PAIN_FATIGUE_ENABLED, updated.chronicPainFatigueEnabled)
+            .putBoolean(KEY_INVESTMENTS_ENABLED, updated.investmentsEnabled)
             .putString(KEY_GEMINI_API_KEY, updated.geminiApiKey.trim())
             .putString(KEY_PRICE_SEARCH_CITY, updated.priceSearchCity.trim().ifBlank { "Rio de Janeiro - RJ" })
             .putBoolean(KEY_SHOPPING_ALWAYS_USE_FREE_ESTIMATE, updated.alwaysUseFreePriceEstimate)
@@ -1126,6 +1129,7 @@ class CustomizationRepository(context: Context) {
                 .putBoolean("${KEY_DIABETES_ENABLED}_$activeUid", updated.diabetesEnabled)
                 .putBoolean("${KEY_BP_ENABLED}_$activeUid", updated.bloodPressureEnabled)
                 .putBoolean("${KEY_PAIN_FATIGUE_ENABLED}_$activeUid", updated.chronicPainFatigueEnabled)
+                .putBoolean("${KEY_INVESTMENTS_ENABLED}_$activeUid", updated.investmentsEnabled)
                 .putBoolean("${KEY_THREE_SHIFT_QUOTES_ENABLED}_$activeUid", updated.threeShiftQuotesEnabled)
         }
         editor.apply()
@@ -1371,6 +1375,12 @@ class CustomizationRepository(context: Context) {
         val next = !current.financePrivacyHideValues
         saveAndEmit(current.copy(financePrivacyHideValues = next))
         return next
+    }
+
+    fun setFinancePrivacyHideValues(hidden: Boolean) {
+        val current = _configFlow.value
+        if (current.financePrivacyHideValues == hidden) return
+        saveAndEmit(current.copy(financePrivacyHideValues = hidden))
     }
 
     fun updateMorningSummaryConfig(
@@ -1647,6 +1657,13 @@ class CustomizationRepository(context: Context) {
                 prefs.getBoolean("${KEY_PAIN_FATIGUE_ENABLED}_$cleanUid", current.chronicPainFatigueEnabled)
             else -> current.chronicPainFatigueEnabled
         }
+        val nextInvestments = when {
+            remoteMemberSettings != null && "investmentsEnabled" in remoteMemberSettings ->
+                remoteMemberSettings["investmentsEnabled"] == true
+            prefs.contains("${KEY_INVESTMENTS_ENABLED}_$cleanUid") ->
+                prefs.getBoolean("${KEY_INVESTMENTS_ENABLED}_$cleanUid", current.investmentsEnabled)
+            else -> current.investmentsEnabled
+        }
         val nextQuotes = when {
             remoteMemberSettings != null && "threeShiftQuotesEnabled" in remoteMemberSettings ->
                 remoteMemberSettings["threeShiftQuotesEnabled"] == true
@@ -1683,6 +1700,7 @@ class CustomizationRepository(context: Context) {
             current.diabetesEnabled == nextDiabetes &&
             current.bloodPressureEnabled == nextBp &&
             current.chronicPainFatigueEnabled == nextPain &&
+            current.investmentsEnabled == nextInvestments &&
             current.threeShiftQuotesEnabled == nextQuotes &&
             current.hasCompletedModularOnboarding == nextOnboarding &&
             current.lightProfile == memberLight &&
@@ -1702,6 +1720,7 @@ class CustomizationRepository(context: Context) {
                 diabetesEnabled = nextDiabetes,
                 bloodPressureEnabled = nextBp,
                 chronicPainFatigueEnabled = nextPain,
+                investmentsEnabled = nextInvestments,
                 threeShiftQuotesEnabled = nextQuotes,
                 hasCompletedModularOnboarding = nextOnboarding,
                 themeMode = memberThemeMode,
@@ -1720,6 +1739,7 @@ class CustomizationRepository(context: Context) {
             "diabetesEnabled" to c.diabetesEnabled,
             "bloodPressureEnabled" to c.bloodPressureEnabled,
             "chronicPainFatigueEnabled" to c.chronicPainFatigueEnabled,
+            "investmentsEnabled" to c.investmentsEnabled,
             "threeShiftQuotesEnabled" to c.threeShiftQuotesEnabled,
             "onboardingCompleted" to c.hasCompletedModularOnboarding
         )
@@ -1774,6 +1794,12 @@ class CustomizationRepository(context: Context) {
     fun updateChronicPainFatigueModule(enabled: Boolean) {
         val current = _configFlow.value
         saveAndEmit(current.copy(chronicPainFatigueEnabled = enabled))
+    }
+
+    fun updateInvestmentsModule(enabled: Boolean) {
+        val current = _configFlow.value
+        if (current.investmentsEnabled == enabled) return
+        saveAndEmit(current.copy(investmentsEnabled = enabled))
     }
 
     fun updatePriceSearchCity(city: String) {
@@ -1893,8 +1919,11 @@ class CustomizationRepository(context: Context) {
     }
 
     fun saveProfilePhotoFromUri(sourceUri: Uri): Boolean {
+        val tempExifFile = File(appContext.cacheDir, "avatar_exif_tmp_${System.currentTimeMillis()}.jpg")
+        var rawBitmap: Bitmap? = null
+        var orientedBitmap: Bitmap? = null
+        var scaledBitmap: Bitmap? = null
         return try {
-            val tempExifFile = File(appContext.cacheDir, "avatar_exif_tmp.jpg")
             appContext.contentResolver.openInputStream(sourceUri)?.use { input ->
                 FileOutputStream(tempExifFile).use { output ->
                     input.copyTo(output)
@@ -1902,16 +1931,11 @@ class CustomizationRepository(context: Context) {
             }
             if (!tempExifFile.exists() || tempExifFile.length() == 0L) return false
 
-            val rotationDegrees = try {
+            val orientation = try {
                 val exif = ExifInterface(tempExifFile.absolutePath)
-                when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                    else -> 0f
-                }
+                exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
             } catch (_: Exception) {
-                0f
+                ExifInterface.ORIENTATION_NORMAL
             }
 
             val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -1925,12 +1949,29 @@ class CustomizationRepository(context: Context) {
             }
 
             val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            val rawBitmap = BitmapFactory.decodeFile(tempExifFile.absolutePath, decodeOptions)
+            rawBitmap = BitmapFactory.decodeFile(tempExifFile.absolutePath, decodeOptions)
                 ?: return false
-            tempExifFile.delete()
 
-            val orientedBitmap = if (rotationDegrees != 0f) {
-                val matrix = Matrix().apply { postRotate(rotationDegrees) }
+            val matrix = Matrix()
+            var needsTransform = true
+            when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+                ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+                ExifInterface.ORIENTATION_TRANSPOSE -> {
+                    matrix.postRotate(90f)
+                    matrix.preScale(-1f, 1f)
+                }
+                ExifInterface.ORIENTATION_TRANSVERSE -> {
+                    matrix.postRotate(270f)
+                    matrix.preScale(-1f, 1f)
+                }
+                else -> needsTransform = false
+            }
+
+            orientedBitmap = if (needsTransform) {
                 Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
             } else {
                 rawBitmap
@@ -1941,7 +1982,7 @@ class CustomizationRepository(context: Context) {
             val scale = minOf(maxTarget.toFloat() / width.toFloat(), maxTarget.toFloat() / height.toFloat(), 1f)
             val targetW = (width * scale).toInt().coerceAtLeast(1)
             val targetH = (height * scale).toInt().coerceAtLeast(1)
-            val scaledBitmap = if (targetW != width || targetH != height) {
+            scaledBitmap = if (targetW != width || targetH != height) {
                 Bitmap.createScaledBitmap(orientedBitmap, targetW, targetH, true)
             } else {
                 orientedBitmap
@@ -1968,6 +2009,17 @@ class CustomizationRepository(context: Context) {
             true
         } catch (_: Exception) {
             false
+        } finally {
+            runCatching { tempExifFile.delete() }
+            if (scaledBitmap != null && scaledBitmap !== orientedBitmap && scaledBitmap !== rawBitmap && !scaledBitmap.isRecycled) {
+                scaledBitmap.recycle()
+            }
+            if (orientedBitmap != null && orientedBitmap !== rawBitmap && !orientedBitmap.isRecycled) {
+                orientedBitmap.recycle()
+            }
+            if (rawBitmap != null && !rawBitmap.isRecycled) {
+                rawBitmap.recycle()
+            }
         }
     }
 
@@ -2254,6 +2306,7 @@ class CustomizationRepository(context: Context) {
         private const val KEY_PRICE_SEARCH_CITY = "price_search_city"
         private const val KEY_SHOPPING_ALWAYS_USE_FREE_ESTIMATE = "shopping_always_use_free_estimate"
         private const val KEY_WATER_GOAL_ENABLED = "water_goal_enabled"
+        private const val KEY_INVESTMENTS_ENABLED = "investments_enabled"
 
         fun normalizeBabyGender(raw: String): String {
             return when (raw.trim().uppercase()) {

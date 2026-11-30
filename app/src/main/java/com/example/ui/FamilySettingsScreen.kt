@@ -32,6 +32,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -68,6 +70,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -235,6 +238,9 @@ fun FamilySettingsScreen(
     onSyncMemberHealthSettingsToCloud: (Map<String, Boolean>) -> Unit = {},
     onSyncGeminiApiKeyToCloud: (String) -> Unit = {},
     onReplayGuidedOnboarding: () -> Unit = {},
+    onOpenGuide: (com.example.data.OmniGuideCategory) -> Unit = {},
+    externalExpandSectionTrigger: Int = 0,
+    externalExpandSectionIndex: Int = 0,
     onBackToHub: () -> Unit,
     onShowMessage: (String) -> Unit,
     onSignOut: () -> Unit
@@ -269,6 +275,16 @@ fun FamilySettingsScreen(
     var expandSection5SoundsSettings by remember { mutableStateOf(false) }
     var expandSection6FamilySync by remember { mutableStateOf(false) }
     var expandSection7BackupAndAccount by remember { mutableStateOf(false) }
+
+    LaunchedEffect(externalExpandSectionTrigger) {
+        if (externalExpandSectionTrigger > 0) {
+            when (externalExpandSectionIndex) {
+                1 -> expandSection1ColorStudio = true
+                3 -> expandSection3ModularProfile = true
+                7 -> expandSection7BackupAndAccount = true
+            }
+        }
+    }
 
     // Advanced Family Options collapsed by default to protect FAM_OMNI2448
     var expandAdvancedFamilyOptions by remember { mutableStateOf(false) }
@@ -421,8 +437,9 @@ fun FamilySettingsScreen(
                         )
                     }
 
-                    // Discrete Expandable Bar combining Cloud Status + App Version ("☁️ FAM_OMNI2448 sincronizada • v1.12.6 ✓")
-                    val installedVer = updateState?.localVersionName?.ifBlank { "1.12.6" } ?: "1.12.6"
+                    // Discrete Expandable Bar combining Cloud Status + App Version
+                    val installedVer = updateState?.localVersionName?.ifBlank { com.example.BuildConfig.VERSION_NAME }
+                        ?: com.example.BuildConfig.VERSION_NAME
                     val hasUpdate = updateState?.isUpdateAvailable == true
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -600,6 +617,70 @@ fun FamilySettingsScreen(
         // Discreet Permissions Notice Banner (only shows if notifications or exact alarms are disabled)
         item {
             OmniPermissionsNoticeCard(compact = false)
+        }
+
+        // Card de acesso direto à Central "Como Usar o Omni (Guia Rápido)"
+        item {
+            Card(
+                shape = RoundedCornerShape(cardRadius),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(cardRadius))
+                    .clickable { onOpenGuide(com.example.data.OmniGuideCategory.ALL) }
+                    .testTag("profile_open_guide_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Como Usar o Omni (Guia Rápido)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "Busca rápida, exemplos de voz, finanças, vacinas, IA gratuita e atalhos diretos",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = "Abrir guia",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        // Card "Compartilhar o Omni" com link oficial do GitHub Releases + Copiar link
+        item {
+            OmniShareAppCard(
+                cardRadius = cardRadius,
+                onShowMessage = onShowMessage
+            )
         }
 
         // =========================================================================

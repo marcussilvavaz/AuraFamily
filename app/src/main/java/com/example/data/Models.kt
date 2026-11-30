@@ -794,6 +794,8 @@ data class Household(
     val geminiApiKey: String = "",
     val priceSearchCity: String = "Rio de Janeiro - RJ",
     val memberHealthSettings: Map<String, Map<String, Boolean>> = emptyMap(),
+    val brokerageCashByScope: Map<String, Double> = emptyMap(),
+    val investmentClassTargets: Map<String, Double> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

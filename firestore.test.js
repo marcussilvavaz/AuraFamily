@@ -532,3 +532,145 @@ test("PriceSearchCity, MuralItem quotes, and price_history subcollection CRUD + 
   await assertSucceeds(houseRef.collection("price_history").doc("ph_1").delete());
 });
 
+test("Investments, investment_dividends, baby_vaccines, and brokerage targets CRUD + isolation", async () => {
+  await seedAliceHousehold();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 2000);
+
+  const houseRef = aliceDb.collection("households").doc(HOUSEHOLD_ID);
+
+  // Update brokerageCashByScope & investmentClassTargets on household
+  await assertSucceeds(
+    houseRef.update({
+      memberUids: [ALICE_UID, BOB_UID],
+      brokerageCashByScope: { FAMILY: 1500.0, [`PERSONAL_${ALICE_UID}`]: 350.0 },
+      investmentClassTargets: { "Ações": 35.0, "FIIs": 35.0, "Renda Fixa": 30.0 },
+      updatedAt: now,
+    })
+  );
+
+  // Create & update investment asset
+  await assertSucceeds(
+    houseRef.collection("investments").doc("inv_1").set({
+      householdId: HOUSEHOLD_ID,
+      userId: ALICE_UID,
+      ticker: "MXRF11",
+      name: "Maxi Renda FII",
+      assetClass: "FIIs",
+      quantity: 100.0,
+      averagePriceBrl: 10.12,
+      totalFeesBrl: 0.0,
+      currentPriceBrl: 10.45,
+      realizedProfitBrl: 0.0,
+      privacyScope: "FAMILY",
+      createdAtMillis: Date.now(),
+      updatedAt: now,
+    })
+  );
+
+  // Co-member Bob can read & update asset keeping owner userId/householdId
+  await assertSucceeds(bobDb.collection("households").doc(HOUSEHOLD_ID).collection("investments").get());
+  await assertSucceeds(
+    bobDb.collection("households").doc(HOUSEHOLD_ID).collection("investments").doc("inv_1").update({
+      currentPriceBrl: 10.50,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject invalid assetClass or extra 'id' field
+  await assertFails(
+    houseRef.collection("investments").doc("inv_bad").set({
+      id: "inv_bad",
+      householdId: HOUSEHOLD_ID,
+      userId: ALICE_UID,
+      ticker: "PETR4",
+      name: "Petrobras",
+      assetClass: "Ações",
+      quantity: 10,
+      averagePriceBrl: 38.0,
+      currentPriceBrl: 40.0,
+    })
+  );
+  await assertFails(
+    houseRef.collection("investments").doc("inv_bad_class").set({
+      householdId: HOUSEHOLD_ID,
+      userId: ALICE_UID,
+      ticker: "PETR4",
+      name: "Petrobras",
+      assetClass: "INVALIDA",
+      quantity: 10,
+      averagePriceBrl: 38.0,
+      currentPriceBrl: 40.0,
+    })
+  );
+
+  // Create & confirm announced dividend
+  await assertSucceeds(
+    houseRef.collection("investment_dividends").doc("div_1").set({
+      householdId: HOUSEHOLD_ID,
+      userId: ALICE_UID,
+      ticker: "MXRF11",
+      assetName: "Maxi Renda FII",
+      assetClass: "FIIs",
+      dividendType: "Rendimento FII",
+      status: "ANNOUNCED",
+      amountPerUnitBrl: 0.10,
+      totalAmountBrl: 10.0,
+      destinationMode: "BROKERAGE",
+      privacyScope: "FAMILY",
+      createdAtMillis: Date.now(),
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    houseRef.collection("investment_dividends").doc("div_1").update({
+      status: "RECEIVED",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Create & update baby vaccine
+  await assertSucceeds(
+    houseRef.collection("baby_vaccines").doc("vac_1").set({
+      householdId: HOUSEHOLD_ID,
+      userId: ALICE_UID,
+      name: "BCG",
+      protectionInfo: "Formas graves de tuberculose",
+      doseLabel: "Dose única",
+      recommendedAgeLabel: "Ao nascer",
+      recommendedAgeMonths: 0,
+      expectedEpochDay: 20800,
+      expectedDateBr: "14/12/2026",
+      status: "PENDING",
+      actionDateEpochDay: 0,
+      createdAtMillis: Date.now(),
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("households").doc(HOUSEHOLD_ID).collection("baby_vaccines").doc("vac_1").update({
+      status: "TAKEN",
+      actionDateEpochDay: 20801,
+      actionDateBr: "15/12/2026",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Cross-user & unauthenticated denial
+  const charlieHouse = charlieDb.collection("households").doc(HOUSEHOLD_ID);
+  await assertFails(charlieHouse.collection("investments").get());
+  await assertFails(charlieHouse.collection("investment_dividends").get());
+  await assertFails(charlieHouse.collection("baby_vaccines").get());
+  await assertFails(unauthDb.collection("households").doc(HOUSEHOLD_ID).collection("investments").get());
+  await assertFails(unauthDb.collection("households").doc(HOUSEHOLD_ID).collection("baby_vaccines").get());
+
+  // Clean up deletes
+  await assertSucceeds(houseRef.collection("investments").doc("inv_1").delete());
+  await assertSucceeds(houseRef.collection("investment_dividends").doc("div_1").delete());
+  await assertSucceeds(houseRef.collection("baby_vaccines").doc("vac_1").delete());
+});
+
+

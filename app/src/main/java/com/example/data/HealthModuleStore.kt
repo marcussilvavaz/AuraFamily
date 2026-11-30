@@ -254,6 +254,7 @@ data class HealthModuleState(
     val pregnancyChecklist: List<PregnancyChecklistItem> = emptyList(),
     val pregnancyNotesLog: List<String> = emptyList(),
     val doctorQuestions: List<DoctorQuestionItem> = emptyList(),
+    val babyVaccines: List<BabyVaccineRecord> = emptyList(),
     val postMealTimer: PostMealTimerState = PostMealTimerState(),
     val lastGeneratedPdfPath: String = "",
     val lastGeneratedPdfSummary: String = ""
@@ -498,7 +499,8 @@ class HealthRepository(context: Context) {
         synchronized(listenerLock) {
             if (activeSyncedHouseholdId == cleanHouseId &&
                 healthLogsRegistration != null &&
-                insulinRecordsRegistration != null
+                insulinRecordsRegistration != null &&
+                babyVaccinesRegistration != null
             ) {
                 return
             }
@@ -524,11 +526,11 @@ class HealthRepository(context: Context) {
                                 val rawMemName = doc.getString("memberName").orEmpty()
                                 val rawMemId = doc.getString("memberId").orEmpty()
                                 val isPlaceholder = HealthModuleState.isPlaceholderMember(rawMemId, rawMemName)
-                                val resolvedName = if (isPlaceholder && loggedMemberName.isNotBlank() && !loggedMemberName.equals("Você", true)) {
-                                    loggedMemberName
+                                val resolvedName = if (isPlaceholder && resolvedMemberName.isNotBlank() && !resolvedMemberName.equals("Você", true)) {
+                                    resolvedMemberName
                                 } else rawMemName
-                                val resolvedId = if (isPlaceholder && loggedMemberId.isNotBlank()) {
-                                    loggedMemberId
+                                val resolvedId = if (isPlaceholder && resolvedMemberId.isNotBlank()) {
+                                    resolvedMemberId
                                 } else rawMemId
                                 val dateEpoch = doc.getLong("dateEpochDay") ?: DateCalendarUtils.todayEpochDay()
                                 remoteGlucose.add(
@@ -554,11 +556,11 @@ class HealthRepository(context: Context) {
                                 val rawMemName = doc.getString("memberName").orEmpty()
                                 val rawMemId = doc.getString("memberId").orEmpty()
                                 val isPlaceholder = HealthModuleState.isPlaceholderMember(rawMemId, rawMemName)
-                                val resolvedName = if (isPlaceholder && loggedMemberName.isNotBlank() && !loggedMemberName.equals("Você", true)) {
-                                    loggedMemberName
+                                val resolvedName = if (isPlaceholder && resolvedMemberName.isNotBlank() && !resolvedMemberName.equals("Você", true)) {
+                                    resolvedMemberName
                                 } else rawMemName
-                                val resolvedId = if (isPlaceholder && loggedMemberId.isNotBlank()) {
-                                    loggedMemberId
+                                val resolvedId = if (isPlaceholder && resolvedMemberId.isNotBlank()) {
+                                    resolvedMemberId
                                 } else rawMemId
                                 val dateEpoch = doc.getLong("dateEpochDay") ?: DateCalendarUtils.todayEpochDay()
                                 remoteBp.add(
@@ -630,11 +632,11 @@ class HealthRepository(context: Context) {
                         val rawMemName = doc.getString("memberName").orEmpty()
                         val rawMemId = doc.getString("memberId").orEmpty()
                         val isPlaceholder = HealthModuleState.isPlaceholderMember(rawMemId, rawMemName)
-                        val resolvedName = if (isPlaceholder && loggedMemberName.isNotBlank() && !loggedMemberName.equals("Você", true)) {
-                            loggedMemberName
+                        val resolvedName = if (isPlaceholder && resolvedMemberName.isNotBlank() && !resolvedMemberName.equals("Você", true)) {
+                            resolvedMemberName
                         } else rawMemName
-                        val resolvedId = if (isPlaceholder && loggedMemberId.isNotBlank()) {
-                            loggedMemberId
+                        val resolvedId = if (isPlaceholder && resolvedMemberId.isNotBlank()) {
+                            resolvedMemberId
                         } else rawMemId
                         val dateEpoch = doc.getLong("dateEpochDay") ?: DateCalendarUtils.todayEpochDay()
                         InsulinRecord(
@@ -659,6 +661,22 @@ class HealthRepository(context: Context) {
                         saveState(current.copy(insulinRecords = remoteInsulin))
                     }
                 }
+
+            babyVaccinesRegistration = houseRef.collection("baby_vaccines")
+                .addSnapshotListener { snap, err ->
+                    if (err != null || snap == null) return@addSnapshotListener
+                    val remoteVaccines = snap.documents.mapNotNull { doc ->
+                        parseBabyVaccineDocument(doc, cleanHouseId)
+                    }.sortedWith(
+                        compareBy<BabyVaccineRecord> { it.recommendedAgeMonths }
+                            .thenBy { it.expectedEpochDay }
+                            .thenBy { it.name }
+                    )
+                    val current = sharedStateFlow?.value ?: loadStateFromPrefs(appContext)
+                    if (snap.documents.isNotEmpty() || current.babyVaccines.isEmpty()) {
+                        saveState(current.copy(babyVaccines = remoteVaccines))
+                    }
+                }
         }
     }
 
@@ -678,7 +696,8 @@ class HealthRepository(context: Context) {
         insulinRecords: List<InsulinRecord>,
         insulinConfigs: List<InsulinScheduleConfig>,
         loggedUserId: String = "",
-        loggedUserName: String = ""
+        loggedUserName: String = "",
+        babyVaccines: List<BabyVaccineRecord> = emptyList()
     ) {
         if (loggedUserName.isNotBlank()) {
             migratePlaceholderMembersToLoggedMember(loggedUserId, loggedUserName)
@@ -695,6 +714,13 @@ class HealthRepository(context: Context) {
         val mergedIns = (insulinRecords + current.insulinRecords)
             .distinctBy { it.id }
             .sortedWith(compareByDescending<InsulinRecord> { it.dateEpochDay }.thenByDescending { it.timeHHmm })
+        val mergedVaccines = (babyVaccines + current.babyVaccines)
+            .distinctBy { it.id }
+            .sortedWith(
+                compareBy<BabyVaccineRecord> { it.recommendedAgeMonths }
+                    .thenBy { it.expectedEpochDay }
+                    .thenBy { it.name }
+            )
         val resolvedConfigs = insulinConfigs.ifEmpty { current.insulinConfigs }
 
         saveState(
@@ -702,7 +728,8 @@ class HealthRepository(context: Context) {
                 glucoseRecords = mergedGl,
                 bloodPressureRecords = mergedBp,
                 insulinRecords = mergedIns,
-                insulinConfigs = resolvedConfigs
+                insulinConfigs = resolvedConfigs,
+                babyVaccines = mergedVaccines
             )
         )
         if (resolvedConfigs.isNotEmpty()) {
@@ -720,6 +747,7 @@ class HealthRepository(context: Context) {
         current.glucoseRecords.forEach { pushGlucoseRecordToFirestore(it, householdId) }
         current.bloodPressureRecords.forEach { pushBpRecordToFirestore(it, householdId) }
         current.insulinRecords.forEach { pushInsulinRecordToFirestore(it, householdId) }
+        current.babyVaccines.forEach { pushBabyVaccineToFirestore(it, householdId) }
     }
 
     private fun pushGlucoseRecordToFirestore(record: GlucoseRecord, explicitHouseholdId: String = "") {
@@ -1351,6 +1379,135 @@ class HealthRepository(context: Context) {
         return totalAdded
     }
 
+    fun mergeImportedHealthExtras(
+        importedDoctorQuestions: List<DoctorQuestionItem> = emptyList(),
+        importedTrackers: List<DailyTrackerHabit> = emptyList(),
+        importedTrackerProgressByDate: Map<String, Map<String, Int>> = emptyMap(),
+        importedPregnancyChecklist: List<PregnancyChecklistItem> = emptyList(),
+        importedPregnancyNotesLog: List<String> = emptyList(),
+        importedInsulinConfigs: List<InsulinScheduleConfig> = emptyList()
+    ): Int {
+        val current = stateFlow.value
+        var addedCount = 0
+
+        // 1. Doctor questions
+        val existingDqIds = current.doctorQuestions.map { it.id }.toMutableSet()
+        val existingDqSigs = current.doctorQuestions.map {
+            "${it.questionText.trim().lowercase(Locale.ROOT)}_${it.dateIso}"
+        }.toMutableSet()
+        val addedQuestions = mutableListOf<DoctorQuestionItem>()
+        for (q in importedDoctorQuestions) {
+            val sig = "${q.questionText.trim().lowercase(Locale.ROOT)}_${q.dateIso}"
+            if (q.questionText.isNotBlank() && q.id !in existingDqIds && sig !in existingDqSigs) {
+                existingDqIds.add(q.id)
+                existingDqSigs.add(sig)
+                addedQuestions.add(q)
+                pushDoctorQuestionToFirestore(q)
+                addedCount++
+            }
+        }
+        val mergedQuestions = (current.doctorQuestions + addedQuestions).sortedWith(
+            compareBy<DoctorQuestionItem> { it.answeredInConsultation }
+                .thenByDescending { it.createdAtMillis }
+        )
+
+        // 2. Daily trackers
+        val existingTrackerIds = current.trackers.map { it.id }.toMutableSet()
+        val existingTrackerTitles = current.trackers.map { it.title.trim().lowercase(Locale.ROOT) }.toMutableSet()
+        val addedTrackers = mutableListOf<DailyTrackerHabit>()
+        for (t in importedTrackers) {
+            val cleanTitle = t.title.trim()
+            if (cleanTitle.isNotBlank() &&
+                t.id !in existingTrackerIds &&
+                cleanTitle.lowercase(Locale.ROOT) !in existingTrackerTitles
+            ) {
+                existingTrackerIds.add(t.id)
+                existingTrackerTitles.add(cleanTitle.lowercase(Locale.ROOT))
+                addedTrackers.add(t)
+                addedCount++
+            }
+        }
+        val mergedTrackers = current.trackers + addedTrackers
+
+        // 3. Tracker progress by date
+        val mergedProgress = current.trackerProgressByDate.mapValues { it.value.toMutableMap() }.toMutableMap()
+        importedTrackerProgressByDate.forEach { (dateIso, dayMap) ->
+            val targetDay = mergedProgress.getOrPut(dateIso) { mutableMapOf() }
+            dayMap.forEach { (habitId, value) ->
+                val prev = targetDay[habitId] ?: 0
+                if (value > prev) {
+                    targetDay[habitId] = value
+                    addedCount++
+                }
+            }
+        }
+
+        // 4. Pregnancy checklist (merge completion + custom items)
+        val importedById = importedPregnancyChecklist.associateBy { it.id }
+        val importedByTitle = importedPregnancyChecklist.associateBy { it.title.trim().lowercase(Locale.ROOT) }
+        val updatedChecklist = current.pregnancyChecklist.map { existing ->
+            val match = importedById[existing.id] ?: importedByTitle[existing.title.trim().lowercase(Locale.ROOT)]
+            if (match != null) {
+                val mergedDone = existing.completed || match.completed
+                val mergedNotes = existing.notes.ifBlank { match.notes }
+                if (mergedDone != existing.completed || mergedNotes != existing.notes) addedCount++
+                existing.copy(completed = mergedDone, notes = mergedNotes)
+            } else {
+                existing
+            }
+        }.toMutableList()
+        val knownPregIds = updatedChecklist.map { it.id }.toMutableSet()
+        val knownPregTitles = updatedChecklist.map { it.title.trim().lowercase(Locale.ROOT) }.toMutableSet()
+        for (item in importedPregnancyChecklist) {
+            val key = item.title.trim().lowercase(Locale.ROOT)
+            if (item.title.isNotBlank() && item.id !in knownPregIds && key !in knownPregTitles) {
+                knownPregIds.add(item.id)
+                knownPregTitles.add(key)
+                updatedChecklist.add(item)
+                addedCount++
+            }
+        }
+
+        // 5. Pregnancy notes log
+        val existingNotesSet = current.pregnancyNotesLog.map { it.trim() }.toMutableSet()
+        val extraNotes = importedPregnancyNotesLog.map { it.trim() }.filter { it.isNotBlank() && existingNotesSet.add(it) }
+        addedCount += extraNotes.size
+        val mergedNotesLog = current.pregnancyNotesLog + extraNotes
+
+        // 6. Insulin schedule configs
+        val existingInsCfgIds = current.insulinConfigs.map { it.id }.toMutableSet()
+        val existingInsCfgSigs = current.insulinConfigs.map { "${it.insulinType.trim().lowercase(Locale.ROOT)}_${it.fixedTimeHHmm}" }.toMutableSet()
+        val addedInsConfigs = mutableListOf<InsulinScheduleConfig>()
+        for (cfg in importedInsulinConfigs) {
+            val sig = "${cfg.insulinType.trim().lowercase(Locale.ROOT)}_${cfg.fixedTimeHHmm}"
+            if (cfg.id !in existingInsCfgIds && sig !in existingInsCfgSigs) {
+                existingInsCfgIds.add(cfg.id)
+                existingInsCfgSigs.add(sig)
+                addedInsConfigs.add(cfg)
+                addedCount++
+            }
+        }
+        val mergedInsulinConfigs = current.insulinConfigs + addedInsConfigs
+
+        if (addedCount > 0) {
+            saveState(
+                current.copy(
+                    doctorQuestions = mergedQuestions,
+                    trackers = mergedTrackers,
+                    trackerProgressByDate = mergedProgress.mapValues { it.value.toMap() },
+                    pregnancyChecklist = updatedChecklist,
+                    pregnancyNotesLog = mergedNotesLog,
+                    insulinConfigs = mergedInsulinConfigs
+                )
+            )
+            if (addedInsConfigs.isNotEmpty()) {
+                pushInsulinConfigsToHouseholdFirestore(mergedInsulinConfigs)
+                AlarmScheduler.syncInsulinScheduleAlarms(appContext, mergedInsulinConfigs)
+            }
+        }
+        return addedCount
+    }
+
     // =========================================================================
     // 3. CRONÔMETRO / TIMER FIXO DE 1 HORA (3600s) PÓS-REFEIÇÃO
     // =========================================================================
@@ -1594,6 +1751,189 @@ class HealthRepository(context: Context) {
         }
     }
 
+    // =========================================================================
+    // 6. CALENDÁRIO DE VACINAS DO BEBÊ ("Consultas & Vacinas")
+    // =========================================================================
+
+    fun upsertBabyVaccines(records: List<BabyVaccineRecord>): List<BabyVaccineRecord> {
+        if (records.isEmpty()) return stateFlow.value.babyVaccines
+        val current = stateFlow.value
+        val uid = runCatching { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }.getOrDefault("")
+        val houseId = getActiveHouseholdId()
+        val byId = current.babyVaccines.associateBy { it.id }.toMutableMap()
+        val savedList = mutableListOf<BabyVaccineRecord>()
+        records.forEach { raw ->
+            val cleanId = raw.id.ifBlank { "vac_" + UUID.randomUUID().toString().take(8) }
+            val cleanName = raw.name.trim().take(140)
+            if (cleanName.isNotBlank()) {
+                val cleanRec = raw.copy(
+                    id = cleanId,
+                    householdId = raw.householdId.ifBlank { houseId },
+                    userId = raw.userId.takeIf { it.isNotBlank() && it != LocalOfflineStore.LOCAL_USER_ID && it != "local_offline_user" } ?: uid,
+                    name = cleanName,
+                    doseLabel = raw.doseLabel.trim().ifBlank { "Dose única" }.take(80),
+                    recommendedAgeLabel = raw.recommendedAgeLabel.trim().ifBlank {
+                        if (raw.recommendedAgeMonths <= 0) "Ao nascer" else "${raw.recommendedAgeMonths} meses"
+                    }.take(80),
+                    recommendedAgeMonths = raw.recommendedAgeMonths.coerceIn(0, 240),
+                    expectedEpochDay = raw.expectedEpochDay.coerceIn(0L, 100000L),
+                    actionDateEpochDay = raw.actionDateEpochDay.coerceIn(0L, 100000L),
+                    status = BabyVaccineStatus.normalize(raw.status)
+                )
+                byId[cleanId] = cleanRec
+                savedList.add(cleanRec)
+            }
+        }
+        val sorted = byId.values.sortedWith(
+            compareBy<BabyVaccineRecord> { it.recommendedAgeMonths }
+                .thenBy { it.expectedEpochDay }
+                .thenBy { it.name }
+        )
+        saveState(current.copy(babyVaccines = sorted))
+        savedList.forEach { pushBabyVaccineToFirestore(it, houseId) }
+        return sorted
+    }
+
+    fun saveSingleBabyVaccine(record: BabyVaccineRecord): BabyVaccineRecord {
+        val cleanId = record.id.ifBlank { "vac_" + UUID.randomUUID().toString().take(8) }
+        val uid = runCatching { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }.getOrDefault("")
+        val houseId = getActiveHouseholdId()
+        val cleanRec = record.copy(
+            id = cleanId,
+            householdId = record.householdId.ifBlank { houseId },
+            userId = record.userId.takeIf { it.isNotBlank() && it != LocalOfflineStore.LOCAL_USER_ID && it != "local_offline_user" } ?: uid,
+            name = record.name.trim().ifBlank { "Vacina" }.take(140),
+            doseLabel = record.doseLabel.trim().ifBlank { "Dose única" }.take(80),
+            recommendedAgeMonths = record.recommendedAgeMonths.coerceIn(0, 240),
+            expectedEpochDay = record.expectedEpochDay.coerceIn(0L, 100000L),
+            actionDateEpochDay = record.actionDateEpochDay.coerceIn(0L, 100000L),
+            status = BabyVaccineStatus.normalize(record.status)
+        )
+        upsertBabyVaccines(listOf(cleanRec))
+        return cleanRec
+    }
+
+    fun updateBabyVaccineStatus(
+        vaccineId: String,
+        status: String,
+        actionDateEpochDay: Long = DateCalendarUtils.todayEpochDay(),
+        actionDateBr: String = DateCalendarUtils.formatEpochDayPt(actionDateEpochDay),
+        linkedTaskId: String? = null
+    ): BabyVaccineRecord? {
+        val current = stateFlow.value
+        var updatedItem: BabyVaccineRecord? = null
+        val updatedList = current.babyVaccines.map { item ->
+            if (item.id == vaccineId) {
+                val cleanStatus = BabyVaccineStatus.normalize(status)
+                val cleanEpoch = if (cleanStatus == BabyVaccineStatus.PENDING) 0L else actionDateEpochDay.coerceIn(0L, 100000L)
+                val cleanBr = if (cleanStatus == BabyVaccineStatus.PENDING) "" else actionDateBr.ifBlank {
+                    if (cleanEpoch > 0L) DateCalendarUtils.formatEpochDayPt(cleanEpoch) else ""
+                }
+                val mod = item.copy(
+                    status = cleanStatus,
+                    actionDateEpochDay = cleanEpoch,
+                    actionDateBr = cleanBr,
+                    linkedTaskId = linkedTaskId ?: if (cleanStatus == BabyVaccineStatus.PENDING) "" else item.linkedTaskId
+                )
+                updatedItem = mod
+                mod
+            } else {
+                item
+            }
+        }.sortedWith(
+            compareBy<BabyVaccineRecord> { it.recommendedAgeMonths }
+                .thenBy { it.expectedEpochDay }
+                .thenBy { it.name }
+        )
+        saveState(current.copy(babyVaccines = updatedList))
+        updatedItem?.let { pushBabyVaccineToFirestore(it) }
+        return updatedItem
+    }
+
+    fun recalculateBabyVaccineExpectedDates(referenceEpochDay: Long) {
+        if (referenceEpochDay <= 0L) return
+        val current = stateFlow.value
+        val houseId = getActiveHouseholdId()
+        val updatedList = current.babyVaccines.map { item ->
+            val newExpected = BabyVaccineAiService.computeExpectedEpochDay(referenceEpochDay, item.recommendedAgeMonths)
+                .coerceIn(0L, 100000L)
+            val newBr = if (newExpected > 0L) DateCalendarUtils.formatEpochDayPt(newExpected) else ""
+            item.copy(expectedEpochDay = newExpected, expectedDateBr = newBr)
+        }.sortedWith(
+            compareBy<BabyVaccineRecord> { it.recommendedAgeMonths }
+                .thenBy { it.expectedEpochDay }
+                .thenBy { it.name }
+        )
+        saveState(current.copy(babyVaccines = updatedList))
+        updatedList.forEach { pushBabyVaccineToFirestore(it, houseId) }
+    }
+
+    fun deleteBabyVaccine(vaccineId: String) {
+        val current = stateFlow.value
+        saveState(current.copy(babyVaccines = current.babyVaccines.filterNot { it.id == vaccineId }))
+        deleteBabyVaccineFromFirestore(vaccineId)
+    }
+
+    fun mergeImportedBabyVaccines(imported: List<BabyVaccineRecord>) {
+        if (imported.isEmpty()) return
+        upsertBabyVaccines(imported)
+    }
+
+    private fun pushBabyVaccineToFirestore(record: BabyVaccineRecord, explicitHouseholdId: String = "") {
+        val houseId = explicitHouseholdId.ifBlank { record.householdId.ifBlank { getActiveHouseholdId() } }
+        if (houseId.isBlank() || !isCloudAuthenticated()) return
+        val db = getFirestoreDb() ?: return
+        val uid = runCatching { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }.getOrDefault("")
+        val resolvedUserId = record.userId.takeIf {
+            it.isNotBlank() && it != LocalOfflineStore.LOCAL_USER_ID && it != "local_offline_user"
+        } ?: uid
+        if (resolvedUserId.isBlank()) return
+        val cleanName = record.name.trim().take(140)
+        if (cleanName.isBlank()) return
+        // IMPORTANTE: firestore.rules exige !('id' in data) e inteiros dentro dos limites
+        val payload = hashMapOf<String, Any>(
+            "householdId" to houseId,
+            "userId" to resolvedUserId,
+            "name" to cleanName,
+            "protectionInfo" to record.protectionInfo.trim().take(400),
+            "doseLabel" to record.doseLabel.trim().ifBlank { "Dose única" }.take(80),
+            "recommendedAgeLabel" to record.recommendedAgeLabel.trim().take(80),
+            "recommendedAgeMonths" to record.recommendedAgeMonths.coerceIn(0, 240),
+            "expectedEpochDay" to record.expectedEpochDay.coerceIn(0L, 100000L).toInt(),
+            "expectedDateBr" to record.expectedDateBr.trim().take(40),
+            "status" to BabyVaccineStatus.normalize(record.status),
+            "actionDateEpochDay" to record.actionDateEpochDay.coerceIn(0L, 100000L).toInt(),
+            "actionDateBr" to record.actionDateBr.trim().take(40),
+            "linkedTaskId" to record.linkedTaskId.trim().take(100),
+            "isPediatricianExtra" to record.isPediatricianExtra,
+            "notes" to record.notes.trim().take(400),
+            "memberId" to record.memberId.trim().take(80),
+            "memberName" to record.memberName.trim().take(80),
+            "createdAtMillis" to record.createdAtMillis,
+            "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+        )
+        runCatching {
+            db.collection("households")
+                .document(houseId)
+                .collection("baby_vaccines")
+                .document(record.id)
+                .set(payload, SetOptions.merge())
+        }
+    }
+
+    private fun deleteBabyVaccineFromFirestore(vaccineId: String) {
+        val houseId = getActiveHouseholdId()
+        if (houseId.isBlank() || !isCloudAuthenticated()) return
+        val db = getFirestoreDb() ?: return
+        runCatching {
+            db.collection("households")
+                .document(houseId)
+                .collection("baby_vaccines")
+                .document(vaccineId)
+                .delete()
+        }
+    }
+
     companion object {
         private const val PREFS_NAME = "aura_health_module_prefs"
         private const val KEY_HEALTH_JSON = "health_module_state_json"
@@ -1605,6 +1945,36 @@ class HealthRepository(context: Context) {
         private var activeSyncedHouseholdId: String = ""
         private var healthLogsRegistration: ListenerRegistration? = null
         private var insulinRecordsRegistration: ListenerRegistration? = null
+        private var babyVaccinesRegistration: ListenerRegistration? = null
+
+        fun parseBabyVaccineDocument(
+            doc: com.google.firebase.firestore.DocumentSnapshot,
+            fallbackHouseholdId: String
+        ): BabyVaccineRecord? {
+            val name = doc.getString("name")?.trim().orEmpty()
+            if (name.isBlank()) return null
+            return BabyVaccineRecord(
+                id = doc.id,
+                householdId = doc.getString("householdId")?.ifBlank { fallbackHouseholdId } ?: fallbackHouseholdId,
+                userId = doc.getString("userId").orEmpty(),
+                name = name,
+                protectionInfo = doc.getString("protectionInfo").orEmpty(),
+                doseLabel = doc.getString("doseLabel").orEmpty().ifBlank { "Dose única" },
+                recommendedAgeLabel = doc.getString("recommendedAgeLabel").orEmpty().ifBlank { "Ao nascer" },
+                recommendedAgeMonths = (doc.getLong("recommendedAgeMonths") ?: 0L).toInt().coerceIn(0, 240),
+                expectedEpochDay = (doc.getLong("expectedEpochDay") ?: 0L).coerceIn(0L, 100000L),
+                expectedDateBr = doc.getString("expectedDateBr").orEmpty(),
+                status = BabyVaccineStatus.normalize(doc.getString("status") ?: BabyVaccineStatus.PENDING),
+                actionDateEpochDay = (doc.getLong("actionDateEpochDay") ?: 0L).coerceIn(0L, 100000L),
+                actionDateBr = doc.getString("actionDateBr").orEmpty(),
+                linkedTaskId = doc.getString("linkedTaskId").orEmpty(),
+                isPediatricianExtra = doc.getBoolean("isPediatricianExtra") ?: false,
+                notes = doc.getString("notes").orEmpty(),
+                memberId = doc.getString("memberId").orEmpty(),
+                memberName = doc.getString("memberName").orEmpty(),
+                createdAtMillis = doc.getLong("createdAtMillis") ?: System.currentTimeMillis()
+            )
+        }
 
         private fun getOrInitSharedFlow(appContext: Context): StateFlow<HealthModuleState> {
             val existing = sharedStateFlow
@@ -1625,8 +1995,10 @@ class HealthRepository(context: Context) {
             synchronized(listenerLock) {
                 runCatching { healthLogsRegistration?.remove() }
                 runCatching { insulinRecordsRegistration?.remove() }
+                runCatching { babyVaccinesRegistration?.remove() }
                 healthLogsRegistration = null
                 insulinRecordsRegistration = null
+                babyVaccinesRegistration = null
                 activeSyncedHouseholdId = ""
             }
         }
@@ -1928,6 +2300,40 @@ class HealthRepository(context: Context) {
                     }
                 }
 
+                // 8.7. Calendário de Vacinas do Bebê
+                val bvArr = root.optJSONArray("babyVaccines") ?: JSONArray()
+                val bvList = mutableListOf<BabyVaccineRecord>()
+                for (i in 0 until bvArr.length()) {
+                    val obj = bvArr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "").trim()
+                    val name = obj.optString("name", "").trim()
+                    if (id.isNotBlank() && name.isNotBlank()) {
+                        bvList.add(
+                            BabyVaccineRecord(
+                                id = id,
+                                householdId = obj.optString("householdId", ""),
+                                userId = obj.optString("userId", ""),
+                                name = name,
+                                protectionInfo = obj.optString("protectionInfo", ""),
+                                doseLabel = obj.optString("doseLabel", "Dose única").ifBlank { "Dose única" },
+                                recommendedAgeLabel = obj.optString("recommendedAgeLabel", "Ao nascer").ifBlank { "Ao nascer" },
+                                recommendedAgeMonths = obj.optInt("recommendedAgeMonths", 0).coerceIn(0, 240),
+                                expectedEpochDay = obj.optLong("expectedEpochDay", 0L).coerceIn(0L, 100000L),
+                                expectedDateBr = obj.optString("expectedDateBr", ""),
+                                status = BabyVaccineStatus.normalize(obj.optString("status", BabyVaccineStatus.PENDING)),
+                                actionDateEpochDay = obj.optLong("actionDateEpochDay", 0L).coerceIn(0L, 100000L),
+                                actionDateBr = obj.optString("actionDateBr", ""),
+                                linkedTaskId = obj.optString("linkedTaskId", ""),
+                                isPediatricianExtra = obj.optBoolean("isPediatricianExtra", false),
+                                notes = obj.optString("notes", ""),
+                                memberId = obj.optString("memberId", ""),
+                                memberName = obj.optString("memberName", ""),
+                                createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis())
+                            )
+                        )
+                    }
+                }
+
                 // 9. Timer 1h pós-refeição
                 val timerObj = root.optJSONObject("postMealTimer")
                 val timerState = if (timerObj != null) {
@@ -1966,6 +2372,11 @@ class HealthRepository(context: Context) {
                     doctorQuestions = dqList.sortedWith(
                         compareBy<DoctorQuestionItem> { it.answeredInConsultation }
                             .thenByDescending { it.createdAtMillis }
+                    ),
+                    babyVaccines = bvList.sortedWith(
+                        compareBy<BabyVaccineRecord> { it.recommendedAgeMonths }
+                            .thenBy { it.expectedEpochDay }
+                            .thenBy { it.name }
                     ),
                     postMealTimer = timerState,
                     lastGeneratedPdfPath = root.optString("lastGeneratedPdfPath", ""),
@@ -2124,6 +2535,34 @@ class HealthRepository(context: Context) {
                 )
             }
             root.put("doctorQuestions", dqArr)
+
+            val bvArr = JSONArray()
+            updated.babyVaccines.forEach { bv ->
+                bvArr.put(
+                    JSONObject().apply {
+                        put("id", bv.id)
+                        put("householdId", bv.householdId)
+                        put("userId", bv.userId)
+                        put("name", bv.name)
+                        put("protectionInfo", bv.protectionInfo)
+                        put("doseLabel", bv.doseLabel)
+                        put("recommendedAgeLabel", bv.recommendedAgeLabel)
+                        put("recommendedAgeMonths", bv.recommendedAgeMonths)
+                        put("expectedEpochDay", bv.expectedEpochDay)
+                        put("expectedDateBr", bv.expectedDateBr)
+                        put("status", BabyVaccineStatus.normalize(bv.status))
+                        put("actionDateEpochDay", bv.actionDateEpochDay)
+                        put("actionDateBr", bv.actionDateBr)
+                        put("linkedTaskId", bv.linkedTaskId)
+                        put("isPediatricianExtra", bv.isPediatricianExtra)
+                        put("notes", bv.notes)
+                        put("memberId", bv.memberId)
+                        put("memberName", bv.memberName)
+                        put("createdAtMillis", bv.createdAtMillis)
+                    }
+                )
+            }
+            root.put("babyVaccines", bvArr)
 
             val t = updated.postMealTimer
             root.put(
@@ -2419,6 +2858,7 @@ object MedicalReportPdfGenerator {
         }
 
         val pdfDocument = PdfDocument()
+        try {
         val pageWidth = 595 // A4 width in points
         val pageHeight = 842 // A4 height in points
         val leftMargin = 34f
@@ -2821,7 +3261,6 @@ object MedicalReportPdfGenerator {
         drawFooter(canvas, currentPageNumber)
         pdfDocument.finishPage(currentPage)
         pdfDocument.writeTo(outputStream)
-        pdfDocument.close()
 
         val summaryParts = buildList {
             if (customizationConfig.diabetesEnabled || filteredGlucose.isNotEmpty()) {
@@ -2841,6 +3280,9 @@ object MedicalReportPdfGenerator {
             if (activePrescriptions.isNotEmpty()) add("${activePrescriptions.size} receita(s) em uso")
         }
         return "Relatório consolidado ($periodLabel): ${summaryParts.joinToString(", ").ifBlank { "dados clínicos atualizados" }}."
+        } finally {
+            runCatching { pdfDocument.close() }
+        }
     }
 
     fun exportToLocalAppFile(
@@ -2853,7 +3295,7 @@ object MedicalReportPdfGenerator {
     ): PdfExportResult {
         return try {
             val resolvedDocs = medicalDocuments.ifEmpty {
-                runCatching { MedicalDocumentsRepository(context).documentsFlow.value }.getOrDefault(emptyList())
+                runCatching { MedicalDocumentsRepository.getInstance(context).documentsFlow.value }.getOrDefault(emptyList())
             }
             val reportsDir = File(context.filesDir, "relatorios_medicos").apply {
                 if (!exists()) mkdirs()
@@ -2896,7 +3338,7 @@ object MedicalReportPdfGenerator {
     ): PdfExportResult {
         return try {
             val resolvedDocs = medicalDocuments.ifEmpty {
-                runCatching { MedicalDocumentsRepository(context).documentsFlow.value }.getOrDefault(emptyList())
+                runCatching { MedicalDocumentsRepository.getInstance(context).documentsFlow.value }.getOrDefault(emptyList())
             }
             var summary = ""
             context.contentResolver.openOutputStream(targetUri)?.use { out ->

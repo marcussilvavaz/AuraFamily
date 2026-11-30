@@ -280,6 +280,7 @@ fun AuraAppRoot(
                     customizationRepo = customizationRepo,
                     userEmail = userEmail,
                     onSignOut = {
+                        auraViewModel.detachRealtimeListeners()
                         if (user == null) {
                             showOptionalLoginScreen = true
                         } else {

@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.BankAccount
 import com.example.data.DateCalendarUtils
@@ -338,6 +339,7 @@ internal fun QuickNewExpenseFloatingCard(
     familyMembers: List<FamilyMemberBadge>,
     defaultMember: FamilyMemberBadge,
     isSaving: Boolean,
+    hideBalances: Boolean = false,
     onDismiss: () -> Unit,
     onSaveExpense: (
         amountBrl: Double,
@@ -488,8 +490,10 @@ internal fun QuickNewExpenseFloatingCard(
                             onClick = { selectedAccount = acc },
                             label = {
                                 Text(
-                                    "${acc.iconEmoji} ${acc.name} (${formatCurrencyBrl(acc.currentBalanceBrl)})",
-                                    style = MaterialTheme.typography.labelSmall
+                                    text = "${acc.iconEmoji} ${acc.name} (${formatCurrencyBrl(acc.currentBalanceBrl, hideBalances)})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             },
                             modifier = Modifier.testTag("widget_expense_acc_${acc.id}")

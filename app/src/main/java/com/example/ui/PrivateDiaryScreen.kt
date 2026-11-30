@@ -61,6 +61,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -378,7 +379,11 @@ fun PrivateDiaryScreen(
         checkMatchingShoppingItems: Boolean,
         createFinanceExpense: Boolean,
         targetAccount: BankAccount?
-    ) -> Unit = { _, _, _, _, _, _ -> }
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    externalSubTabTrigger: Int = 0,
+    onActiveSubTabChanged: (Int) -> Unit = {},
+    firstVisitTipsRefreshTrigger: Int = 0,
+    onOpenGuide: (com.example.data.OmniGuideCategory) -> Unit = {}
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val diaryState by diaryRepo.stateFlow.collectAsStateWithLifecycle()
@@ -389,6 +394,15 @@ fun PrivateDiaryScreen(
 
     // Sub-tabs: 0 = Meu Diário (Com Bloqueio PIN/Biometria), 1 = Mural da Família (Compartilhado sem bloqueio)
     var activeSubTab by rememberSaveable(initialSubTab) { mutableIntStateOf(initialSubTab) }
+
+    LaunchedEffect(externalSubTabTrigger) {
+        if (externalSubTabTrigger > 0) {
+            activeSubTab = initialSubTab
+        }
+    }
+    LaunchedEffect(activeSubTab) {
+        onActiveSubTabChanged(activeSubTab)
+    }
 
     // When diaryBiometricLockEnabled is true, opening the "Meu Diário" sub-tab starts locked
     var isUnlockedInThisVisit by remember {
@@ -461,7 +475,9 @@ fun PrivateDiaryScreen(
                 onApplyShoppingQuotes = onApplyShoppingQuotes,
                 onMarkShoppingItemWithPaidPrice = onMarkShoppingItemWithPaidPrice,
                 onDeletePriceHistoryEntry = onDeletePriceHistoryEntry,
-                onApplyFiscalReceiptImport = onApplyFiscalReceiptImport
+                onApplyFiscalReceiptImport = onApplyFiscalReceiptImport,
+                firstVisitTipsRefreshTrigger = firstVisitTipsRefreshTrigger,
+                onOpenGuide = onOpenGuide
             )
             return@Column
         }
@@ -667,7 +683,7 @@ fun PrivateDiaryScreen(
         modifier = Modifier
             .fillMaxSize()
             .testTag("private_diary_screen_list"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // 1. HEADER: DIÁRIO PRIVADO & ISOLADO POR USUÁRIO
@@ -2107,7 +2123,9 @@ private fun FamilyMuralSharedSubScreen(
         checkMatchingShoppingItems: Boolean,
         createFinanceExpense: Boolean,
         targetAccount: BankAccount?
-    ) -> Unit = { _, _, _, _, _, _ -> }
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    firstVisitTipsRefreshTrigger: Int = 0,
+    onOpenGuide: (com.example.data.OmniGuideCategory) -> Unit = {}
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
@@ -2697,6 +2715,14 @@ private fun FamilyMuralSharedSubScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item(key = "mural_first_visit_tip") {
+            OmniFirstVisitTipBanner(
+                tipId = com.example.data.OmniFirstVisitTipId.MURAL_SHOPPING,
+                refreshTrigger = firstVisitTipsRefreshTrigger,
+                onOpenGuide = onOpenGuide
+            )
+        }
+
         // Independent Sub-tab Switcher: "Lista de Compras" (0) vs "Recados" (1)
         item {
             Row(

@@ -654,6 +654,19 @@ fun ModularProfileOnboardingScreen(
                                                             }
                                                         }
                                                     }
+
+                                                    Surface(
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Text(
+                                                            text = "💉 O Calendário de Vacinas do Bebê com IA (O que tomar e Quando tomar) fica pronto em Saúde → Consultas & Vacinas.",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -1229,6 +1242,20 @@ fun ModularProfileOnboardingScreen(
                                                 onSyncMemberThemeProfilesToCloud()
                                             },
                                             testTag = "onboarding_chip_hard_day_mode"
+                                        )
+
+                                        // 6. Investimentos & Patrimônio (opcional)
+                                        OnboardingRoutineModuleToggleCard(
+                                            emojiLabel = "📈 Investimentos",
+                                            subtitle = "Carteira de ativos, saldo na corretora, dividendos e simulador Bola de Neve",
+                                            selected = config.investmentsEnabled,
+                                            onToggle = {
+                                                val next = !config.investmentsEnabled
+                                                customizationRepo.updateInvestmentsModule(next)
+                                                onSyncMemberHealthSettingsToCloud(customizationRepo.currentMemberHealthSettingsMap())
+                                                onSyncMemberThemeProfilesToCloud()
+                                            },
+                                            testTag = "onboarding_chip_investments"
                                         )
                                     }
                                 }
@@ -2161,6 +2188,27 @@ fun ModularProfileEditorContent(
                     }
                 }
             }
+        }
+
+        // =====================================================================
+        // 2.5. FINANÇAS & INVESTIMENTOS (OPCIONAL POR MEMBRO)
+        // =====================================================================
+        ModularBlockCard(
+            title = "Investimentos & Patrimônio",
+            subtitle = "Módulo opcional dentro de Finanças para ações, FIIs, renda fixa e dividendos",
+            icon = Icons.Default.AutoAwesome,
+            accentColor = MaterialTheme.colorScheme.primary
+        ) {
+            SimpleToggleRow(
+                title = "Módulo de Investimentos",
+                subtitle = "Destaca sua carteira, saldo da corretora, proventos e simulador Bola de Neve",
+                checked = config.investmentsEnabled,
+                onCheckedChange = { enabled ->
+                    customizationRepo.updateInvestmentsModule(enabled)
+                    onSyncMemberHealthSettingsToCloud(customizationRepo.currentMemberHealthSettingsMap())
+                },
+                testTag = "switch_investments_module"
+            )
         }
 
         // =====================================================================

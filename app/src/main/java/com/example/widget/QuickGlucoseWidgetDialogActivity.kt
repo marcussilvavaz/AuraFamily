@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.example.alarm.AlarmScheduler
 import com.example.data.AuraFirestoreRepository
+import com.example.data.BankAccountCatalog
 import com.example.data.CustomizationRepository
 import com.example.data.DateCalendarUtils
 import com.example.data.DiabetesSlotCatalog
@@ -219,11 +220,21 @@ class QuickGlucoseWidgetDialogActivity : ComponentActivity() {
                         }
 
                         MODE_NEW_EXPENSE -> {
+                            val computedWidgetAccounts = remember(household.bankAccounts, localStore.transactionsFlow.value) {
+                                BankAccountCatalog.calculateCurrentBalances(
+                                    accounts = household.bankAccounts,
+                                    transactions = localStore.transactionsFlow.value
+                                )
+                            }
+                            val hideWidgetBalances = remember {
+                                OmniBackupAndMigrationManager.isWidgetFinanceBalanceHidden(appContext)
+                            }
                             QuickNewExpenseFloatingCard(
-                                bankAccounts = household.bankAccounts,
+                                bankAccounts = computedWidgetAccounts,
                                 familyMembers = familyMembers,
                                 defaultMember = defaultMember,
                                 isSaving = isSaving,
+                                hideBalances = hideWidgetBalances,
                                 onDismiss = { finish() },
                                 onSaveExpense = { amountBrl, title, category, account, paidByMember, schedulePending ->
                                     isSaving = true

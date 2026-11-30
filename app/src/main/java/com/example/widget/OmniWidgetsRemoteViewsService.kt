@@ -62,7 +62,7 @@ private class AgendaTasksRemoteViewsFactory(
 ) : RemoteViewsService.RemoteViewsFactory {
 
     private var todayTasks: List<TaskItem> = emptyList()
-    private var loggedMemberName: String = "Marcus"
+    private var loggedMemberName: String = "Membro"
 
     override fun onCreate() {
         reloadData()
@@ -216,7 +216,7 @@ private class FamilyMuralRemoteViewsFactory(
 ) : RemoteViewsService.RemoteViewsFactory {
 
     private var muralItems: List<FamilyMuralItem> = emptyList()
-    private var loggedMemberName: String = "Marcus"
+    private var loggedMemberName: String = "Membro"
 
     override fun onCreate() {
         reloadData()

@@ -80,7 +80,7 @@ class AuraFirestoreRepository(
                 if (it.isLowerCase()) it.titlecase(Locale.forLanguageTag("pt-BR")) else it.toString()
             }.take(80)
         }
-        return "Marcus"
+        return "Membro"
     }
 
     private fun isLocalOfflineMode(): Boolean {
@@ -561,9 +561,10 @@ class AuraFirestoreRepository(
                     val isLegacy503020 = existingHouse.needsPercentage == 50L &&
                         existingHouse.wantsPercentage == 30L &&
                         existingHouse.savingsPercentage == 20L
-                    val needsPct = if (isLegacy503020) 60L else existingHouse.needsPercentage
-                    val wantsPct = if (isLegacy503020) 20L else existingHouse.wantsPercentage
-                    val savingsPct = if (isLegacy503020) 20L else existingHouse.savingsPercentage
+                    val rawSum = existingHouse.needsPercentage + existingHouse.wantsPercentage + existingHouse.savingsPercentage
+                    val needsPct = if (isLegacy503020 || rawSum != 100L) 60L else existingHouse.needsPercentage
+                    val wantsPct = if (isLegacy503020 || rawSum != 100L) 20L else existingHouse.wantsPercentage
+                    val savingsPct = if (isLegacy503020 || rawSum != 100L) 20L else existingHouse.savingsPercentage
                     val syncedMemberUids = extractValidMemberUids(
                         members = normalizedMembers,
                         existingMemberUids = existingHouse.memberUids,
@@ -692,10 +693,14 @@ class AuraFirestoreRepository(
             "savings_goals",
             "health_logs",
             "insulin_records",
+            "baby_vaccines",
             "diary_entries",
             "diary_letters",
             "health_documents",
-            "loans"
+            "loans",
+            "price_history",
+            "investments",
+            "investment_dividends"
         )
 
         for (sub in subcollections) {
@@ -805,8 +810,11 @@ class AuraFirestoreRepository(
                     mapOf(
                         "id" to cfg.id,
                         "memberId" to cfg.memberId,
+                        "memberName" to cfg.memberName,
                         "insulinType" to cfg.insulinType,
+                        "defaultDoseUnits" to cfg.defaultDoseUnits,
                         "defaultUnits" to cfg.defaultUnits,
+                        "fixedTimeHHmm" to cfg.fixedTimeHHmm,
                         "alarmHour" to cfg.alarmHour,
                         "alarmMinute" to cfg.alarmMinute,
                         "alarmEnabled" to cfg.alarmEnabled
@@ -946,6 +954,20 @@ class AuraFirestoreRepository(
             parsePriceHistoryDocument(doc.id, householdId, doc.data)
         }
 
+        val investmentsSnap = runCatching { houseRef.collection("investments").get().await() }.getOrNull()
+        val remoteInvestments = investmentsSnap?.documents.orEmpty().mapNotNull { doc ->
+            parseInvestmentAssetDocument(doc.id, householdId, doc.data)
+        }.filter { asset ->
+            isVisibleForMember(uid, asset.userId, asset.memberId.ifBlank { asset.userId }, asset.privacyScope, emptyList())
+        }
+
+        val dividendsSnap = runCatching { houseRef.collection("investment_dividends").get().await() }.getOrNull()
+        val remoteDividends = dividendsSnap?.documents.orEmpty().mapNotNull { doc ->
+            parseInvestmentDividendDocument(doc.id, householdId, doc.data)
+        }.filter { div ->
+            isVisibleForMember(uid, div.userId, div.memberId.ifBlank { div.userId }, div.privacyScope, emptyList())
+        }
+
         localStore?.replaceAllWithCloudPull(
             profile = profile,
             household = remoteHousehold,
@@ -954,7 +976,9 @@ class AuraFirestoreRepository(
             subscriptions = remoteSubs,
             savingsGoals = remoteGoals,
             loans = remoteLoans,
-            priceHistory = remotePriceHistory
+            priceHistory = remotePriceHistory,
+            investments = remoteInvestments,
+            investmentDividends = remoteDividends
         )
 
         val ctx = appContext
@@ -981,7 +1005,7 @@ class AuraFirestoreRepository(
                         val memberId = (data["memberId"] as? String)?.trim().orEmpty()
                         val rawMemberName = (data["memberName"] as? String)?.trim().orEmpty()
                         val resolvedMemberName = if (HealthModuleState.isPlaceholderMember(memberId, rawMemberName)) {
-                            profile.displayName.ifBlank { "Marcus" }
+                            profile.displayName.ifBlank { "Membro" }
                         } else {
                             rawMemberName
                         }
@@ -1019,7 +1043,7 @@ class AuraFirestoreRepository(
                         val memberId = (data["memberId"] as? String)?.trim().orEmpty()
                         val rawMemberName = (data["memberName"] as? String)?.trim().orEmpty()
                         val resolvedMemberName = if (HealthModuleState.isPlaceholderMember(memberId, rawMemberName)) {
-                            profile.displayName.ifBlank { "Marcus" }
+                            profile.displayName.ifBlank { "Membro" }
                         } else {
                             rawMemberName
                         }
@@ -1065,7 +1089,7 @@ class AuraFirestoreRepository(
                     val memberId = (data["memberId"] as? String)?.trim().orEmpty()
                     val rawMemberName = (data["memberName"] as? String)?.trim().orEmpty()
                     val resolvedMemberName = if (HealthModuleState.isPlaceholderMember(memberId, rawMemberName)) {
-                        profile.displayName.ifBlank { "Marcus" }
+                        profile.displayName.ifBlank { "Membro" }
                     } else {
                         rawMemberName
                     }
@@ -1089,13 +1113,20 @@ class AuraFirestoreRepository(
                     )
                 }
 
+                val vaccinesSnap = runCatching { houseRef.collection("baby_vaccines").get().await() }.getOrNull()
+                val remoteBabyVaccines = vaccinesSnap?.documents.orEmpty().mapNotNull { doc ->
+                    HealthRepository.parseBabyVaccineDocument(doc, householdId)
+                }
+
                 healthRepo.replaceWithCloudHealthPull(
+                    householdId = householdId,
                     glucoseRecords = remoteGlucose,
                     bloodPressureRecords = remoteBp,
                     insulinRecords = remoteInsulin,
                     insulinConfigs = remoteHousehold.insulinConfigs,
                     loggedUserId = uid,
-                    loggedUserName = profile.displayName
+                    loggedUserName = profile.displayName,
+                    babyVaccines = remoteBabyVaccines
                 )
 
                 val customRepo = CustomizationRepository(ctx)
@@ -1149,7 +1180,7 @@ class AuraFirestoreRepository(
 
                 // Pull initial health_documents metadata snapshot
                 runCatching {
-                    val medDocsRepo = MedicalDocumentsRepository(ctx)
+                    val medDocsRepo = MedicalDocumentsRepository.getInstance(ctx)
                     val docsSnap = houseRef.collection("health_documents").get().await()
                     val remoteDocs = docsSnap.documents.mapNotNull { doc ->
                         val rawJson = doc.getString("payloadJson").orEmpty()
@@ -1823,44 +1854,6 @@ class AuraFirestoreRepository(
         }
     }
 
-    suspend fun updateCategoryBudget(
-        householdId: String,
-        currentHousehold: Household?,
-        category: String,
-        limitBrl: Double
-    ): Result<Unit> {
-        val cleanCat = category.trim().take(50)
-        if (cleanCat.isEmpty()) return Result.success(Unit)
-        localStore?.updateCategoryBudget(cleanCat, limitBrl)
-        if (isLocalOfflineMode()) {
-            return Result.success(Unit)
-        }
-        var docPath = "households/$householdId"
-        return try {
-            requireUserId()
-            val updatedMap = currentHousehold?.categoryBudgetsBrl.orEmpty().toMutableMap()
-            if (limitBrl <= 0.0) {
-                updatedMap.remove(cleanCat)
-            } else {
-                updatedMap[cleanCat] = limitBrl.coerceAtMost(1_000_000_000.0)
-            }
-            val ref = db.collection("households").document(householdId)
-            docPath = ref.path
-            ref.update(
-                mapOf(
-                    "categoryBudgetsBrl" to updatedMap,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
-            Result.failure(e)
-        }
-    }
-
     suspend fun saveCustomCategories(
         householdId: String,
         categories: List<String>
@@ -2062,16 +2055,35 @@ class AuraFirestoreRepository(
             val uid = requireUserId()
             val ref = db.collection("households").document(householdId)
             docPath = ref.path
-            val mergedAll = currentHousehold?.memberHealthSettings.orEmpty().toMutableMap()
-            mergedAll[cleanMemberUid] = settings
-            ref.set(
-                mapOf(
-                    "memberHealthSettings" to mergedAll,
-                    "memberUids" to FieldValue.arrayUnion(uid),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                ),
-                SetOptions.merge()
-            ).await()
+            db.runTransaction { transaction ->
+                val snap = transaction.get(ref)
+                val existingAll = (snap.get("memberHealthSettings") as? Map<*, *>)
+                    ?.entries
+                    ?.mapNotNull { (k, v) ->
+                        val keyStr = k as? String ?: return@mapNotNull null
+                        val inner = (v as? Map<*, *>)
+                            ?.entries
+                            ?.mapNotNull { (ik, iv) ->
+                                val ikStr = ik as? String ?: return@mapNotNull null
+                                val ivBool = iv as? Boolean ?: return@mapNotNull null
+                                ikStr to ivBool
+                            }?.toMap() ?: return@mapNotNull null
+                        keyStr to inner
+                    }
+                    ?.toMap()
+                    ?: currentHousehold?.memberHealthSettings.orEmpty()
+                val mergedAll = existingAll.toMutableMap()
+                mergedAll[cleanMemberUid] = settings
+                transaction.set(
+                    ref,
+                    mapOf(
+                        "memberHealthSettings" to mergedAll,
+                        "memberUids" to FieldValue.arrayUnion(uid),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                )
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2571,7 +2583,8 @@ class AuraFirestoreRepository(
         ) {
             val txRes = addTransaction(
                 householdId = householdId,
-                title = taskForAutoExpense.title.removePrefix("Pagar: ").trim(),
+                title = taskForAutoExpense.title.removePrefix("Pagar: ").removePrefix("Pagar:").trim()
+                    .ifBlank { taskForAutoExpense.title.trim().ifBlank { "Despesa Agendada" } },
                 amountOriginal = taskForAutoExpense.estimatedCostBrl,
                 currency = "BRL",
                 exchangeRateToBrl = 1.0,
@@ -3651,7 +3664,8 @@ class AuraFirestoreRepository(
             val parts = yearMonth.split("-")
             val year = parts.getOrNull(0)?.toIntOrNull() ?: 2026
             val month = (parts.getOrNull(1)?.toIntOrNull() ?: 1).coerceIn(1, 12)
-            val dueEpochDay = DateCalendarUtils.toEpochDay(year, month, subscription.dueDayOfMonth.toInt().coerceIn(1, 28))
+            val maxDay = DateCalendarUtils.daysInMonth(year, month)
+            val dueEpochDay = DateCalendarUtils.toEpochDay(year, month, subscription.dueDayOfMonth.toInt().coerceIn(1, maxDay))
             localStore!!.addTransaction(
                 householdId = subscription.householdId,
                 title = "${subscription.title} (Conta Recorrente)",
@@ -3695,7 +3709,8 @@ class AuraFirestoreRepository(
             val parts = yearMonth.split("-")
             val year = parts.getOrNull(0)?.toIntOrNull() ?: 2026
             val month = (parts.getOrNull(1)?.toIntOrNull() ?: 1).coerceIn(1, 12)
-            val dueEpochDay = DateCalendarUtils.toEpochDay(year, month, subscription.dueDayOfMonth.toInt().coerceIn(1, 28))
+            val maxDay = DateCalendarUtils.daysInMonth(year, month)
+            val dueEpochDay = DateCalendarUtils.toEpochDay(year, month, subscription.dueDayOfMonth.toInt().coerceIn(1, maxDay))
 
             val txResult = addTransaction(
                 householdId = subscription.householdId,
@@ -4327,13 +4342,15 @@ class AuraFirestoreRepository(
             return Result.success(updated)
         }
 
-        val newPaidAmount = (Math.round((loan.paidAmountBrl + cleanAmount) * 100.0) / 100.0)
-            .coerceAtMost(loan.effectiveTotalBrl)
-        val newPaidInstallments = if (loan.installmentCount > 0) {
-            if (newPaidAmount >= loan.effectiveTotalBrl - 0.01) {
-                loan.installmentCount
+        val effCount = loan.effectiveInstallmentCount
+        val effTotal = loan.effectiveTotalBrl
+        val rawNewPaid = Math.round((loan.paidAmountBrl + cleanAmount) * 100.0) / 100.0
+        val newPaidAmount = if (effTotal > 0.0) rawNewPaid.coerceAtMost(effTotal) else rawNewPaid
+        val newPaidInstallments = if (effCount > 0) {
+            if (effTotal > 0.0 && newPaidAmount >= effTotal - 0.01) {
+                effCount
             } else {
-                (loan.paidInstallments + 1).coerceAtMost(loan.installmentCount)
+                (loan.paidInstallments + 1).coerceAtMost(effCount)
             }
         } else {
             loan.paidInstallments + 1
@@ -4455,6 +4472,15 @@ class AuraFirestoreRepository(
         )
     }
 
+    private fun resolveCloudOwnerUid(candidateUserId: String, currentAuthUid: String): String {
+        val clean = candidateUserId.trim()
+        return if (clean.isBlank() || clean == LocalOfflineStore.LOCAL_USER_ID || clean == "local_offline_user") {
+            currentAuthUid
+        } else {
+            clean
+        }
+    }
+
     private fun serializePriceHistoryToMap(
         entry: PriceHistoryEntry,
         householdId: String,
@@ -4464,7 +4490,7 @@ class AuraFirestoreRepository(
         val cleanEpoch = if (entry.dateEpochDay > 0L) entry.dateEpochDay else DateCalendarUtils.todayEpochDay()
         return mapOf(
             "householdId" to householdId,
-            "userId" to entry.userId.ifBlank { uid },
+            "userId" to resolveCloudOwnerUid(entry.userId, uid),
             "normalizedProduct" to entry.normalizedProduct.ifBlank {
                 PriceHistoryCatalog.normalizeProductKey(cleanName)
             }.take(120),
@@ -4596,6 +4622,436 @@ class AuraFirestoreRepository(
             requireUserId()
             val ref = db.collection("households").document(householdId)
                 .collection("price_history").document(entryId)
+            docPath = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // 10. Investimentos, Corretora & Proventos ("Finanças -> Investimentos")
+    suspend fun updateBrokerageCashAndTargets(
+        householdId: String,
+        brokerageCashByScope: Map<String, Double>,
+        investmentClassTargets: Map<String, Double>
+    ): Result<Unit> {
+        val cleanCash = brokerageCashByScope.mapValues { (_, v) ->
+            PortfolioMetricsEngine.round2(v.coerceIn(0.0, 1_000_000_000.0))
+        }
+        val cleanTargets = investmentClassTargets.mapValues { (_, v) ->
+            PortfolioMetricsEngine.round2(v.coerceIn(0.0, 100.0))
+        }
+        localStore?.updateBrokerageCashAndTargets(cleanCash, cleanTargets)
+        if (isLocalOfflineMode() || householdId.isBlank()) {
+            return Result.success(Unit)
+        }
+        var docPath = "households/$householdId"
+        return try {
+            requireUserId()
+            val ref = db.collection("households").document(householdId)
+            docPath = ref.path
+            ref.update(
+                mapOf(
+                    "brokerageCashByScope" to cleanCash,
+                    "investmentClassTargets" to cleanTargets,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    private fun parseInvestmentAssetDocument(
+        docId: String,
+        householdId: String,
+        data: Map<String, Any>?
+    ): InvestmentAsset? {
+        if (data == null) return null
+        val ticker = (data["ticker"] as? String)?.trim()?.uppercase(Locale.ROOT).orEmpty()
+        if (ticker.isBlank()) return null
+        return InvestmentAsset(
+            id = docId,
+            householdId = (data["householdId"] as? String)?.ifBlank { householdId } ?: householdId,
+            userId = (data["userId"] as? String).orEmpty(),
+            ticker = ticker,
+            name = (data["name"] as? String)?.trim().orEmpty().ifBlank { ticker },
+            assetClass = InvestmentClass.normalizeClass((data["assetClass"] as? String).orEmpty()),
+            quantity = ((data["quantity"] as? Number)?.toDouble() ?: 0.0).coerceAtLeast(0.0),
+            averagePriceBrl = ((data["averagePriceBrl"] as? Number)?.toDouble() ?: 0.0).coerceAtLeast(0.0),
+            totalFeesBrl = ((data["totalFeesBrl"] as? Number)?.toDouble() ?: 0.0).coerceAtLeast(0.0),
+            currentPriceBrl = ((data["currentPriceBrl"] as? Number)?.toDouble() ?: 0.0).coerceAtLeast(0.0),
+            lastQuoteUpdatedAtMillis = (data["lastQuoteUpdatedAtMillis"] as? Number)?.toLong() ?: 0L,
+            manualPriceOverride = (data["manualPriceOverride"] as? Boolean) ?: false,
+            fixedIncomeRateLabel = (data["fixedIncomeRateLabel"] as? String).orEmpty(),
+            brokerName = (data["brokerName"] as? String)?.trim().orEmpty().ifBlank { "Corretora" },
+            privacyScope = sanitizePrivacyScope((data["privacyScope"] as? String).orEmpty()),
+            memberId = (data["memberId"] as? String).orEmpty(),
+            memberName = (data["memberName"] as? String).orEmpty(),
+            realizedProfitBrl = (data["realizedProfitBrl"] as? Number)?.toDouble() ?: 0.0,
+            totalSoldProceedsBrl = ((data["totalSoldProceedsBrl"] as? Number)?.toDouble() ?: 0.0).coerceAtLeast(0.0),
+            totalSoldCostBrl = ((data["totalSoldCostBrl"] as? Number)?.toDouble() ?: 0.0).coerceAtLeast(0.0),
+            notes = (data["notes"] as? String).orEmpty(),
+            createdAtMillis = (data["createdAtMillis"] as? Number)?.toLong() ?: System.currentTimeMillis()
+        )
+    }
+
+    private fun serializeInvestmentAssetToMap(
+        asset: InvestmentAsset,
+        householdId: String,
+        uid: String
+    ): Map<String, Any> {
+        val cleanTicker = asset.ticker.trim().uppercase(Locale.ROOT).take(32).ifBlank { "ATIVO" }
+        // IMPORTANTE: firestore.rules exige !('id' in data)
+        return mapOf(
+            "householdId" to householdId,
+            "userId" to resolveCloudOwnerUid(asset.userId, uid),
+            "ticker" to cleanTicker,
+            "name" to asset.name.trim().ifBlank { cleanTicker }.take(120),
+            "assetClass" to InvestmentClass.normalizeClass(asset.assetClass),
+            "quantity" to asset.quantity.coerceIn(0.0, 1_000_000_000.0),
+            "averagePriceBrl" to asset.averagePriceBrl.coerceIn(0.0, 1_000_000_000.0),
+            "totalFeesBrl" to asset.totalFeesBrl.coerceIn(0.0, 1_000_000_000.0),
+            "currentPriceBrl" to asset.currentPriceBrl.coerceIn(0.0, 1_000_000_000.0),
+            "lastQuoteUpdatedAtMillis" to asset.lastQuoteUpdatedAtMillis,
+            "manualPriceOverride" to asset.manualPriceOverride,
+            "fixedIncomeRateLabel" to asset.fixedIncomeRateLabel.trim().take(80),
+            "brokerName" to asset.brokerName.trim().ifBlank { "Corretora" }.take(60),
+            "privacyScope" to sanitizePrivacyScope(asset.privacyScope),
+            "memberId" to asset.memberId.trim().take(80),
+            "memberName" to asset.memberName.trim().take(80),
+            "realizedProfitBrl" to PortfolioMetricsEngine.round2(asset.realizedProfitBrl),
+            "totalSoldProceedsBrl" to PortfolioMetricsEngine.round2(asset.totalSoldProceedsBrl.coerceAtLeast(0.0)),
+            "totalSoldCostBrl" to PortfolioMetricsEngine.round2(asset.totalSoldCostBrl.coerceAtLeast(0.0)),
+            "notes" to asset.notes.trim().take(400),
+            "createdAtMillis" to asset.createdAtMillis,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+
+    fun observeHouseholdInvestments(householdId: String): Flow<List<InvestmentAsset>> = flow {
+        val currentUid = currentEffectiveUserId()
+        if (isLocalOfflineMode() || auth.currentUser == null || householdId.isBlank()) {
+            val localFlow = localStore?.investmentsFlow
+            if (localFlow != null) {
+                emitAll(
+                    localFlow.map { list ->
+                        list.filter { asset ->
+                            isVisibleForMember(
+                                currentUserId = currentUid,
+                                ownerUserId = asset.userId,
+                                assignedOrResponsibleMemberId = asset.memberId.ifBlank { asset.userId },
+                                privacyScope = asset.privacyScope,
+                                visibleToMemberIds = emptyList()
+                            )
+                        }
+                    }
+                )
+            } else {
+                emit(emptyList())
+            }
+            return@flow
+        }
+        val uid = requireUserId()
+        val collectionPath = "households/$householdId/investments"
+        val remoteFlow = callbackFlow {
+            val registration = db.collection("households")
+                .document(householdId)
+                .collection("investments")
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        handleFirestoreError(error, OperationType.LIST, collectionPath)
+                        close(error)
+                        return@addSnapshotListener
+                    }
+                    val items = snapshot?.documents.orEmpty().mapNotNull { doc ->
+                        parseInvestmentAssetDocument(doc.id, householdId, doc.data)
+                    }.filter { asset ->
+                        isVisibleForMember(
+                            currentUserId = uid,
+                            ownerUserId = asset.userId,
+                            assignedOrResponsibleMemberId = asset.memberId.ifBlank { asset.userId },
+                            privacyScope = asset.privacyScope,
+                            visibleToMemberIds = emptyList()
+                        )
+                    }.sortedWith(compareByDescending<InvestmentAsset> { it.currentValueBrl }.thenBy { it.ticker })
+                    localStore?.syncRemoteInvestments(items)
+                    trySend(items)
+                }
+            awaitClose { registration.remove() }
+        }
+        emitAll(remoteFlow)
+    }
+
+    suspend fun saveInvestmentAsset(householdId: String, asset: InvestmentAsset): Result<InvestmentAsset> {
+        val cleanHouseId = householdId.ifBlank { localStore?.householdFlow?.value?.householdId ?: OFFICIAL_HOUSEHOLD_ID }
+        val currentUid = currentEffectiveUserId()
+        val prepared = asset.copy(
+            householdId = cleanHouseId,
+            userId = asset.userId.ifBlank { currentUid }
+        )
+        val savedLocal = localStore?.saveInvestmentAsset(prepared) ?: prepared.copy(
+            id = prepared.id.ifBlank { "inv_" + UUID.randomUUID().toString().take(8) }
+        )
+        if (isLocalOfflineMode() || cleanHouseId.isBlank()) {
+            return Result.success(savedLocal)
+        }
+        var docPath = "households/$cleanHouseId/investments/${savedLocal.id}"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("households").document(cleanHouseId)
+                .collection("investments").document(savedLocal.id)
+            docPath = ref.path
+            ref.set(serializeInvestmentAssetToMap(savedLocal, cleanHouseId, uid)).await()
+            Result.success(savedLocal)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateInvestmentAssetPricesBatch(
+        householdId: String,
+        pricesByAssetId: Map<String, Double>,
+        updatedAtMillis: Long = System.currentTimeMillis()
+    ): Result<Unit> {
+        if (pricesByAssetId.isEmpty()) return Result.success(Unit)
+        localStore?.updateInvestmentAssetPricesBatch(pricesByAssetId, updatedAtMillis)
+        if (isLocalOfflineMode() || householdId.isBlank()) {
+            return Result.success(Unit)
+        }
+        var docPath = "households/$householdId/investments"
+        return try {
+            requireUserId()
+            val colRef = db.collection("households").document(householdId).collection("investments")
+            pricesByAssetId.entries.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { (assetId, price) ->
+                    if (assetId.isNotBlank() && price > 0.0) {
+                        val ref = colRef.document(assetId)
+                        docPath = ref.path
+                        batch.update(
+                            ref,
+                            mapOf(
+                                "currentPriceBrl" to PortfolioMetricsEngine.round2(price).coerceIn(0.0, 1_000_000_000.0),
+                                "lastQuoteUpdatedAtMillis" to updatedAtMillis,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteInvestmentAsset(householdId: String, assetId: String): Result<Unit> {
+        localStore?.deleteInvestmentAsset(assetId)
+        if (isLocalOfflineMode() || householdId.isBlank() || assetId.isBlank()) {
+            return Result.success(Unit)
+        }
+        var docPath = "households/$householdId/investments/$assetId"
+        return try {
+            requireUserId()
+            val ref = db.collection("households").document(householdId)
+                .collection("investments").document(assetId)
+            docPath = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    private fun parseInvestmentDividendDocument(
+        docId: String,
+        householdId: String,
+        data: Map<String, Any>?
+    ): InvestmentDividendRecord? {
+        if (data == null) return null
+        val ticker = (data["ticker"] as? String)?.trim()?.uppercase(Locale.ROOT).orEmpty()
+        if (ticker.isBlank()) return null
+        val payEpoch = (data["paymentDateEpochDay"] as? Number)?.toLong() ?: DateCalendarUtils.todayEpochDay()
+        return InvestmentDividendRecord(
+            id = docId,
+            householdId = (data["householdId"] as? String)?.ifBlank { householdId } ?: householdId,
+            userId = (data["userId"] as? String).orEmpty(),
+            assetId = (data["assetId"] as? String).orEmpty(),
+            ticker = ticker,
+            assetName = (data["assetName"] as? String)?.trim().orEmpty().ifBlank { ticker },
+            assetClass = InvestmentClass.normalizeClass((data["assetClass"] as? String).orEmpty()),
+            dividendType = (data["dividendType"] as? String).orEmpty().ifBlank { "Dividendo" },
+            status = DividendStatus.normalize((data["status"] as? String).orEmpty()),
+            amountPerUnitBrl = ((data["amountPerUnitBrl"] as? Number)?.toDouble() ?: 0.0).coerceAtLeast(0.0),
+            totalAmountBrl = ((data["totalAmountBrl"] as? Number)?.toDouble() ?: 0.0).coerceAtLeast(0.0),
+            exDateEpochDay = (data["exDateEpochDay"] as? Number)?.toLong() ?: 0L,
+            paymentDateEpochDay = payEpoch,
+            yearMonth = (data["yearMonth"] as? String)?.ifBlank { DateCalendarUtils.yearMonthFromEpochDay(payEpoch) }
+                ?: DateCalendarUtils.yearMonthFromEpochDay(payEpoch),
+            destinationMode = DividendDestinationMode.normalize((data["destinationMode"] as? String).orEmpty()),
+            linkedAccountId = (data["linkedAccountId"] as? String).orEmpty(),
+            linkedAccountName = (data["linkedAccountName"] as? String).orEmpty(),
+            linkedTransactionId = (data["linkedTransactionId"] as? String).orEmpty(),
+            privacyScope = sanitizePrivacyScope((data["privacyScope"] as? String).orEmpty()),
+            memberId = (data["memberId"] as? String).orEmpty(),
+            memberName = (data["memberName"] as? String).orEmpty(),
+            sourceKind = (data["sourceKind"] as? String).orEmpty().ifBlank { "MANUAL" },
+            notes = (data["notes"] as? String).orEmpty(),
+            createdAtMillis = (data["createdAtMillis"] as? Number)?.toLong() ?: System.currentTimeMillis()
+        )
+    }
+
+    private fun serializeInvestmentDividendToMap(
+        dividend: InvestmentDividendRecord,
+        householdId: String,
+        uid: String
+    ): Map<String, Any> {
+        val cleanTicker = dividend.ticker.trim().uppercase(Locale.ROOT).take(32).ifBlank { "ATIVO" }
+        val cleanPayEpoch = if (dividend.paymentDateEpochDay > 0L) dividend.paymentDateEpochDay else DateCalendarUtils.todayEpochDay()
+        // IMPORTANTE: firestore.rules exige !('id' in data)
+        return mapOf(
+            "householdId" to householdId,
+            "userId" to resolveCloudOwnerUid(dividend.userId, uid),
+            "assetId" to dividend.assetId.trim().take(80),
+            "ticker" to cleanTicker,
+            "assetName" to dividend.assetName.trim().ifBlank { cleanTicker }.take(120),
+            "assetClass" to InvestmentClass.normalizeClass(dividend.assetClass),
+            "dividendType" to dividend.dividendType.trim().ifBlank { "Dividendo" }.take(50),
+            "status" to DividendStatus.normalize(dividend.status),
+            "amountPerUnitBrl" to dividend.amountPerUnitBrl.coerceIn(0.0, 1_000_000_000.0),
+            "totalAmountBrl" to PortfolioMetricsEngine.round2(dividend.totalAmountBrl).coerceIn(0.0, 1_000_000_000.0),
+            "exDateEpochDay" to dividend.exDateEpochDay.coerceAtLeast(0L),
+            "paymentDateEpochDay" to cleanPayEpoch,
+            "yearMonth" to dividend.yearMonth.ifBlank { DateCalendarUtils.yearMonthFromEpochDay(cleanPayEpoch) }.take(16),
+            "destinationMode" to DividendDestinationMode.normalize(dividend.destinationMode),
+            "linkedAccountId" to dividend.linkedAccountId.trim().take(80),
+            "linkedAccountName" to dividend.linkedAccountName.trim().take(80),
+            "linkedTransactionId" to dividend.linkedTransactionId.trim().take(80),
+            "privacyScope" to sanitizePrivacyScope(dividend.privacyScope),
+            "memberId" to dividend.memberId.trim().take(80),
+            "memberName" to dividend.memberName.trim().take(80),
+            "sourceKind" to dividend.sourceKind.trim().ifBlank { "MANUAL" }.take(30),
+            "notes" to dividend.notes.trim().take(400),
+            "createdAtMillis" to dividend.createdAtMillis,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+
+    fun observeHouseholdInvestmentDividends(householdId: String): Flow<List<InvestmentDividendRecord>> = flow {
+        val currentUid = currentEffectiveUserId()
+        if (isLocalOfflineMode() || auth.currentUser == null || householdId.isBlank()) {
+            val localFlow = localStore?.investmentDividendsFlow
+            if (localFlow != null) {
+                emitAll(
+                    localFlow.map { list ->
+                        list.filter { div ->
+                            isVisibleForMember(
+                                currentUserId = currentUid,
+                                ownerUserId = div.userId,
+                                assignedOrResponsibleMemberId = div.memberId.ifBlank { div.userId },
+                                privacyScope = div.privacyScope,
+                                visibleToMemberIds = emptyList()
+                            )
+                        }
+                    }
+                )
+            } else {
+                emit(emptyList())
+            }
+            return@flow
+        }
+        val uid = requireUserId()
+        val collectionPath = "households/$householdId/investment_dividends"
+        val remoteFlow = callbackFlow {
+            val registration = db.collection("households")
+                .document(householdId)
+                .collection("investment_dividends")
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        handleFirestoreError(error, OperationType.LIST, collectionPath)
+                        close(error)
+                        return@addSnapshotListener
+                    }
+                    val items = snapshot?.documents.orEmpty().mapNotNull { doc ->
+                        parseInvestmentDividendDocument(doc.id, householdId, doc.data)
+                    }.filter { div ->
+                        isVisibleForMember(
+                            currentUserId = uid,
+                            ownerUserId = div.userId,
+                            assignedOrResponsibleMemberId = div.memberId.ifBlank { div.userId },
+                            privacyScope = div.privacyScope,
+                            visibleToMemberIds = emptyList()
+                        )
+                    }.sortedWith(compareByDescending<InvestmentDividendRecord> { it.paymentDateEpochDay }.thenByDescending { it.createdAtMillis })
+                    localStore?.syncRemoteInvestmentDividends(items)
+                    trySend(items)
+                }
+            awaitClose { registration.remove() }
+        }
+        emitAll(remoteFlow)
+    }
+
+    suspend fun saveInvestmentDividend(
+        householdId: String,
+        dividend: InvestmentDividendRecord
+    ): Result<InvestmentDividendRecord> {
+        val cleanHouseId = householdId.ifBlank { localStore?.householdFlow?.value?.householdId ?: OFFICIAL_HOUSEHOLD_ID }
+        val currentUid = currentEffectiveUserId()
+        val prepared = dividend.copy(
+            householdId = cleanHouseId,
+            userId = dividend.userId.ifBlank { currentUid }
+        )
+        val savedLocal = localStore?.saveInvestmentDividend(prepared) ?: prepared.copy(
+            id = prepared.id.ifBlank { "div_" + UUID.randomUUID().toString().take(8) }
+        )
+        if (isLocalOfflineMode() || cleanHouseId.isBlank()) {
+            return Result.success(savedLocal)
+        }
+        var docPath = "households/$cleanHouseId/investment_dividends/${savedLocal.id}"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("households").document(cleanHouseId)
+                .collection("investment_dividends").document(savedLocal.id)
+            docPath = ref.path
+            ref.set(serializeInvestmentDividendToMap(savedLocal, cleanHouseId, uid)).await()
+            Result.success(savedLocal)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteInvestmentDividend(householdId: String, dividendId: String): Result<Unit> {
+        localStore?.deleteInvestmentDividend(dividendId)
+        if (isLocalOfflineMode() || householdId.isBlank() || dividendId.isBlank()) {
+            return Result.success(Unit)
+        }
+        var docPath = "households/$householdId/investment_dividends/$dividendId"
+        return try {
+            requireUserId()
+            val ref = db.collection("households").document(householdId)
+                .collection("investment_dividends").document(dividendId)
             docPath = ref.path
             ref.delete().await()
             Result.success(Unit)

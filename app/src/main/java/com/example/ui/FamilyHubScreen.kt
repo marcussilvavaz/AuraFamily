@@ -278,7 +278,7 @@ fun FamilyHubScreen(
         transactions.filter { it.yearMonth == selectedYearMonth }
     }
     val totalExpensesBrl = remember(monthTransactions) {
-        monthTransactions.filter { it.type == "EXPENSE" }.sumOf { it.amountBrl }
+        monthTransactions.filter { it.type == "EXPENSE" && it.budgetBucket != "TRANSFER" }.sumOf { it.amountBrl }
     }
     val computedBankAccounts = remember(household.bankAccounts, transactions) {
         BankAccountCatalog.calculateCurrentBalances(household.bankAccounts, transactions)
@@ -2852,8 +2852,8 @@ private fun SmartwatchHealthWidget(
             (currentUserProfile != null && it.userId == currentUserProfile.uid) ||
                 it.displayName.equals(customizationConfig.profileName, ignoreCase = true)
         } ?: familyMembers.firstOrNull() ?: com.example.data.FamilyMemberBadge(
-            userId = currentUserProfile?.uid?.ifBlank { "marcus" } ?: "marcus",
-            displayName = customizationConfig.profileName.ifBlank { "Marcus" },
+            userId = currentUserProfile?.uid?.ifBlank { "member_primary" } ?: "member_primary",
+            displayName = customizationConfig.profileName.ifBlank { "Membro" },
             colorHex = customizationConfig.profileColorHex
         )
     }

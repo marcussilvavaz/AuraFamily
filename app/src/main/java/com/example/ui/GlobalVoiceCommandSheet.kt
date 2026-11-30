@@ -244,7 +244,9 @@ fun GlobalVoiceCommandBottomSheet(
         symptomTags: List<String>,
         freeText: String
     ) -> Unit,
-    onSaveMuralItems: (items: List<String>, category: String) -> Unit = { _, _ -> }
+    onSaveMuralItems: (items: List<String>, category: String) -> Unit = { _, _ -> },
+    firstVisitTipsRefreshTrigger: Int = 0,
+    onOpenGuide: (com.example.data.OmniGuideCategory) -> Unit = {}
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -547,11 +549,39 @@ fun GlobalVoiceCommandBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "🎙️ Comando de Voz Inteligente",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "🎙️ Comando de Voz Inteligente",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    stopSpeechListening()
+                                    onDismiss()
+                                    onOpenGuide(com.example.data.OmniGuideCategory.AGENDA_VOICE)
+                                }
+                                .testTag("voice_sheet_help_btn")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "?",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = recognizerStatusText,
                         style = MaterialTheme.typography.bodySmall,
@@ -598,6 +628,16 @@ fun GlobalVoiceCommandBottomSheet(
                     )
                 }
             }
+
+            OmniFirstVisitTipBanner(
+                tipId = com.example.data.OmniFirstVisitTipId.VOICE_COMMAND,
+                refreshTrigger = firstVisitTipsRefreshTrigger,
+                onOpenGuide = { cat ->
+                    stopSpeechListening()
+                    onDismiss()
+                    onOpenGuide(cat)
+                }
+            )
 
             // Quick voice preset chips
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

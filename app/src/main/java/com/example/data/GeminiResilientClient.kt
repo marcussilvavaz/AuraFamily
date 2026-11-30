@@ -59,6 +59,40 @@ object GeminiResilientClient {
         }.getOrDefault("Falha na comunicação com a API Gemini ($statusCode)")
     }
 
+    fun extractResponseText(responseBody: String): String {
+        if (responseBody.isBlank()) return ""
+        return runCatching {
+            val root = JSONObject(responseBody)
+            val candidates = root.optJSONArray("candidates") ?: return ""
+            if (candidates.length() == 0) return ""
+            val parts = candidates.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts")
+                ?: return ""
+            val visibleText = buildString {
+                for (i in 0 until parts.length()) {
+                    val partObj = parts.optJSONObject(i) ?: continue
+                    if (partObj.optBoolean("thought", false)) continue
+                    val partText = partObj.optString("text", "")
+                    if (partText.isNotBlank()) {
+                        if (isNotEmpty()) append('\n')
+                        append(partText)
+                    }
+                }
+            }.trim()
+            if (visibleText.isNotBlank()) {
+                visibleText
+            } else {
+                (0 until parts.length())
+                    .reversed()
+                    .asSequence()
+                    .mapNotNull { idx -> parts.optJSONObject(idx)?.optString("text", "")?.trim() }
+                    .firstOrNull { it.isNotBlank() }
+                    .orEmpty()
+            }
+        }.getOrDefault("")
+    }
+
     fun toFriendlyPortugueseError(
         statusCode: Int,
         errorBody: String,

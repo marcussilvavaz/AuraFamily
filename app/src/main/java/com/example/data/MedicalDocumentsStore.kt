@@ -190,7 +190,7 @@ data class HealthDocumentRecord(
     val householdId: String = "",
     val category: String = HealthDocumentCategory.EXAME,
     val memberId: String = "",
-    val memberName: String = "Nathalia",
+    val memberName: String = "",
     val title: String = "",
     val dateBr: String = "",
     val dateEpochDay: Long = DateCalendarUtils.todayEpochDay(),
@@ -274,16 +274,11 @@ object MedicalDocumentImageProcessor {
         imageFile: File,
         pageIndex: Int
     ): StagedDocumentPage {
-        val rotationDegrees = try {
+        val orientation = try {
             val exif = ExifInterface(imageFile.absolutePath)
-            when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                else -> 0f
-            }
+            exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
         } catch (_: Exception) {
-            0f
+            ExifInterface.ORIENTATION_NORMAL
         }
 
         val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -299,14 +294,41 @@ object MedicalDocumentImageProcessor {
         val decoded = BitmapFactory.decodeFile(imageFile.absolutePath, decodeOptions)
             ?: throw IllegalStateException("Falha ao decodificar foto do documento.")
 
-        val oriented = if (rotationDegrees != 0f) {
-            val matrix = Matrix().apply { postRotate(rotationDegrees) }
-            Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
-        } else {
-            decoded
+        var oriented: Bitmap = decoded
+        return try {
+            val matrix = Matrix()
+            var needsTransform = true
+            when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+                ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+                ExifInterface.ORIENTATION_TRANSPOSE -> {
+                    matrix.postRotate(90f)
+                    matrix.preScale(-1f, 1f)
+                }
+                ExifInterface.ORIENTATION_TRANSVERSE -> {
+                    matrix.postRotate(270f)
+                    matrix.preScale(-1f, 1f)
+                }
+                else -> needsTransform = false
+            }
+            if (needsTransform) {
+                oriented = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+                if (oriented !== decoded && !decoded.isRecycled) {
+                    decoded.recycle()
+                }
+            }
+            compressBitmapToStagedPage(oriented, pageIndex)
+        } finally {
+            if (oriented !== decoded && !oriented.isRecycled) {
+                oriented.recycle()
+            }
+            if (!decoded.isRecycled) {
+                decoded.recycle()
+            }
         }
-
-        return compressBitmapToStagedPage(oriented, pageIndex)
     }
 
     suspend fun renderPdfUriToPages(
@@ -342,11 +364,17 @@ object MedicalDocumentImageProcessor {
                                 val targetH = (srcH * scale).toInt().coerceIn(300, TARGET_MAX_DIMENSION_PX)
 
                                 val bitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
-                                val canvas = Canvas(bitmap)
-                                canvas.drawColor(AndroidColor.WHITE)
-                                pdfPage.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                try {
+                                    val canvas = Canvas(bitmap)
+                                    canvas.drawColor(AndroidColor.WHITE)
+                                    pdfPage.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
 
-                                pages.add(compressBitmapToStagedPage(bitmap, startIndex + i))
+                                    pages.add(compressBitmapToStagedPage(bitmap, startIndex + i))
+                                } finally {
+                                    if (!bitmap.isRecycled) {
+                                        bitmap.recycle()
+                                    }
+                                }
                             }
                         }
                     }
@@ -377,33 +405,43 @@ object MedicalDocumentImageProcessor {
             source
         }
 
-        var quality = 70
-        var jpegBytes = compressJpeg(workingBitmap, quality)
+        return try {
+            var quality = 70
+            var jpegBytes = compressJpeg(workingBitmap, quality)
 
-        while (jpegBytes.size > TARGET_SOFT_MAX_BYTES && quality >= 42) {
-            quality -= 10
-            jpegBytes = compressJpeg(workingBitmap, quality)
+            while (jpegBytes.size > TARGET_SOFT_MAX_BYTES && quality >= 42) {
+                quality -= 10
+                jpegBytes = compressJpeg(workingBitmap, quality)
+            }
+
+            if (jpegBytes.size > HARD_CAP_MAX_BYTES) {
+                val downW = (workingBitmap.width * 0.78f).toInt().coerceAtLeast(320)
+                val downH = (workingBitmap.height * 0.78f).toInt().coerceAtLeast(320)
+                val previous = workingBitmap
+                workingBitmap = Bitmap.createScaledBitmap(previous, downW, downH, true)
+                if (previous !== source && previous !== workingBitmap && !previous.isRecycled) {
+                    previous.recycle()
+                }
+                jpegBytes = compressJpeg(workingBitmap, 48)
+            }
+
+            val base64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+            if (base64.length > 650 * 1024) {
+                throw IllegalStateException("Página excedeu o limite máximo de 650 KB para o Firestore. Tente fotografar com menos zoom.")
+            }
+
+            StagedDocumentPage(
+                pageIndex = pageIndex,
+                base64Jpeg = base64,
+                sizeBytes = jpegBytes.size,
+                widthPx = workingBitmap.width,
+                heightPx = workingBitmap.height
+            )
+        } finally {
+            if (workingBitmap !== source && !workingBitmap.isRecycled) {
+                workingBitmap.recycle()
+            }
         }
-
-        if (jpegBytes.size > HARD_CAP_MAX_BYTES) {
-            val downW = (workingBitmap.width * 0.78f).toInt().coerceAtLeast(320)
-            val downH = (workingBitmap.height * 0.78f).toInt().coerceAtLeast(320)
-            workingBitmap = Bitmap.createScaledBitmap(workingBitmap, downW, downH, true)
-            jpegBytes = compressJpeg(workingBitmap, 48)
-        }
-
-        val base64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
-        if (base64.length > 650 * 1024) {
-            throw IllegalStateException("Página excedeu o limite máximo de 650 KB para o Firestore. Tente fotografar com menos zoom.")
-        }
-
-        return StagedDocumentPage(
-            pageIndex = pageIndex,
-            base64Jpeg = base64,
-            sizeBytes = jpegBytes.size,
-            widthPx = workingBitmap.width,
-            heightPx = workingBitmap.height
-        )
     }
 
     private fun compressJpeg(bitmap: Bitmap, quality: Int): ByteArray {
@@ -810,6 +848,10 @@ class MedicalDocumentsRepository(context: Context) {
         startRealtimeSyncIfAuthenticated(householdId)
     }
 
+    fun detachRealtimeSync() {
+        detachHouseholdRealtimeSync()
+    }
+
     private fun startRealtimeSyncIfAuthenticated(explicitHouseholdId: String = "") {
         val uid = runCatching { FirebaseAuth.getInstance().currentUser?.uid }.getOrNull()
         val db = getNamedFirestore()
@@ -1200,6 +1242,14 @@ class MedicalDocumentsRepository(context: Context) {
             }
         }
 
+        fun detachHouseholdRealtimeSync() {
+            synchronized(this) {
+                runCatching { docsListener?.remove() }
+                docsListener = null
+                activeSyncedHouseholdId = null
+            }
+        }
+
         fun parseRecordFromJson(obj: JSONObject): HealthDocumentRecord = jsonToRecord(obj)
 
         fun recordToJson(r: HealthDocumentRecord): JSONObject {
@@ -1388,7 +1438,7 @@ class MedicalDocumentsRepository(context: Context) {
                 householdId = obj.optString("householdId", ""),
                 category = HealthDocumentCategory.normalize(obj.optString("category", HealthDocumentCategory.EXAME)),
                 memberId = obj.optString("memberId", ""),
-                memberName = obj.optString("memberName", "Nathalia"),
+                memberName = obj.optString("memberName", ""),
                 title = obj.optString("title", ""),
                 dateBr = obj.optString("dateBr", ""),
                 dateEpochDay = obj.optLong("dateEpochDay", DateCalendarUtils.todayEpochDay()),
@@ -1461,7 +1511,7 @@ class MedicalDocumentsRepository(context: Context) {
                 householdId = householdId,
                 category = HealthDocumentCategory.normalize((data["category"] as? String).orEmpty()),
                 memberId = (data["memberId"] as? String).orEmpty(),
-                memberName = (data["memberName"] as? String).orEmpty().ifBlank { "Nathalia" },
+                memberName = (data["memberName"] as? String).orEmpty(),
                 title = title,
                 dateBr = (data["dateBr"] as? String).orEmpty(),
                 dateEpochDay = (data["dateEpochDay"] as? Number)?.toLong() ?: DateCalendarUtils.todayEpochDay(),

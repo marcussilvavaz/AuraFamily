@@ -663,7 +663,16 @@ class OmniFinanceWidgetProvider : AppWidgetProvider() {
         super.onReceive(context, intent)
         val appContext = context.applicationContext
         if (intent.action == OmniCategoryWidgetsUpdater.ACTION_TOGGLE_FINANCE_EYE) {
-            OmniBackupAndMigrationManager.toggleWidgetFinanceBalanceHidden(appContext)
+            val hidden = OmniBackupAndMigrationManager.toggleWidgetFinanceBalanceHidden(appContext)
+            runCatching {
+                com.example.data.CustomizationRepository(appContext).setFinancePrivacyHideValues(hidden)
+            }
+            val manager = AppWidgetManager.getInstance(appContext)
+            val ids = manager.getAppWidgetIds(android.content.ComponentName(appContext, OmniFinanceWidgetProvider::class.java))
+            if (ids.isNotEmpty()) {
+                ids.forEach { id -> updateFinanceWidget(appContext, manager, id) }
+                manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_finance_list_view)
+            }
         }
     }
 

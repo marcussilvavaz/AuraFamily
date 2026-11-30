@@ -159,7 +159,20 @@ fun HealthModuleScreen(
         onTaskLinked: (String) -> Unit
     ) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
     onMarkLinkedTaskCompleted: (String, Boolean) -> Unit = { _, _ -> },
-    onDeleteLinkedTask: (String) -> Unit = {}
+    onDeleteLinkedTask: (String) -> Unit = {},
+    onScheduleVaccineInAgenda: (
+        vaccineName: String,
+        doseLabel: String,
+        babyDisplayLabel: String,
+        dateEpochDay: Long,
+        alarmHour: Int,
+        alarmMinute: Int,
+        notes: String,
+        existingLinkedTaskId: String,
+        onTaskLinked: (String) -> Unit
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    externalHealthSubTab: Int? = null,
+    externalHealthSubTabTrigger: Int = 0
 ) {
     val context = LocalContext.current
     val cardRadius = LocalOrganicCardRadius.current
@@ -187,7 +200,7 @@ fun HealthModuleScreen(
             it.isNotBlank() && !it.equals("Você", true) && !it.equals("VO", true)
         } ?: customizationConfig.profileName.takeIf {
             it.isNotBlank() && !it.equals("Você", true) && !it.equals("VO", true)
-        } ?: "Marcus"
+        } ?: "Membro"
         household.membersWithAssignedColors(
             fallbackProfileName = resolvedFallbackName,
             fallbackProfileColorHex = customizationConfig.profileColorHex,
@@ -205,7 +218,7 @@ fun HealthModuleScreen(
                 userId = userProfile?.userId.orEmpty().ifBlank { "member_primary" },
                 displayName = customizationConfig.profileName.takeIf {
                     it.isNotBlank() && !it.equals("Você", true) && !it.equals("VO", true)
-                } ?: "Marcus",
+                } ?: "Membro",
                 colorHex = customizationConfig.profileColorHex
             )
     }
@@ -263,6 +276,12 @@ fun HealthModuleScreen(
         customizationConfig.diabetesEnabled
     ) {
         mutableIntStateOf(defaultHealthSubTab)
+    }
+
+    LaunchedEffect(externalHealthSubTabTrigger) {
+        if (externalHealthSubTabTrigger > 0 && externalHealthSubTab != null) {
+            selectedHealthSubTab = externalHealthSubTab
+        }
     }
 
     // Quando a notificação do cronômetro de 1h pós-refeição dispara e o usuário toca nela,
@@ -355,7 +374,7 @@ fun HealthModuleScreen(
 
     val filteredInsulin = remember(healthState.insulinRecords, activeMember, isPrimaryDefaultMember) {
         healthState.insulinRecords.filter { rec ->
-            matchesActiveMember(rec.memberId, rec.memberId)
+            matchesActiveMember(rec.memberId, rec.memberName)
         }
     }
 
@@ -418,7 +437,7 @@ fun HealthModuleScreen(
         modifier = Modifier
             .fillMaxSize()
             .testTag("health_module_list"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // BARRA DE 3 SUB-ABAS DA SAÚDE: 0 = "Rotina" | 1 = "Documentos" | 2 = "Consultas & Dúvidas"
@@ -444,7 +463,7 @@ fun HealthModuleScreen(
                         Triple(1, "Documentos (${medicalDocuments.size})", "health_subtab_documents"),
                         Triple(
                             2,
-                            if (pendingQuestionsCount > 0) "Consultas & Dúvidas ($pendingQuestionsCount)" else "Consultas & Dúvidas",
+                            if (pendingQuestionsCount > 0) "Consultas & Vacinas ($pendingQuestionsCount)" else "Consultas & Vacinas",
                             "health_subtab_consultations"
                         )
                     )
@@ -499,10 +518,10 @@ fun HealthModuleScreen(
                     onOpenEditDpp = { showEditDppDialog = true },
                     extraFooterContent = {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
+                            FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 TextButton(
                                     onClick = { showPrenatalChecklist = !showPrenatalChecklist },
@@ -511,6 +530,16 @@ fun HealthModuleScreen(
                                     Text(
                                         text = if (showPrenatalChecklist) "Ocultar Checklist Pré-Natal ▲" else "Checklist Pré-Natal & Evolução ▼",
                                         fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { selectedHealthSubTab = 2 },
+                                    modifier = Modifier.testTag("pregnancy_to_vaccines_shortcut_btn")
+                                ) {
+                                    Text(
+                                        text = "💉 Vacinas do Bebê →",
+                                        fontWeight = FontWeight.Bold,
+                                        color = healthAccent
                                     )
                                 }
                             }
@@ -1504,7 +1533,35 @@ fun HealthModuleScreen(
                 )
             }
         } else {
-            // SUB-ABA 2: CONSULTAS & DÚVIDAS ("Dúvidas e Sintomas para o Médico" com opção "Tirada na consulta")
+            // SUB-ABA 2: CONSULTAS & VACINAS (Calendário de Vacinas do Bebê + Dúvidas e Sintomas para o Médico)
+            item {
+                BabyVaccineCalendarCard(
+                    householdId = household.householdId.ifBlank { userProfile?.householdId.orEmpty() },
+                    userId = userProfile?.uid.orEmpty(),
+                    babyName = effectiveBabyName,
+                    babyGender = effectiveBabyGender,
+                    pregnancyDppDate = effectiveDppDate,
+                    vaccines = healthState.babyVaccines,
+                    healthRepo = healthRepo,
+                    accentColor = healthAccent,
+                    onUpdatePregnancyOrBirthReferenceDate = { newDpp ->
+                        customizationRepo.updatePregnancyModule(
+                            enabled = true,
+                            dppDate = newDpp,
+                            babyName = effectiveBabyName,
+                            babyGender = effectiveBabyGender
+                        )
+                        onSyncPregnancyConfigToCloud(
+                            newDpp,
+                            customizationConfig.pregnancyComparisonMode.ifBlank { "TODOS" }
+                        )
+                    },
+                    onScheduleVaccineInAgenda = onScheduleVaccineInAgenda,
+                    onMarkLinkedTaskCompleted = onMarkLinkedTaskCompleted,
+                    onDeleteLinkedTask = onDeleteLinkedTask,
+                    onStatusMessage = triggerFeedback
+                )
+            }
             item {
                 DoctorQuestionsAndConsultationsSection(
                     questions = healthState.doctorQuestions,
