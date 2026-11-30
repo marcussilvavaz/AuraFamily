@@ -93,7 +93,8 @@ data class SupportLetterRecord(
     val content: String,
     val moodSummaryUsed: String,
     val generatedViaCloudAi: Boolean,
-    val createdAtEpochMs: Long = System.currentTimeMillis()
+    val createdAtEpochMs: Long = System.currentTimeMillis(),
+    val cloudNotice: String = ""
 )
 
 data class DiaryLetterRecord(
@@ -772,9 +773,10 @@ class PrivateDiaryRepository(
         val currentShift = DayShift.currentShift()
         val apiKey = overrideApiKey.trim().takeIf { isValidRealKey(it) } ?: getConfiguredGeminiApiKey()
 
+        var cloudFailureNotice = ""
         if (apiKey.isNotBlank()) {
             try {
-                val aiLetterText = withTimeout(30_000L) {
+                val aiAttempt = withTimeout(30_000L) {
                     callGeminiRestForSupportLetter(
                         apiKey = apiKey,
                         userName = userName.ifBlank { "Você" },
@@ -783,6 +785,8 @@ class PrivateDiaryRepository(
                         moodSummary = moodSummary
                     )
                 }
+                val aiLetterText = aiAttempt.first
+                cloudFailureNotice = aiAttempt.second
                 if (aiLetterText.isNotBlank()) {
                     return@withContext SupportLetterRecord(
                         id = "letter_${System.currentTimeMillis()}",
@@ -797,8 +801,9 @@ class PrivateDiaryRepository(
                 }
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
+                cloudFailureNotice = GeminiResilientClient.FRIENDLY_HIGH_DEMAND_MESSAGE_PT
             } catch (_: Exception) {
-                // Fall through to contextual empathetic local fallback
+                cloudFailureNotice = GeminiResilientClient.FRIENDLY_HIGH_DEMAND_MESSAGE_PT
             }
         }
 
@@ -817,7 +822,8 @@ class PrivateDiaryRepository(
             title = "Carta de Acolhimento • ${currentShift.label}",
             content = fallbackContent,
             moodSummaryUsed = moodSummary,
-            generatedViaCloudAi = false
+            generatedViaCloudAi = false,
+            cloudNotice = cloudFailureNotice
         )
     }
 
@@ -836,13 +842,13 @@ class PrivateDiaryRepository(
         return moodPart + symptomPart
     }
 
-    private fun callGeminiRestForSupportLetter(
+    private suspend fun callGeminiRestForSupportLetter(
         apiKey: String,
         userName: String,
         shift: DayShift,
         entries: List<PrivateDiaryEntry>,
         moodSummary: String
-    ): String {
+    ): Pair<String, String> {
         val entriesBullets = if (entries.isEmpty()) {
             "- $userName abriu o diário agora buscando uma conversa leve e acolhedora."
         } else {
@@ -896,74 +902,69 @@ class PrivateDiaryRepository(
             4. Feche com uma despedida calorosa e variada (ex.: "Um abraço bem apertado, Omni 🌿", "Tô por aqui com você, Omni ✨", "Com todo carinho, seu cantinho no Omni 💛").
         """.trimIndent()
 
-        val modelsToTry = listOf(GeminiMedicalExtractor.GEMINI_MODEL)
-        for (modelId in modelsToTry) {
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey"
-            val payload = JSONObject().apply {
-                put(
-                    "contents",
-                    JSONArray().put(
-                        JSONObject().apply {
-                            put(
-                                "parts",
-                                JSONArray().put(
-                                    JSONObject().apply {
-                                        put("text", prompt)
-                                    }
-                                )
-                            )
-                        }
-                    )
-                )
-                put(
-                    "generationConfig",
+        val payload = JSONObject().apply {
+            put(
+                "contents",
+                JSONArray().put(
                     JSONObject().apply {
-                        put("temperature", 0.95)
-                        put("topP", 0.95)
-                        put("maxOutputTokens", 8192)
+                        put(
+                            "parts",
+                            JSONArray().put(
+                                JSONObject().apply {
+                                    put("text", prompt)
+                                }
+                            )
+                        )
                     }
                 )
-            }
+            )
+            put(
+                "generationConfig",
+                JSONObject().apply {
+                    put("temperature", 0.95)
+                    put("topP", 0.95)
+                    put("maxOutputTokens", 8192)
+                }
+            )
+        }
 
-            val request = Request.Builder()
-                .url(url)
-                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
+        val httpResult = GeminiResilientClient.generateContent(
+            apiKey = apiKey,
+            requestJsonBody = payload.toString()
+        )
+        if (!httpResult.isSuccess) {
+            return "" to httpResult.userFriendlyErrorMessage
+        }
 
-            httpClient.newCall(request).execute().use { response ->
-                if (response.isSuccessful) {
-                    val bodyStr = response.body?.string().orEmpty()
-                    if (bodyStr.isNotBlank()) {
-                        val json = JSONObject(bodyStr)
-                        val candidates = json.optJSONArray("candidates")
-                        val firstCandidate = candidates?.optJSONObject(0)
-                        val content = firstCandidate?.optJSONObject("content")
-                        val parts = content?.optJSONArray("parts")
-                        var extractedText = ""
-                        if (parts != null) {
-                            for (i in 0 until parts.length()) {
-                                val partObj = parts.optJSONObject(i) ?: continue
-                                if (partObj.optBoolean("thought", false)) continue
-                                val t = partObj.optString("text", "").trim()
-                                if (t.isNotBlank()) {
-                                    extractedText = t
-                                }
-                            }
-                            if (extractedText.isBlank() && parts.length() > 0) {
-                                extractedText = parts.optJSONObject(parts.length() - 1)
-                                    ?.optString("text", "")
-                                    ?.trim()
-                                    .orEmpty()
-                            }
-                        }
-                        if (extractedText.isNotBlank()) {
-                            return extractedText
-                        }
+        val bodyStr = httpResult.responseBody
+        if (bodyStr.isNotBlank()) {
+            val json = JSONObject(bodyStr)
+            val candidates = json.optJSONArray("candidates")
+            val firstCandidate = candidates?.optJSONObject(0)
+            val content = firstCandidate?.optJSONObject("content")
+            val parts = content?.optJSONArray("parts")
+            var extractedText = ""
+            if (parts != null) {
+                for (i in 0 until parts.length()) {
+                    val partObj = parts.optJSONObject(i) ?: continue
+                    if (partObj.optBoolean("thought", false)) continue
+                    val t = partObj.optString("text", "").trim()
+                    if (t.isNotBlank()) {
+                        extractedText = t
                     }
                 }
+                if (extractedText.isBlank() && parts.length() > 0) {
+                    extractedText = parts.optJSONObject(parts.length() - 1)
+                        ?.optString("text", "")
+                        ?.trim()
+                        .orEmpty()
+                }
+            }
+            if (extractedText.isNotBlank()) {
+                return extractedText to ""
             }
         }
-        return ""
+        return "" to GeminiResilientClient.FRIENDLY_HIGH_DEMAND_MESSAGE_PT
     }
 
     private fun buildContextualEmpatheticFallbackLetter(

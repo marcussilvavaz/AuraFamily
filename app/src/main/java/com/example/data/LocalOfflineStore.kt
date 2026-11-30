@@ -38,6 +38,9 @@ class LocalOfflineStore(context: Context) {
     private val _loansFlow = MutableStateFlow(loadLoans())
     val loansFlow: StateFlow<List<LoanRecord>> = _loansFlow.asStateFlow()
 
+    private val _priceHistoryFlow = MutableStateFlow(loadPriceHistory())
+    val priceHistoryFlow: StateFlow<List<PriceHistoryEntry>> = _priceHistoryFlow.asStateFlow()
+
     private fun loadUserProfile(): UserProfile {
         val houseId = prefs.getString(KEY_HOUSEHOLD_ID, "FAM_OMNI_LOCAL") ?: "FAM_OMNI_LOCAL"
         val theme = prefs.getString(KEY_THEME_MODE, "SYSTEM") ?: "SYSTEM"
@@ -359,6 +362,8 @@ class LocalOfflineStore(context: Context) {
         val babyName = prefs.getString(KEY_BABY_NAME, "") ?: ""
         val babyGender = prefs.getString(KEY_BABY_GENDER, "SURPRESA") ?: "SURPRESA"
         val geminiKey = prefs.getString(KEY_GEMINI_API_KEY, "") ?: ""
+        val priceSearchCity = (prefs.getString(KEY_PRICE_SEARCH_CITY, "Rio de Janeiro - RJ") ?: "Rio de Janeiro - RJ")
+            .ifBlank { "Rio de Janeiro - RJ" }
         return Household(
             id = houseId,
             householdId = houseId,
@@ -376,6 +381,7 @@ class LocalOfflineStore(context: Context) {
             babyName = babyName,
             babyGender = babyGender,
             geminiApiKey = geminiKey,
+            priceSearchCity = priceSearchCity,
             members = loadedMembers,
             bankAccounts = loadBankAccounts(),
             categoryBudgetsBrl = budgetsMap,
@@ -401,6 +407,12 @@ class LocalOfflineStore(context: Context) {
 
     fun updateHouseholdGeminiApiKey(apiKey: String) {
         prefs.edit().putString(KEY_GEMINI_API_KEY, apiKey.trim()).apply()
+        _householdFlow.value = loadHousehold()
+    }
+
+    fun updateHouseholdPriceSearchCity(city: String) {
+        val clean = city.trim().ifBlank { "Rio de Janeiro - RJ" }
+        prefs.edit().putString(KEY_PRICE_SEARCH_CITY, clean).apply()
         _householdFlow.value = loadHousehold()
     }
 
@@ -2043,11 +2055,13 @@ class LocalOfflineStore(context: Context) {
         val sanitizedAccounts = household.bankAccounts.map { it.sanitized() }
         val cleanMural = household.muralItems.filterNot { it.id.startsWith("mural_seed_") }
         val prevHouse = _householdFlow.value
+        val cleanPriceCity = household.priceSearchCity.trim().ifBlank { "Rio de Janeiro - RJ" }
         val changed = prevHouse.householdId != cleanHouseholdId ||
             prevHouse.bankAccounts != sanitizedAccounts ||
             prevHouse.muralItems != cleanMural ||
             prevHouse.members != household.members ||
-            prevHouse.name != household.name
+            prevHouse.name != household.name ||
+            prevHouse.priceSearchCity != cleanPriceCity
 
         saveBankAccounts(sanitizedAccounts)
         saveExtraMembers(household.members)
@@ -2065,6 +2079,7 @@ class LocalOfflineStore(context: Context) {
             .putString(KEY_BABY_NAME, household.babyName)
             .putString(KEY_BABY_GENDER, household.babyGender.ifBlank { "SURPRESA" })
             .putString(KEY_GEMINI_API_KEY, household.geminiApiKey)
+            .putString(KEY_PRICE_SEARCH_CITY, cleanPriceCity)
             .putString(KEY_CATEGORY_BUDGETS_JSON, serializeDoubleMap(household.categoryBudgetsBrl).toString())
             .putString(KEY_CUSTOM_CATEGORIES_JSON, serializeStringList(household.customCategories).toString())
             .apply()
@@ -2132,6 +2147,16 @@ class LocalOfflineStore(context: Context) {
                             }
                         }
                     }
+                    val instCount = obj.optInt("installmentCount", obj.optInt("totalInstallments", 1)).coerceAtLeast(0)
+                    val requestedAmt = obj.optDouble("requestedAmountBrl", obj.optDouble("requestedAmount", 0.0)).coerceAtLeast(0.0)
+                    val principalAmt = obj.optDouble("principalAmountBrl", requestedAmt).coerceAtLeast(0.0)
+                    val instAmt = obj.optDouble("installmentAmountBrl", obj.optDouble("installmentAmount", 0.0)).coerceAtLeast(0.0)
+                    val rawTotal = obj.optDouble("totalFinalAmountBrl", obj.optDouble("totalAmount", 0.0)).coerceAtLeast(0.0)
+                    val resolvedTotal = when {
+                        rawTotal > 0.0 -> rawTotal
+                        instCount > 0 && instAmt > 0.0 -> Math.round(instCount * instAmt * 100.0) / 100.0
+                        else -> principalAmt
+                    }
                     add(
                         LoanRecord(
                             id = id,
@@ -2139,9 +2164,12 @@ class LocalOfflineStore(context: Context) {
                             title = obj.optString("title", "Empréstimo"),
                             counterpartyName = obj.optString("counterpartyName", ""),
                             type = obj.optString("type", "A_PAGAR"),
-                            principalAmountBrl = obj.optDouble("principalAmountBrl", 0.0),
-                            totalFinalAmountBrl = obj.optDouble("totalFinalAmountBrl", obj.optDouble("principalAmountBrl", 0.0)),
-                            installmentCount = obj.optInt("installmentCount", 1).coerceAtLeast(0),
+                            principalAmountBrl = principalAmt,
+                            requestedAmountBrl = requestedAmt,
+                            totalFinalAmountBrl = resolvedTotal,
+                            installmentCount = instCount,
+                            totalInstallments = instCount,
+                            installmentAmountBrl = instAmt,
                             paidInstallments = obj.optInt("paidInstallments", 0).coerceAtLeast(0),
                             paidAmountBrl = obj.optDouble("paidAmountBrl", 0.0).coerceAtLeast(0.0),
                             dueDayOfMonth = obj.optInt("dueDayOfMonth", 10).coerceIn(1, 31),
@@ -2190,9 +2218,13 @@ class LocalOfflineStore(context: Context) {
                     put("title", loan.title)
                     put("counterpartyName", loan.counterpartyName)
                     put("type", loan.type)
-                    put("principalAmountBrl", loan.principalAmountBrl)
+                    put("principalAmountBrl", loan.effectiveRequestedAmountBrl)
+                    put("requestedAmountBrl", loan.effectiveRequestedAmountBrl)
                     put("totalFinalAmountBrl", loan.effectiveTotalBrl)
-                    put("installmentCount", loan.installmentCount)
+                    put("totalAmount", loan.effectiveTotalBrl)
+                    put("installmentCount", loan.effectiveInstallmentCount)
+                    put("totalInstallments", loan.effectiveInstallmentCount)
+                    put("installmentAmountBrl", loan.installmentAmountBrl.coerceAtLeast(0.0))
                     put("paidInstallments", loan.paidInstallments)
                     put("paidAmountBrl", loan.paidAmountBrl)
                     put("dueDayOfMonth", loan.dueDayOfMonth)
@@ -2220,14 +2252,25 @@ class LocalOfflineStore(context: Context) {
 
     fun saveLoan(loan: LoanRecord): LoanRecord {
         val cleanId = loan.id.ifBlank { "loan_" + UUID.randomUUID().toString().take(8) }
-        val cleanTotal = loan.effectiveTotalBrl
+        val cleanCount = loan.effectiveInstallmentCount.coerceIn(0, 600)
+        val cleanInstAmount = if (cleanCount > 0) loan.installmentAmountBrl.coerceAtLeast(0.0) else 0.0
+        val cleanTotal = if (cleanCount > 0 && cleanInstAmount > 0.0 && loan.totalFinalAmountBrl <= 0.0) {
+            Math.round(cleanCount * cleanInstAmount * 100.0) / 100.0
+        } else {
+            loan.effectiveTotalBrl
+        }
+        val cleanRequested = loan.effectiveRequestedAmountBrl
         val cleanLoan = loan.copy(
             id = cleanId,
             householdId = loan.householdId.ifBlank { _householdFlow.value.householdId },
             title = loan.title.trim().ifBlank { "Empréstimo" },
             counterpartyName = loan.counterpartyName.trim(),
+            installmentCount = cleanCount,
+            totalInstallments = cleanCount,
+            installmentAmountBrl = cleanInstAmount,
             totalFinalAmountBrl = cleanTotal,
-            principalAmountBrl = if (loan.principalAmountBrl > 0.0) loan.principalAmountBrl else cleanTotal,
+            requestedAmountBrl = cleanRequested,
+            principalAmountBrl = cleanRequested,
             paidAmountBrl = loan.paidAmountBrl.coerceIn(0.0, cleanTotal),
             dueDayOfMonth = loan.dueDayOfMonth.coerceIn(1, 31)
         )
@@ -2323,6 +2366,132 @@ class LocalOfflineStore(context: Context) {
         _loansFlow.value = sorted
     }
 
+    // Price History ("Memória de Preços" da família)
+    private fun loadPriceHistory(): List<PriceHistoryEntry> {
+        val raw = prefs.getString(KEY_PRICE_HISTORY_JSON, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id")
+                    val productName = obj.optString("productName", "").trim()
+                    val unitPrice = obj.optDouble("unitPriceBrl", 0.0)
+                    if (id.isBlank() || productName.isBlank() || unitPrice.isNaN() || unitPrice <= 0.0) continue
+                    val epochDay = obj.optLong("dateEpochDay", DateCalendarUtils.todayEpochDay())
+                    add(
+                        PriceHistoryEntry(
+                            id = id,
+                            householdId = obj.optString("householdId", "FAM_OMNI_LOCAL"),
+                            userId = obj.optString("userId", LOCAL_USER_ID),
+                            normalizedProduct = obj.optString("normalizedProduct", "")
+                                .ifBlank { PriceHistoryCatalog.normalizeProductKey(productName) },
+                            productName = productName,
+                            unitPriceBrl = Math.round(unitPrice * 100.0) / 100.0,
+                            storeName = obj.optString("storeName", "").trim(),
+                            dateEpochDay = epochDay,
+                            dateBr = obj.optString("dateBr", "").ifBlank { DateCalendarUtils.formatEpochDayPt(epochDay) },
+                            createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }.sortedWith(compareByDescending<PriceHistoryEntry> { it.dateEpochDay }.thenByDescending { it.createdAtMillis })
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun savePriceHistory(list: List<PriceHistoryEntry>) {
+        val arr = JSONArray()
+        list.take(600).forEach { entry ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", entry.id)
+                    put("householdId", entry.householdId)
+                    put("userId", entry.userId)
+                    put("normalizedProduct", entry.normalizedProduct.ifBlank { PriceHistoryCatalog.normalizeProductKey(entry.productName) })
+                    put("productName", entry.productName)
+                    put("unitPriceBrl", entry.unitPriceBrl)
+                    put("storeName", entry.storeName)
+                    put("dateEpochDay", entry.dateEpochDay)
+                    put("dateBr", entry.dateBr.ifBlank { DateCalendarUtils.formatEpochDayPt(entry.dateEpochDay) })
+                    put("createdAtMillis", entry.createdAtMillis)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_PRICE_HISTORY_JSON, arr.toString()).apply()
+    }
+
+    fun savePriceHistoryEntry(entry: PriceHistoryEntry): PriceHistoryEntry {
+        val cleanId = entry.id.ifBlank { "ph_" + UUID.randomUUID().toString().take(8) }
+        val cleanName = entry.productName.trim().take(120)
+        val cleanEpoch = if (entry.dateEpochDay > 0L) entry.dateEpochDay else DateCalendarUtils.todayEpochDay()
+        val cleanEntry = entry.copy(
+            id = cleanId,
+            householdId = entry.householdId.ifBlank { _householdFlow.value.householdId },
+            userId = entry.userId.ifBlank { LOCAL_USER_ID },
+            productName = cleanName,
+            normalizedProduct = entry.normalizedProduct.ifBlank { PriceHistoryCatalog.normalizeProductKey(cleanName) },
+            unitPriceBrl = (Math.round(entry.unitPriceBrl * 100.0) / 100.0).coerceAtLeast(0.01),
+            storeName = entry.storeName.trim().take(80),
+            dateEpochDay = cleanEpoch,
+            dateBr = entry.dateBr.ifBlank { DateCalendarUtils.formatEpochDayPt(cleanEpoch) }
+        )
+        val current = _priceHistoryFlow.value.toMutableList()
+        val idx = current.indexOfFirst { it.id == cleanId }
+        if (idx >= 0) current[idx] = cleanEntry else current.add(cleanEntry)
+        val sorted = current
+            .sortedWith(compareByDescending<PriceHistoryEntry> { it.dateEpochDay }.thenByDescending { it.createdAtMillis })
+            .take(600)
+        savePriceHistory(sorted)
+        _priceHistoryFlow.value = sorted
+        return cleanEntry
+    }
+
+    fun savePriceHistoryBatch(entries: List<PriceHistoryEntry>): List<PriceHistoryEntry> {
+        if (entries.isEmpty()) return emptyList()
+        val cleanEntries = entries.mapNotNull { entry ->
+            val cleanName = entry.productName.trim().take(120)
+            if (cleanName.isBlank() || entry.unitPriceBrl <= 0.0) return@mapNotNull null
+            val cleanId = entry.id.ifBlank { "ph_" + UUID.randomUUID().toString().take(8) }
+            val cleanEpoch = if (entry.dateEpochDay > 0L) entry.dateEpochDay else DateCalendarUtils.todayEpochDay()
+            entry.copy(
+                id = cleanId,
+                householdId = entry.householdId.ifBlank { _householdFlow.value.householdId },
+                userId = entry.userId.ifBlank { LOCAL_USER_ID },
+                productName = cleanName,
+                normalizedProduct = entry.normalizedProduct.ifBlank { PriceHistoryCatalog.normalizeProductKey(cleanName) },
+                unitPriceBrl = (Math.round(entry.unitPriceBrl * 100.0) / 100.0).coerceAtLeast(0.01),
+                storeName = entry.storeName.trim().take(80),
+                dateEpochDay = cleanEpoch,
+                dateBr = entry.dateBr.ifBlank { DateCalendarUtils.formatEpochDayPt(cleanEpoch) }
+            )
+        }
+        val currentById = _priceHistoryFlow.value.associateBy { it.id }.toMutableMap()
+        cleanEntries.forEach { currentById[it.id] = it }
+        val sorted = currentById.values
+            .sortedWith(compareByDescending<PriceHistoryEntry> { it.dateEpochDay }.thenByDescending { it.createdAtMillis })
+            .take(600)
+        savePriceHistory(sorted)
+        _priceHistoryFlow.value = sorted
+        return cleanEntries
+    }
+
+    fun deletePriceHistoryEntry(entryId: String) {
+        val updated = _priceHistoryFlow.value.filterNot { it.id == entryId }
+        savePriceHistory(updated)
+        _priceHistoryFlow.value = updated
+    }
+
+    fun syncRemotePriceHistory(list: List<PriceHistoryEntry>) {
+        val sorted = list
+            .sortedWith(compareByDescending<PriceHistoryEntry> { it.dateEpochDay }.thenByDescending { it.createdAtMillis })
+            .take(600)
+        if (sorted == _priceHistoryFlow.value) return
+        savePriceHistory(sorted)
+        _priceHistoryFlow.value = sorted
+    }
+
     /**
      * Substitui o cache local pelos dados reais baixados do Firestore ("Nuvem Primeiro"),
      * garantindo que os widgets da tela inicial e o modo offline reflitam exatamente a família na nuvem.
@@ -2334,7 +2503,8 @@ class LocalOfflineStore(context: Context) {
         transactions: List<FinanceTransaction>,
         subscriptions: List<SubscriptionBill>,
         savingsGoals: List<SavingsGoal>,
-        loans: List<LoanRecord> = _loansFlow.value
+        loans: List<LoanRecord> = _loansFlow.value,
+        priceHistory: List<PriceHistoryEntry> = _priceHistoryFlow.value
     ) {
         val cleanHouseholdId = household.householdId.ifBlank { household.id }.ifBlank { "FAM_OMNI2448" }
         val sanitizedAccounts = household.bankAccounts.map { it.sanitized() }
@@ -2364,6 +2534,7 @@ class LocalOfflineStore(context: Context) {
             .putString(KEY_BABY_NAME, household.babyName)
             .putString(KEY_BABY_GENDER, household.babyGender.ifBlank { "SURPRESA" })
             .putString(KEY_GEMINI_API_KEY, household.geminiApiKey)
+            .putString(KEY_PRICE_SEARCH_CITY, household.priceSearchCity.trim().ifBlank { "Rio de Janeiro - RJ" })
             .putString(KEY_CATEGORY_BUDGETS_JSON, serializeDoubleMap(household.categoryBudgetsBrl).toString())
             .putString(KEY_CUSTOM_CATEGORIES_JSON, serializeStringList(household.customCategories).toString())
             .apply()
@@ -2376,12 +2547,16 @@ class LocalOfflineStore(context: Context) {
         val cleanSubs = subscriptions.filterNot { it.id.startsWith("sub_demo_") }
         val cleanGoals = savingsGoals.filterNot { it.id.startsWith("goal_demo_") }
         val cleanLoans = loans.sortedWith(compareBy<LoanRecord> { it.isSettled }.thenBy { it.dueDayOfMonth })
+        val cleanPrices = priceHistory
+            .sortedWith(compareByDescending<PriceHistoryEntry> { it.dateEpochDay }.thenByDescending { it.createdAtMillis })
+            .take(600)
 
         saveTasks(cleanTasks)
         saveTransactions(cleanTx)
         saveSubscriptions(cleanSubs)
         saveSavingsGoals(cleanGoals)
         saveLoans(cleanLoans)
+        savePriceHistory(cleanPrices)
 
         _userProfileFlow.value = loadUserProfile()
         _householdFlow.value = loadHousehold()
@@ -2390,6 +2565,7 @@ class LocalOfflineStore(context: Context) {
         _subscriptionsFlow.value = cleanSubs
         _savingsGoalsFlow.value = cleanGoals
         _loansFlow.value = cleanLoans
+        _priceHistoryFlow.value = cleanPrices
         com.example.widget.OmniHomeWidgetProvider.requestUpdate(appContext)
     }
 
@@ -2420,6 +2596,7 @@ class LocalOfflineStore(context: Context) {
         private const val KEY_SUBS_JSON = "subs_json"
         private const val KEY_GOALS_JSON = "goals_json"
         private const val KEY_LOANS_JSON = "loans_json"
+        private const val KEY_PRICE_HISTORY_JSON = "price_history_json"
         private const val KEY_CATEGORY_BUDGETS_JSON = "category_budgets_json"
         private const val KEY_CUSTOM_CATEGORIES_JSON = "custom_categories_json"
         private const val KEY_INVITE_OPEN = "household_invite_open"
@@ -2428,5 +2605,6 @@ class LocalOfflineStore(context: Context) {
         private const val KEY_BABY_NAME = "household_baby_name"
         private const val KEY_BABY_GENDER = "household_baby_gender"
         private const val KEY_GEMINI_API_KEY = "household_gemini_api_key"
+        private const val KEY_PRICE_SEARCH_CITY = "household_price_search_city"
     }
 }

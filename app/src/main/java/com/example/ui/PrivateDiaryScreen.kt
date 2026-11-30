@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -56,6 +57,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -80,19 +82,34 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import com.example.data.AppCustomizationConfig
+import com.example.data.BankAccount
 import com.example.data.DayShift
-import com.example.data.MoodOption
 import com.example.data.DiaryLetterRecord
+import com.example.data.MedicalDocumentImageProcessor
+import com.example.data.MoodOption
+import com.example.data.PriceHistoryCatalog
+import com.example.data.PriceHistoryEntry
+import com.example.data.PriceQuoteOutcome
 import com.example.data.PrivateDiaryCatalog
 import com.example.data.PrivateDiaryEntry
 import com.example.data.PrivateDiaryRepository
 import com.example.data.PrivateDiaryState
+import com.example.data.ReceiptExtractedItem
+import com.example.data.ReceiptExtractionResult
+import com.example.data.ShoppingAiAndPriceService
+import com.example.data.ShoppingCategoryCatalog
+import com.example.data.ShoppingPriceQuote
 import com.example.data.SupportLetterRecord
 import com.example.ui.theme.IncomeEmerald
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalOrganicCardRadius
 import kotlinx.coroutines.launch
+import java.io.File
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -345,7 +362,23 @@ fun PrivateDiaryScreen(
     onToggleMuralItem: (itemId: String) -> Unit = {},
     onTogglePinMuralItem: (itemId: String) -> Unit = {},
     onClearCompletedMuralItems: (category: String?) -> Unit = {},
-    onDeleteMuralItem: (itemId: String) -> Unit = {}
+    onDeleteMuralItem: (itemId: String) -> Unit = {},
+    priceSearchCity: String = customizationConfig.priceSearchCity.ifBlank { "Rio de Janeiro - RJ" },
+    priceHistory: List<PriceHistoryEntry> = emptyList(),
+    bankAccounts: List<BankAccount> = emptyList(),
+    onUpdatePriceSearchCity: (String) -> Unit = {},
+    onUpdateAlwaysUseFreePriceEstimate: (Boolean) -> Unit = {},
+    onApplyShoppingQuotes: (quotes: Map<String, ShoppingPriceQuote>, summaryBanner: String?) -> Unit = { _, _ -> },
+    onMarkShoppingItemWithPaidPrice: (itemId: String, markCompleted: Boolean, unitPricePaidBrl: Double?, storeName: String) -> Unit = { _, _, _, _ -> },
+    onDeletePriceHistoryEntry: (String) -> Unit = {},
+    onApplyFiscalReceiptImport: (
+        receipt: ReceiptExtractionResult,
+        selectedItems: List<ReceiptExtractedItem>,
+        saveToPriceHistory: Boolean,
+        checkMatchingShoppingItems: Boolean,
+        createFinanceExpense: Boolean,
+        targetAccount: BankAccount?
+    ) -> Unit = { _, _, _, _, _, _ -> }
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val diaryState by diaryRepo.stateFlow.collectAsStateWithLifecycle()
@@ -413,12 +446,22 @@ fun PrivateDiaryScreen(
                 customizationConfig = customizationConfig,
                 initialMuralSubTab = initialMuralSubTab,
                 remoteMuralItems = householdMuralItems,
+                priceSearchCity = priceSearchCity,
+                priceHistory = priceHistory,
+                bankAccounts = bankAccounts,
+                onShowBannerMessage = onShowBannerMessage,
                 onAddMuralItem = onAddMuralItem,
                 onUpdateMuralItem = onUpdateMuralItem,
                 onToggleMuralItem = onToggleMuralItem,
                 onTogglePinMuralItem = onTogglePinMuralItem,
                 onClearCompletedMuralItems = onClearCompletedMuralItems,
-                onDeleteMuralItem = onDeleteMuralItem
+                onDeleteMuralItem = onDeleteMuralItem,
+                onUpdatePriceSearchCity = onUpdatePriceSearchCity,
+                onUpdateAlwaysUseFreePriceEstimate = onUpdateAlwaysUseFreePriceEstimate,
+                onApplyShoppingQuotes = onApplyShoppingQuotes,
+                onMarkShoppingItemWithPaidPrice = onMarkShoppingItemWithPaidPrice,
+                onDeletePriceHistoryEntry = onDeletePriceHistoryEntry,
+                onApplyFiscalReceiptImport = onApplyFiscalReceiptImport
             )
             return@Column
         }
@@ -882,6 +925,9 @@ fun PrivateDiaryScreen(
                                 )
                                 activeLetter = generated
                                 isGeneratingLetter = false
+                                if (generated.cloudNotice.isNotBlank()) {
+                                    onShowBannerMessage(generated.cloudNotice)
+                                }
                             }
                         },
                         onSaveLetter = { letter ->
@@ -2017,6 +2063,10 @@ private fun FamilyMuralSharedSubScreen(
     customizationConfig: AppCustomizationConfig,
     initialMuralSubTab: Int = 0,
     remoteMuralItems: List<com.example.data.FamilyMuralItem>,
+    priceSearchCity: String = "Rio de Janeiro - RJ",
+    priceHistory: List<PriceHistoryEntry> = emptyList(),
+    bankAccounts: List<BankAccount> = emptyList(),
+    onShowBannerMessage: (String) -> Unit = {},
     onAddMuralItem: (
         title: String,
         notes: String,
@@ -2044,12 +2094,29 @@ private fun FamilyMuralSharedSubScreen(
     onToggleMuralItem: (itemId: String) -> Unit,
     onTogglePinMuralItem: (itemId: String) -> Unit,
     onClearCompletedMuralItems: (category: String?) -> Unit,
-    onDeleteMuralItem: (itemId: String) -> Unit
+    onDeleteMuralItem: (itemId: String) -> Unit,
+    onUpdatePriceSearchCity: (String) -> Unit = {},
+    onUpdateAlwaysUseFreePriceEstimate: (Boolean) -> Unit = {},
+    onApplyShoppingQuotes: (quotes: Map<String, ShoppingPriceQuote>, summaryBanner: String?) -> Unit = { _, _ -> },
+    onMarkShoppingItemWithPaidPrice: (itemId: String, markCompleted: Boolean, unitPricePaidBrl: Double?, storeName: String) -> Unit = { _, _, _, _ -> },
+    onDeletePriceHistoryEntry: (String) -> Unit = {},
+    onApplyFiscalReceiptImport: (
+        receipt: ReceiptExtractionResult,
+        selectedItems: List<ReceiptExtractedItem>,
+        saveToPriceHistory: Boolean,
+        checkMatchingShoppingItems: Boolean,
+        createFinanceExpense: Boolean,
+        targetAccount: BankAccount?
+    ) -> Unit = { _, _, _, _, _, _ -> }
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
     val cardRadius = LocalOrganicCardRadius.current
     val organicButtonShape = com.example.ui.theme.omniOrganicButtonShape()
     val accentColor = Color(customizationConfig.diaryColorHex)
+    var alwaysUseFreePriceEstimate by remember(customizationConfig.alwaysUseFreePriceEstimate) {
+        mutableStateOf(customizationConfig.alwaysUseFreePriceEstimate)
+    }
 
     var localTick by remember { mutableIntStateOf(0) }
     val allItems = remember(remoteMuralItems, localTick) {
@@ -2063,14 +2130,142 @@ private fun FamilyMuralSharedSubScreen(
     // 1 = "Recados" (unified pinned + normal notes with Importance Level)
     var activeMuralTab by rememberSaveable(initialMuralSubTab) { mutableIntStateOf(initialMuralSubTab) }
 
+    val shoppingOnlyItems = remember(allItems) {
+        allItems.filter { !it.isNote && !it.category.equals("Recados", ignoreCase = true) }
+    }
+
+    val availableShoppingCategories = remember(shoppingOnlyItems) {
+        val customCats = shoppingOnlyItems
+            .map { ShoppingCategoryCatalog.normalizeCategory(it.category) }
+            .filter { cat -> ShoppingCategoryCatalog.canonicalAisles.none { it.equals(cat, ignoreCase = true) } }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+            .sorted()
+        ShoppingCategoryCatalog.canonicalAisles + customCats
+    }
+
     // Shopping list states
-    val shoppingCategories = remember { listOf("Mercado", "Farmácia", "Casa", "Bebê", "Pet") }
     var selectedShoppingFilter by rememberSaveable { mutableStateOf("TODOS") }
     var newShopTitle by remember { mutableStateOf("") }
-    var newShopCategory by rememberSaveable { mutableStateOf("Mercado") }
+    var newShopCategory by rememberSaveable { mutableStateOf(ShoppingCategoryCatalog.MERCADO) }
+    var useCustomNewCategory by rememberSaveable { mutableStateOf(false) }
+    var customNewCategoryDraft by remember { mutableStateOf("") }
     var newShopQuantity by remember { mutableStateOf("1 un") }
     val quantityPresets = remember { listOf("1 un", "2x", "3x", "1 kg", "500g", "1 cx") }
     var showBoughtSection by rememberSaveable { mutableStateOf(true) }
+
+    // Price quotes, History & Receipt scanning states
+    var isQuotingAll by remember { mutableStateOf(false) }
+    var quotingSingleItemId by remember { mutableStateOf<String?>(null) }
+    var isReadingReceipt by remember { mutableStateOf(false) }
+    var pendingFallbackItems by remember { mutableStateOf<List<com.example.data.FamilyMuralItem>?>(null) }
+    var pendingFallbackErrorMessage by remember { mutableStateOf("") }
+    var showCityEditorDialog by remember { mutableStateOf(false) }
+    var showPriceHistoryDialog by remember { mutableStateOf(false) }
+    var editingShopItem by remember { mutableStateOf<com.example.data.FamilyMuralItem?>(null) }
+    var promptingPurchaseItem by remember { mutableStateOf<com.example.data.FamilyMuralItem?>(null) }
+    var pendingReceiptReview by remember { mutableStateOf<ReceiptExtractionResult?>(null) }
+    var pendingCameraFilePath by remember { mutableStateOf<String?>(null) }
+
+    val historyStatsByProduct = remember(priceHistory) {
+        PriceHistoryCatalog.buildStatsByProduct(priceHistory)
+    }
+    val recentStores = remember(priceHistory) {
+        PriceHistoryCatalog.recentStores(priceHistory)
+    }
+
+    val processReceiptImageUri: (android.net.Uri) -> Unit = { uri ->
+        isReadingReceipt = true
+        scope.launch {
+            val pageRes = MedicalDocumentImageProcessor.processImageUri(context, uri, pageIndex = 0)
+            val page = pageRes.getOrNull()
+            if (page == null) {
+                isReadingReceipt = false
+                onShowBannerMessage(pageRes.exceptionOrNull()?.localizedMessage ?: "Não foi possível carregar a foto do cupom.")
+            } else {
+                val aiRes = ShoppingAiAndPriceService.analyzeFiscalReceipt(context, page)
+                isReadingReceipt = false
+                aiRes.onSuccess { extracted ->
+                    if (extracted.items.isEmpty() && extracted.totalAmountBrl <= 0.0) {
+                        onShowBannerMessage("Não foi possível ler itens neste cupom. Tente uma foto mais nítida.")
+                    } else {
+                        pendingReceiptReview = extracted
+                    }
+                }.onFailure { err ->
+                    onShowBannerMessage(err.localizedMessage ?: "Falha ao analisar cupom fiscal com Gemini.")
+                }
+            }
+        }
+    }
+
+    val receiptGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            processReceiptImageUri(uri)
+        }
+    }
+
+    val receiptCameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val path = pendingCameraFilePath
+        pendingCameraFilePath = null
+        if (success && !path.isNullOrBlank()) {
+            val file = File(path)
+            if (file.exists() && file.length() > 0L) {
+                processReceiptImageUri(android.net.Uri.fromFile(file))
+            }
+        }
+    }
+
+    val launchReceiptCamera: () -> Unit = {
+        runCatching {
+            val dir = File(context.cacheDir, "camera_captures").apply { mkdirs() }
+            val photoFile = File(dir, "receipt_${System.currentTimeMillis()}.jpg")
+            pendingCameraFilePath = photoFile.absolutePath
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                photoFile
+            )
+            receiptCameraLauncher.launch(uri)
+        }.onFailure { err ->
+            onShowBannerMessage(err.localizedMessage ?: "Não foi possível abrir a câmera.")
+        }
+    }
+
+    val executeQuoteItems: (items: List<com.example.data.FamilyMuralItem>, useGrounding: Boolean, singleItemId: String?) -> Unit =
+        { targetItems, useGrounding, singleItemId ->
+            if (singleItemId != null) {
+                quotingSingleItemId = singleItemId
+            } else {
+                isQuotingAll = true
+            }
+            scope.launch {
+                val effectiveGrounding = useGrounding && !alwaysUseFreePriceEstimate
+                val outcome = ShoppingAiAndPriceService.quoteShoppingItems(
+                    context = context,
+                    items = targetItems,
+                    cityNeighborhood = priceSearchCity,
+                    useGoogleSearchGrounding = effectiveGrounding
+                )
+                isQuotingAll = false
+                quotingSingleItemId = null
+                when (outcome) {
+                    is PriceQuoteOutcome.Success -> {
+                        onApplyShoppingQuotes(outcome.quotes, outcome.summaryNote)
+                        localTick++
+                    }
+                    is PriceQuoteOutcome.GroundingBillingOrQuotaError -> {
+                        pendingFallbackItems = targetItems
+                        pendingFallbackErrorMessage = outcome.message
+                    }
+                    is PriceQuoteOutcome.Error -> {
+                        onShowBannerMessage(outcome.message)
+                    }
+                }
+            }
+        }
 
     // Notes ("Recados") states
     var newNoteTitle by remember { mutableStateOf("") }
@@ -2087,12 +2282,10 @@ private fun FamilyMuralSharedSubScreen(
 
     var editingNoteItem by remember { mutableStateOf<com.example.data.FamilyMuralItem?>(null) }
 
-    val shoppingOnlyItems = remember(allItems) {
-        allItems.filter { !it.isNote && !it.category.equals("Recados", ignoreCase = true) }
-    }
     val filteredShoppingItems = remember(shoppingOnlyItems, selectedShoppingFilter) {
         shoppingOnlyItems.filter {
-            selectedShoppingFilter == "TODOS" || it.category.equals(selectedShoppingFilter, ignoreCase = true)
+            selectedShoppingFilter == "TODOS" ||
+                ShoppingCategoryCatalog.normalizeCategory(it.category).equals(selectedShoppingFilter, ignoreCase = true)
         }
     }
     val pendingShoppingItems = remember(filteredShoppingItems) {
@@ -2100,10 +2293,32 @@ private fun FamilyMuralSharedSubScreen(
             .filter { !it.done }
             .sortedWith(compareByDescending<com.example.data.FamilyMuralItem> { it.pinned }.thenByDescending { it.updatedAtEpochMs })
     }
+    val groupedPendingByAisle = remember(pendingShoppingItems, availableShoppingCategories) {
+        val grouped = pendingShoppingItems.groupBy { ShoppingCategoryCatalog.normalizeCategory(it.category) }
+        val orderedKeys = buildList {
+            availableShoppingCategories.forEach { cat ->
+                val matched = grouped.keys.firstOrNull { it.equals(cat, ignoreCase = true) }
+                if (matched != null && matched !in this) add(matched)
+            }
+            grouped.keys.sorted().forEach { k ->
+                if (k !in this) add(k)
+            }
+        }
+        orderedKeys.mapNotNull { key ->
+            val list = grouped[key]
+            if (list.isNullOrEmpty()) null else key to list
+        }
+    }
     val boughtShoppingItems = remember(filteredShoppingItems) {
         filteredShoppingItems
             .filter { it.done }
             .sortedByDescending { it.updatedAtEpochMs }
+    }
+    val totalPendingEstimatedBrl = remember(shoppingOnlyItems) {
+        shoppingOnlyItems.filter { !it.done }.sumOf { it.estimatedLineTotalBrl }
+    }
+    val totalCheckedEstimatedBrl = remember(shoppingOnlyItems) {
+        shoppingOnlyItems.filter { it.done }.sumOf { it.estimatedLineTotalBrl }
     }
 
     val allNotesItems = remember(allItems) {
@@ -2115,6 +2330,181 @@ private fun FamilyMuralSharedSubScreen(
                     .thenByDescending { com.example.data.MuralImportanceLevel.sortWeight(it.importanceLevel) }
                     .thenByDescending { it.updatedAtEpochMs }
             )
+    }
+
+    // Shopping & Receipt Dialogs
+    if (showCityEditorDialog) {
+        var cityDraft by remember(priceSearchCity) { mutableStateOf(priceSearchCity) }
+        var alwaysFreeDraft by remember(alwaysUseFreePriceEstimate) {
+            mutableStateOf(alwaysUseFreePriceEstimate)
+        }
+        AlertDialog(
+            onDismissRequest = { showCityEditorDialog = false },
+            title = { Text("Cidade / Bairro para Preços", fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Usamos esta região para pesquisar preços locais no Google Search e Google Shopping.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = cityDraft,
+                        onValueChange = { cityDraft = it.take(80) },
+                        label = { Text("Cidade / Bairro (opcional)") },
+                        placeholder = { Text("Ex.: Rio de Janeiro - RJ, Copacabana") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_dialog_price_search_city")
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable { alwaysFreeDraft = !alwaysFreeDraft },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Usar sempre estimativa gratuita",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Vai direto à estimativa IA sem busca web ao vivo (Free Tier). Desative se ativar faturamento.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = alwaysFreeDraft,
+                            onCheckedChange = { alwaysFreeDraft = it },
+                            modifier = Modifier.testTag("switch_always_use_free_estimate")
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdatePriceSearchCity(cityDraft.trim().ifBlank { "Rio de Janeiro - RJ" })
+                        alwaysUseFreePriceEstimate = alwaysFreeDraft
+                        onUpdateAlwaysUseFreePriceEstimate(alwaysFreeDraft)
+                        showCityEditorDialog = false
+                    },
+                    modifier = Modifier.testTag("btn_save_price_search_city")
+                ) {
+                    Text("Salvar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCityEditorDialog = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    if (showPriceHistoryDialog) {
+        PriceHistorySheetDialog(
+            entries = priceHistory,
+            onDeleteEntry = onDeletePriceHistoryEntry,
+            onDismiss = { showPriceHistoryDialog = false }
+        )
+    }
+
+    editingShopItem?.let { targetShop ->
+        EditShoppingItemDialog(
+            item = targetShop,
+            availableCategories = availableShoppingCategories,
+            onDismiss = { editingShopItem = null },
+            onSave = { updatedTitle, updatedQty, updatedCategory ->
+                onUpdateMuralItem(
+                    targetShop.id,
+                    updatedTitle,
+                    targetShop.notes,
+                    updatedCategory,
+                    updatedQty,
+                    targetShop.importanceLevel,
+                    targetShop.pinned,
+                    targetShop.dueDateBr,
+                    targetShop.dueTimeHHmm,
+                    targetShop.alarmEnabled
+                )
+                editingShopItem = null
+                localTick++
+            }
+        )
+    }
+
+    promptingPurchaseItem?.let { targetShop ->
+        val summary = PriceHistoryCatalog.findSummaryForProduct(targetShop.title, historyStatsByProduct)
+        PurchasePricePromptDialog(
+            item = targetShop,
+            historySummary = summary,
+            recentStores = recentStores,
+            onDismiss = { promptingPurchaseItem = null },
+            onConfirmWithPrice = { unitPrice, storeName ->
+                onMarkShoppingItemWithPaidPrice(targetShop.id, true, unitPrice, storeName)
+                promptingPurchaseItem = null
+                localTick++
+            },
+            onJustMarkCompleted = {
+                onToggleMuralItem(targetShop.id)
+                promptingPurchaseItem = null
+                localTick++
+            }
+        )
+    }
+
+    pendingFallbackItems?.let { fallbackItems ->
+        GroundingFallbackDialog(
+            errorMessage = pendingFallbackErrorMessage,
+            sampleQueryTitle = fallbackItems.firstOrNull()?.title ?: "supermercado",
+            cityNeighborhood = priceSearchCity,
+            initialAlwaysUseFreeEstimate = alwaysUseFreePriceEstimate,
+            onAlwaysUseFreeEstimateChanged = { alwaysFree ->
+                alwaysUseFreePriceEstimate = alwaysFree
+                onUpdateAlwaysUseFreePriceEstimate(alwaysFree)
+            },
+            onDismiss = { pendingFallbackItems = null },
+            onEstimateWithAiOffline = { rememberAlwaysFree ->
+                if (rememberAlwaysFree != alwaysUseFreePriceEstimate) {
+                    alwaysUseFreePriceEstimate = rememberAlwaysFree
+                    onUpdateAlwaysUseFreePriceEstimate(rememberAlwaysFree)
+                }
+                val itemsCopy = fallbackItems
+                pendingFallbackItems = null
+                executeQuoteItems(
+                    itemsCopy,
+                    false,
+                    if (itemsCopy.size == 1) itemsCopy.first().id else null
+                )
+            }
+        )
+    }
+
+    pendingReceiptReview?.let { extracted ->
+        ReceiptReviewDialog(
+            initialResult = extracted,
+            bankAccounts = bankAccounts,
+            onDismiss = { pendingReceiptReview = null },
+            onConfirmImport = { updatedReceipt, selectedItems, saveHist, checkList, createTx, targetAcc ->
+                onApplyFiscalReceiptImport(
+                    updatedReceipt,
+                    selectedItems,
+                    saveHist,
+                    checkList,
+                    createTx,
+                    targetAcc
+                )
+                pendingReceiptReview = null
+                localTick++
+            }
+        )
     }
 
     // Edit Note Modal
@@ -2350,8 +2740,36 @@ private fun FamilyMuralSharedSubScreen(
 
         if (activeMuralTab == 0) {
             // =========================================================================
-            // SUB-ABA 0: LISTA DE COMPRAS (Exclusivamente itens de compras, sem notas)
+            // SUB-ABA 0: LISTA DE COMPRAS (Corredores, Cotações IA, Memória e Cupom)
             // =========================================================================
+            item {
+                ShoppingSummaryAndToolbarCard(
+                    pendingItemsCount = shoppingOnlyItems.count { !it.done },
+                    checkedItemsCount = shoppingOnlyItems.count { it.done },
+                    pendingEstimatedTotalBrl = totalPendingEstimatedBrl,
+                    checkedEstimatedTotalBrl = totalCheckedEstimatedBrl,
+                    priceSearchCity = priceSearchCity,
+                    priceHistoryCount = priceHistory.size,
+                    isQuotingAll = isQuotingAll,
+                    isReadingReceipt = isReadingReceipt,
+                    accentColor = accentColor,
+                    onEditCityClick = { showCityEditorDialog = true },
+                    onQuoteAllClick = {
+                        val allPending = shoppingOnlyItems.filter { !it.done }
+                        if (allPending.isNotEmpty()) {
+                            executeQuoteItems(allPending, !alwaysUseFreePriceEstimate, null)
+                        }
+                    },
+                    onScanReceiptCamera = launchReceiptCamera,
+                    onPickReceiptGallery = {
+                        receiptGalleryLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    onOpenPriceHistory = { showPriceHistoryDialog = true }
+                )
+            }
+
             item {
                 Card(
                     modifier = Modifier
@@ -2370,7 +2788,7 @@ private fun FamilyMuralSharedSubScreen(
                             fontWeight = FontWeight.ExtraBold
                         )
 
-                        // Smooth horizontal category chips for creating an item (saving exact category)
+                        // Aisle chips + custom "Outra..." option
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2379,19 +2797,50 @@ private fun FamilyMuralSharedSubScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            shoppingCategories.forEach { cat ->
+                            availableShoppingCategories.forEach { cat ->
                                 FilterChip(
-                                    selected = newShopCategory.equals(cat, ignoreCase = true),
+                                    selected = !useCustomNewCategory && newShopCategory.equals(cat, ignoreCase = true),
                                     onClick = {
+                                        useCustomNewCategory = false
                                         newShopCategory = cat
                                         if (selectedShoppingFilter != "TODOS") {
                                             selectedShoppingFilter = cat
                                         }
                                     },
-                                    label = { Text(cat, maxLines = 1, softWrap = false) },
+                                    label = {
+                                        Text(
+                                            text = "${ShoppingCategoryCatalog.emojiFor(cat)} $cat",
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
                                     shape = organicButtonShape
                                 )
                             }
+                            FilterChip(
+                                selected = useCustomNewCategory,
+                                onClick = { useCustomNewCategory = true },
+                                label = { Text("✏️ Outra...", maxLines = 1, softWrap = false) },
+                                shape = organicButtonShape
+                            )
+                        }
+
+                        AnimatedVisibility(visible = useCustomNewCategory) {
+                            OutlinedTextField(
+                                value = customNewCategoryDraft,
+                                onValueChange = { customNewCategoryDraft = it.take(36) },
+                                label = { Text("Categoria / corredor personalizado") },
+                                placeholder = { Text("Ex.: Pet Shop, Suplementos...") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        val resolvedAddCategory = if (useCustomNewCategory) {
+                            customNewCategoryDraft.trim().ifBlank { ShoppingCategoryCatalog.OUTROS }
+                        } else {
+                            newShopCategory
                         }
 
                         // Compact Item + Quantity input row
@@ -2403,7 +2852,7 @@ private fun FamilyMuralSharedSubScreen(
                             OutlinedTextField(
                                 value = newShopTitle,
                                 onValueChange = { newShopTitle = it },
-                                label = { Text("Item ($newShopCategory)") },
+                                label = { Text("Item ($resolvedAddCategory)") },
                                 placeholder = { Text("Ex.: Leite, Fralda, Dipirona...") },
                                 singleLine = true,
                                 shape = RoundedCornerShape(14.dp),
@@ -2413,7 +2862,7 @@ private fun FamilyMuralSharedSubScreen(
                             )
                             OutlinedTextField(
                                 value = newShopQuantity,
-                                onValueChange = { newShopQuantity = it.take(12) },
+                                onValueChange = { newShopQuantity = it.take(16) },
                                 label = { Text("Qtd.") },
                                 placeholder = { Text("1 un") },
                                 singleLine = true,
@@ -2464,7 +2913,7 @@ private fun FamilyMuralSharedSubScreen(
                                     onAddMuralItem(
                                         newShopTitle.trim(),
                                         "",
-                                        newShopCategory,
+                                        resolvedAddCategory,
                                         false,
                                         false,
                                         newShopQuantity.trim().ifBlank { "1 un" },
@@ -2475,6 +2924,11 @@ private fun FamilyMuralSharedSubScreen(
                                     )
                                     newShopTitle = ""
                                     newShopQuantity = "1 un"
+                                    if (useCustomNewCategory && customNewCategoryDraft.isNotBlank()) {
+                                        newShopCategory = customNewCategoryDraft.trim()
+                                        useCustomNewCategory = false
+                                        customNewCategoryDraft = ""
+                                    }
                                     localTick++
                                 }
                             },
@@ -2487,17 +2941,17 @@ private fun FamilyMuralSharedSubScreen(
                             Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Adicionar em $newShopCategory",
+                                text = "Adicionar em $resolvedAddCategory",
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
-                                softWrap = false
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
             }
 
-            // Category Filter Row (Todos, Mercado, Farmácia, Casa, Bebê, Pet) with horizontal padding so Farmácia never clips
+            // Aisle Filter Row ("Todas" + canonical + custom categories)
             item {
                 Row(
                     modifier = Modifier
@@ -2507,19 +2961,24 @@ private fun FamilyMuralSharedSubScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    listOf("TODOS") + shoppingCategories
-                    (listOf("TODOS") + shoppingCategories).forEach { cat ->
+                    (listOf("TODOS") + availableShoppingCategories).forEach { cat ->
                         val countForCat = if (cat == "TODOS") {
                             shoppingOnlyItems.count { !it.done }
                         } else {
-                            shoppingOnlyItems.count { !it.done && it.category.equals(cat, ignoreCase = true) }
+                            shoppingOnlyItems.count {
+                                !it.done && ShoppingCategoryCatalog.normalizeCategory(it.category).equals(cat, ignoreCase = true)
+                            }
                         }
                         FilterChip(
                             selected = selectedShoppingFilter.equals(cat, ignoreCase = true),
                             onClick = { selectedShoppingFilter = cat },
                             label = {
                                 Text(
-                                    text = if (cat == "TODOS") "Todos ($countForCat)" else "$cat ($countForCat)",
+                                    text = if (cat == "TODOS") {
+                                        "Todas ($countForCat)"
+                                    } else {
+                                        "${ShoppingCategoryCatalog.emojiFor(cat)} $cat ($countForCat)"
+                                    },
                                     maxLines = 1,
                                     softWrap = false
                                 )
@@ -2530,7 +2989,7 @@ private fun FamilyMuralSharedSubScreen(
                 }
             }
 
-            // Pending Shopping Checklist
+            // Pending Shopping Checklist Grouped by Aisle Category
             item {
                 Text(
                     text = "🛒 ITENS PARA COMPRAR (${pendingShoppingItems.size})",
@@ -2556,20 +3015,63 @@ private fun FamilyMuralSharedSubScreen(
                     }
                 }
             } else {
-                items(pendingShoppingItems, key = { "shop_pend_${it.id}" }) { item ->
-                    ShoppingChecklistItemRow(
-                        item = item,
-                        accentColor = accentColor,
-                        cardRadius = cardRadius,
-                        onToggle = {
-                            onToggleMuralItem(item.id)
-                            localTick++
-                        },
-                        onDelete = {
-                            onDeleteMuralItem(item.id)
-                            localTick++
+                groupedPendingByAisle.forEach { (aisleName, aisleItems) ->
+                    item(key = "aisle_hdr_$aisleName") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "${ShoppingCategoryCatalog.emojiFor(aisleName)} $aisleName",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = accentColor
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = accentColor.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = "${aisleItems.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accentColor,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
                         }
-                    )
+                    }
+
+                    items(aisleItems, key = { "shop_pend_${it.id}" }) { item ->
+                        val summary = PriceHistoryCatalog.findSummaryForProduct(item.title, historyStatsByProduct)
+                        ShoppingItemRowEnhanced(
+                            item = item,
+                            historySummary = summary,
+                            priceSearchCity = priceSearchCity,
+                            isQuotingThisItem = quotingSingleItemId == item.id,
+                            accentColor = accentColor,
+                            cardRadius = cardRadius,
+                            onToggleCheckOrPromptPrice = {
+                                promptingPurchaseItem = item
+                            },
+                            onQuoteSingleItem = {
+                                executeQuoteItems(listOf(item), !alwaysUseFreePriceEstimate, item.id)
+                            },
+                            onEditItem = {
+                                editingShopItem = item
+                            },
+                            onPromptPaidPrice = {
+                                promptingPurchaseItem = item
+                            },
+                            onDeleteItem = {
+                                onDeleteMuralItem(item.id)
+                                localTick++
+                            }
+                        )
+                    }
                 }
             }
 
@@ -2627,15 +3129,28 @@ private fun FamilyMuralSharedSubScreen(
                             AnimatedVisibility(visible = showBoughtSection) {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     boughtShoppingItems.forEach { item ->
-                                        ShoppingChecklistItemRow(
+                                        val summary = PriceHistoryCatalog.findSummaryForProduct(item.title, historyStatsByProduct)
+                                        ShoppingItemRowEnhanced(
                                             item = item,
+                                            historySummary = summary,
+                                            priceSearchCity = priceSearchCity,
+                                            isQuotingThisItem = quotingSingleItemId == item.id,
                                             accentColor = accentColor,
                                             cardRadius = cardRadius,
-                                            onToggle = {
+                                            onToggleCheckOrPromptPrice = {
                                                 onToggleMuralItem(item.id)
                                                 localTick++
                                             },
-                                            onDelete = {
+                                            onQuoteSingleItem = {
+                                                executeQuoteItems(listOf(item), !alwaysUseFreePriceEstimate, item.id)
+                                            },
+                                            onEditItem = {
+                                                editingShopItem = item
+                                            },
+                                            onPromptPaidPrice = {
+                                                promptingPurchaseItem = item
+                                            },
+                                            onDeleteItem = {
                                                 onDeleteMuralItem(item.id)
                                                 localTick++
                                             }

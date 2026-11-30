@@ -170,7 +170,8 @@ fun ModularProfileOnboardingScreen(
     onSyncBabyIdentityToCloud: (babyName: String, babyGender: String) -> Unit = { _, _ -> },
     onSyncMemberHealthSettingsToCloud: (Map<String, Boolean>) -> Unit = {},
     onSyncGeminiApiKeyToCloud: (String) -> Unit = {},
-    onSaveBankAccount: (BankAccount) -> Unit = {}
+    onSaveBankAccount: (BankAccount) -> Unit = {},
+    onSavePriceSearchCity: (String) -> Unit = {}
 ) {
     val cardRadius = LocalOrganicCardRadius.current
     val triggerFeedback = rememberOmniFeedback()
@@ -266,6 +267,12 @@ fun ModularProfileOnboardingScreen(
     }
     var selectedPrimaryBankName by rememberSaveable { mutableStateOf("") }
     var primaryBankInitialBalanceDraft by rememberSaveable { mutableStateOf("") }
+    var priceSearchCityDraft by rememberSaveable(config.priceSearchCity, household?.priceSearchCity) {
+        mutableStateOf(
+            household?.priceSearchCity?.takeIf { it.isNotBlank() }
+                ?: config.priceSearchCity.ifBlank { "Rio de Janeiro - RJ" }
+        )
+    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -350,6 +357,10 @@ fun ModularProfileOnboardingScreen(
                 )
             }
         }
+
+        val cleanPriceCity = priceSearchCityDraft.trim().ifBlank { "Rio de Janeiro - RJ" }
+        customizationRepo.updatePriceSearchCity(cleanPriceCity)
+        onSavePriceSearchCity(cleanPriceCity)
 
         customizationRepo.completeModularOnboarding()
         onSyncMemberHealthSettingsToCloud(customizationRepo.currentMemberHealthSettingsMap())
@@ -1386,6 +1397,44 @@ fun ModularProfileOnboardingScreen(
                                                         .testTag("onboarding_primary_bank_balance_input")
                                                 )
                                             }
+                                        }
+                                    }
+                                }
+
+                                item {
+                                    Card(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(cardRadius),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(18.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = "📍 Cidade / Bairro para pesquisar preços (opcional)",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                            Text(
+                                                text = "Usado só quando você tocar em cotar preços na Lista de Compras.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            OutlinedTextField(
+                                                value = priceSearchCityDraft,
+                                                onValueChange = { priceSearchCityDraft = it.take(80) },
+                                                label = { Text("Cidade / Bairro") },
+                                                placeholder = { Text("Rio de Janeiro - RJ") },
+                                                singleLine = true,
+                                                shape = RoundedCornerShape(16.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("onboarding_price_search_city_input")
+                                            )
                                         }
                                     }
                                 }

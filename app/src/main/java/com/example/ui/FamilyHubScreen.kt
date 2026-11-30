@@ -122,14 +122,14 @@ private data class MemberColorFilterOption(
 )
 
 private val RECURRING_HOUSEHOLD_SHOPPING_ITEMS = listOf(
-    "Leite" to "Mercado",
-    "Pão" to "Mercado",
-    "Ovos" to "Mercado",
-    "Café" to "Mercado",
-    "Arroz" to "Mercado",
-    "Frutas" to "Mercado",
-    "Detergente" to "Casa",
-    "Papel Higiênico" to "Casa"
+    "Leite" to com.example.data.ShoppingCategoryCatalog.PADARIA,
+    "Pão" to com.example.data.ShoppingCategoryCatalog.PADARIA,
+    "Ovos" to com.example.data.ShoppingCategoryCatalog.MERCADO,
+    "Café" to com.example.data.ShoppingCategoryCatalog.MERCADO,
+    "Arroz" to com.example.data.ShoppingCategoryCatalog.MERCADO,
+    "Frutas" to com.example.data.ShoppingCategoryCatalog.HORTIFRUTI,
+    "Detergente" to com.example.data.ShoppingCategoryCatalog.LIMPEZA_CASA,
+    "Papel Higiênico" to com.example.data.ShoppingCategoryCatalog.LIMPEZA_CASA
 )
 
 private fun hubOrganicEnterTransition(): EnterTransition =
@@ -1219,8 +1219,8 @@ private fun HubCollapsibleShoppingListCard(
     var showInlineAdd by remember { mutableStateOf(false) }
     var itemInput by remember { mutableStateOf("") }
     var quantityInput by remember { mutableStateOf("1 un") }
-    var selectedCategory by remember { mutableStateOf("Mercado") }
-    val categories = remember { listOf("Mercado", "Farmácia", "Casa", "Bebê", "Pet") }
+    var selectedCategory by remember { mutableStateOf(com.example.data.ShoppingCategoryCatalog.MERCADO) }
+    val categories = remember { com.example.data.ShoppingCategoryCatalog.canonicalAisles }
 
     Card(
         modifier = Modifier

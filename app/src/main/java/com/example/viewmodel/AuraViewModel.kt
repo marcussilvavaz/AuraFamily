@@ -14,8 +14,14 @@ import com.example.data.FamilyMemberBadge
 import com.example.data.FinanceTransaction
 import com.example.data.Household
 import com.example.data.LoanRecord
+import com.example.data.PriceHistoryCatalog
+import com.example.data.PriceHistoryEntry
 import com.example.data.PrivacyScope
+import com.example.data.ReceiptExtractedItem
+import com.example.data.ReceiptExtractionResult
 import com.example.data.SavingsGoal
+import com.example.data.ShoppingCategoryCatalog
+import com.example.data.ShoppingPriceQuote
 import com.example.data.SubscriptionBill
 import com.example.data.SubtaskItem
 import com.example.data.TaskItem
@@ -210,6 +216,25 @@ class AuraViewModel(
                     val rootError = firestoreError ?: error
                     Log.w(TAG, "Error observing loans", rootError)
                     emit(UiState.Error(rootError.message ?: "Erro ao carregar empréstimos"))
+                }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    // 8. Price History ("Memória de Preços" da família) StateFlow
+    val priceHistoryState: StateFlow<UiState<List<PriceHistoryEntry>>> = activeHouseholdIdFlow
+        .flatMapLatest { householdId ->
+            repository.observeHouseholdPriceHistory(householdId)
+                .map<List<PriceHistoryEntry>, UiState<List<PriceHistoryEntry>>> { UiState.Success(it) }
+                .catch { error ->
+                    val firestoreError = unwrapFirestoreException(error)
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing price_history", rootError)
+                    emit(UiState.Error(rootError.message ?: "Erro ao carregar histórico de preços"))
                 }
         }
         .stateIn(
@@ -1668,6 +1693,241 @@ class AuraViewModel(
             AlarmScheduler.cancelMuralNoteAlarm(context, itemId)
             val updated = com.example.data.OmniBackupAndMigrationManager.deleteFamilyMuralItem(context, itemId)
             repository.syncHouseholdMuralItems(currentHouseholdId(), updated)
+        }
+    }
+
+    fun updatePriceSearchCity(
+        context: Context,
+        city: String,
+        showConfirmationBanner: Boolean = true
+    ) {
+        viewModelScope.launch {
+            val cleanCity = city.trim().take(80).ifBlank { "Rio de Janeiro - RJ" }
+            com.example.data.CustomizationRepository(context).updatePriceSearchCity(cleanCity)
+            val res = repository.updateHouseholdPriceSearchCity(currentHouseholdId(), cleanCity)
+            if (showConfirmationBanner) {
+                res.onSuccess {
+                    _statusBannerMessage.value = "Região de pesquisa de preços atualizada: $it"
+                }
+            }
+        }
+    }
+
+    fun applyShoppingQuotes(
+        context: Context,
+        quotesByItemId: Map<String, ShoppingPriceQuote>,
+        summaryBanner: String? = null
+    ) {
+        if (quotesByItemId.isEmpty()) return
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val currentList = com.example.data.OmniBackupAndMigrationManager.getFamilyMuralItems(context)
+            val updated = currentList.map { item ->
+                val q = quotesByItemId[item.id]
+                if (q != null && q.quotedPriceBrl > 0.0) {
+                    item.copy(
+                        quotedPriceBrl = q.quotedPriceBrl,
+                        quotedStoreName = q.storeName.take(80),
+                        quotedAtEpochMs = now,
+                        quotedUrl = q.offerUrl.take(500),
+                        updatedAtEpochMs = now,
+                        updatedBy = currentUserName()
+                    )
+                } else {
+                    item
+                }
+            }
+            com.example.data.OmniBackupAndMigrationManager.saveFamilyMuralItems(context, updated, notifyWidgets = false)
+            repository.syncHouseholdMuralItems(currentHouseholdId(), updated)
+            if (!summaryBanner.isNullOrBlank()) {
+                _statusBannerMessage.value = summaryBanner
+            }
+        }
+    }
+
+    fun markShoppingItemWithPaidPrice(
+        context: Context,
+        itemId: String,
+        markCompleted: Boolean,
+        unitPricePaidBrl: Double?,
+        storeName: String,
+        checkedBy: String = "",
+        checkedByColorHex: Long = 0L
+    ) {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val todayEpoch = DateCalendarUtils.todayEpochDay()
+            val todayBr = DateCalendarUtils.formatEpochDayPt(todayEpoch)
+            val resolverName = checkedBy.ifBlank { currentUserName() }
+            val resolverColor = if (checkedByColorHex != 0L) checkedByColorHex else currentMemberColorHex()
+            val cleanPrice = unitPricePaidBrl?.takeIf { !it.isNaN() && it > 0.0 }
+                ?.let { Math.round(it * 100.0) / 100.0 } ?: 0.0
+            val cleanStore = storeName.trim().take(80)
+
+            var targetItemTitle = ""
+            val updatedList = com.example.data.OmniBackupAndMigrationManager.updateFamilyMuralItem(
+                context = context,
+                itemId = itemId,
+                updatedBy = resolverName
+            ) { item ->
+                targetItemTitle = item.title
+                item.copy(
+                    completed = markCompleted,
+                    checkedBy = if (markCompleted) resolverName else "",
+                    checkedByColorHex = if (markCompleted) resolverColor else 0L,
+                    paidUnitPriceBrl = if (cleanPrice > 0.0) cleanPrice else item.paidUnitPriceBrl,
+                    paidStoreName = if (cleanPrice > 0.0 && cleanStore.isNotBlank()) cleanStore else item.paidStoreName,
+                    paidAtEpochMs = if (cleanPrice > 0.0) now else item.paidAtEpochMs
+                )
+            }
+            repository.syncHouseholdMuralItems(currentHouseholdId(), updatedList)
+
+            if (cleanPrice > 0.0 && targetItemTitle.isNotBlank()) {
+                val entry = PriceHistoryEntry(
+                    id = "ph_" + UUID.randomUUID().toString().take(8),
+                    householdId = currentHouseholdId(),
+                    userId = currentUserId,
+                    normalizedProduct = PriceHistoryCatalog.normalizeProductKey(targetItemTitle),
+                    productName = targetItemTitle,
+                    unitPriceBrl = cleanPrice,
+                    storeName = cleanStore.ifBlank { "Compra rápida" },
+                    dateEpochDay = todayEpoch,
+                    dateBr = todayBr,
+                    createdAtMillis = now
+                )
+                repository.savePriceHistoryEntry(currentHouseholdId(), entry)
+                _statusBannerMessage.value = "Preço salvo: $targetItemTitle por ${formatCurrencyBrl(cleanPrice)}!"
+            }
+        }
+    }
+
+    fun deletePriceHistoryEntry(entryId: String) {
+        if (entryId.isBlank()) return
+        viewModelScope.launch {
+            repository.deletePriceHistoryEntry(currentHouseholdId(), entryId).onSuccess {
+                _statusBannerMessage.value = "Registro removido do histórico de preços."
+            }
+        }
+    }
+
+    fun applyFiscalReceiptImport(
+        context: Context,
+        receipt: ReceiptExtractionResult,
+        selectedItems: List<ReceiptExtractedItem>,
+        saveToPriceHistory: Boolean,
+        checkMatchingShoppingItems: Boolean,
+        createFinanceExpense: Boolean,
+        targetAccount: BankAccount?
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val houseId = currentHouseholdId()
+            val now = System.currentTimeMillis()
+            val cleanStore = receipt.storeName.trim().ifBlank { "Mercado" }.take(80)
+            val epochDay = if (receipt.dateEpochDay > 0L) receipt.dateEpochDay else DateCalendarUtils.todayEpochDay()
+            val dateBr = DateCalendarUtils.formatEpochDayPt(epochDay)
+            var savedPricesCount = 0
+            var checkedShoppingCount = 0
+            var financeAdded = false
+
+            if (saveToPriceHistory && selectedItems.isNotEmpty()) {
+                val entries = selectedItems.mapNotNull { item ->
+                    val name = item.productName.trim()
+                    if (name.isBlank() || item.unitPriceBrl <= 0.0) return@mapNotNull null
+                    PriceHistoryEntry(
+                        id = "ph_" + UUID.randomUUID().toString().take(8),
+                        householdId = houseId,
+                        userId = currentUserId,
+                        normalizedProduct = PriceHistoryCatalog.normalizeProductKey(name),
+                        productName = name,
+                        unitPriceBrl = Math.round(item.unitPriceBrl * 100.0) / 100.0,
+                        storeName = cleanStore,
+                        dateEpochDay = epochDay,
+                        dateBr = dateBr,
+                        createdAtMillis = now
+                    )
+                }
+                if (entries.isNotEmpty()) {
+                    repository.savePriceHistoryBatch(houseId, entries).onSuccess {
+                        savedPricesCount = it.size
+                    }
+                }
+            }
+
+            if (checkMatchingShoppingItems && selectedItems.isNotEmpty()) {
+                val currentMural = com.example.data.OmniBackupAndMigrationManager.getFamilyMuralItems(context)
+                val updatedMural = currentMural.map { mural ->
+                    if (mural.isNote || mural.completed) {
+                        mural
+                    } else {
+                        val match = selectedItems.firstOrNull { rc ->
+                            PriceHistoryCatalog.doProductNamesMatch(mural.title, rc.productName)
+                        }
+                        if (match != null) {
+                            checkedShoppingCount++
+                            mural.copy(
+                                completed = true,
+                                checkedBy = currentUserName(),
+                                checkedByColorHex = currentMemberColorHex(),
+                                paidUnitPriceBrl = match.unitPriceBrl,
+                                paidStoreName = cleanStore,
+                                paidAtEpochMs = now,
+                                updatedAtEpochMs = now,
+                                updatedBy = currentUserName()
+                            )
+                        } else {
+                            mural
+                        }
+                    }
+                }
+                if (checkedShoppingCount > 0) {
+                    com.example.data.OmniBackupAndMigrationManager.saveFamilyMuralItems(context, updatedMural, notifyWidgets = false)
+                    repository.syncHouseholdMuralItems(houseId, updatedMural)
+                }
+            }
+
+            if (createFinanceExpense && receipt.totalAmountBrl > 0.0) {
+                val resolvedAccount = targetAccount
+                    ?: currentHousehold()?.bankAccounts?.firstOrNull()
+                val isCard = (resolvedAccount?.creditLimitBrl ?: 0.0) > 0.0
+                val userEmoji = (userProfileState.value as? UiState.Success)?.data?.avatarEmoji?.ifBlank { "🌿" } ?: "🌿"
+                val txRes = repository.addTransaction(
+                    householdId = houseId,
+                    title = "Compra: $cleanStore",
+                    amountOriginal = receipt.totalAmountBrl,
+                    currency = "BRL",
+                    exchangeRateToBrl = 1.0,
+                    type = "EXPENSE",
+                    budgetBucket = "NEEDS",
+                    category = "Mercado",
+                    dateEpochDay = epochDay,
+                    createdByName = currentUserName(),
+                    createdByColorHex = currentMemberColorHex(),
+                    createdByEmoji = userEmoji,
+                    privacyScope = PrivacyScope.FAMILY,
+                    responsibleMemberId = currentUserId,
+                    responsibleMemberName = currentUserName(),
+                    responsibleMemberColorHex = currentMemberColorHex(),
+                    responsibleMemberEmoji = userEmoji,
+                    accountId = resolvedAccount?.id ?: "",
+                    accountName = resolvedAccount?.name ?: "Conta Padrão",
+                    isCreditCard = isCard,
+                    installmentCount = 1,
+                    isPaid = !isCard
+                )
+                financeAdded = txRes.isSuccess
+            }
+
+            _isBusy.value = false
+            val parts = mutableListOf<String>()
+            if (savedPricesCount > 0) parts.add("$savedPricesCount preço(s) salvo(s)")
+            if (checkedShoppingCount > 0) parts.add("$checkedShoppingCount item(ns) marcado(s)")
+            if (financeAdded) parts.add("${formatCurrencyBrl(receipt.totalAmountBrl)} lançado em Finanças")
+            _statusBannerMessage.value = if (parts.isNotEmpty()) {
+                "Cupom ($cleanStore): ${parts.joinToString(" • ")}!"
+            } else {
+                "Cupom ($cleanStore) revisado."
+            }
         }
     }
 

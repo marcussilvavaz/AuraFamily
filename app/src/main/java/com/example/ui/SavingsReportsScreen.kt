@@ -836,6 +836,11 @@ private fun LoanRecordCard(
     val isReceivable = loan.type == "A_RECEBER"
     val accent = if (isReceivable) IncomeEmerald else ExpenseCoral
     val progress = loan.progressFraction
+    val instCount = loan.effectiveInstallmentCount
+    val tabularStyle = MaterialTheme.typography.labelSmall.copy(
+        fontFamily = JetBrainsMonoFontFamily,
+        fontFeatureSettings = "tnum"
+    )
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -880,35 +885,52 @@ private fun LoanRecordCard(
                         }
                     }
                     val counterpartyPart = loan.counterpartyName.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
-                    val instPart = if (loan.installmentCount > 0) {
-                        "Parcelas: ${loan.paidInstallments}/${loan.installmentCount} (${formatNonBreakingBrl(loan.estimatedInstallmentBrl, hideValues)}/mês)"
+                    val instLine = if (instCount > 0) {
+                        "${loan.paidInstallments}/$instCount parcelas • ${formatNonBreakingBrl(loan.rawInstallmentAmountBrl, hideValues)}/mês"
                     } else {
-                        "Pagamento único / avulso"
+                        "Valor livre / avulso"
                     }
                     Text(
-                        text = "Vence dia ${loan.dueDayOfMonth}$counterpartyPart • $instPart",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = instLine,
+                        style = tabularStyle,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = if (loan.privacyScope == PrivacyScope.PERSONAL) "🔒 Individual" else "👨‍👩‍👧‍👦 Familiar",
+                        text = "Vence dia ${loan.dueDayOfMonth}$counterpartyPart • ${if (loan.privacyScope == PrivacyScope.PERSONAL) "🔒 Individual" else "👨‍👩‍👧‍👦 Familiar"}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (loan.effectiveRequestedAmountBrl > 0.009) {
+                        val interestSuffix = if (loan.totalInterestCostBrl > 0.009) {
+                            " • Juros totais: ${formatNonBreakingBrl(loan.totalInterestCostBrl, hideValues)}"
+                        } else ""
+                        Text(
+                            text = "Solicitado: ${formatNonBreakingBrl(loan.effectiveRequestedAmountBrl, hideValues)}$interestSuffix",
+                            style = tabularStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = "Restante: ${formatNonBreakingBrl(loan.remainingAmountBrl, hideValues)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontFamily = JetBrainsMonoFontFamily,
+                        text = if (isReceivable) "A receber:" else "Restante:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = formatNonBreakingBrl(loan.remainingAmountBrl, hideValues),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontFeatureSettings = "tnum"
+                        ),
                         fontWeight = FontWeight.ExtraBold,
                         color = if (loan.isSettled) IncomeEmerald else accent
                     )
                     Text(
                         text = "Pago: ${formatNonBreakingBrl(loan.paidAmountBrl, hideValues)} / ${formatNonBreakingBrl(loan.effectiveTotalBrl, hideValues)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = JetBrainsMonoFontFamily,
+                        style = tabularStyle,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -979,22 +1001,38 @@ private fun LoanEditorDialog(
     var type by remember(initialLoan, defaultType) { mutableStateOf(initialLoan?.type ?: defaultType) }
     var title by remember(initialLoan) { mutableStateOf(initialLoan?.title ?: "") }
     var counterparty by remember(initialLoan) { mutableStateOf(initialLoan?.counterpartyName ?: "") }
-    var principalText by remember(initialLoan) {
+    var calculationMode by remember(initialLoan) {
         mutableStateOf(
-            if (initialLoan != null && initialLoan.principalAmountBrl > 0.0) {
-                String.format(Locale.US, "%.2f", initialLoan.principalAmountBrl).replace('.', ',')
-            } else ""
-        )
-    }
-    var totalFinalText by remember(initialLoan) {
-        mutableStateOf(
-            if (initialLoan != null && initialLoan.effectiveTotalBrl > 0.0) {
-                String.format(Locale.US, "%.2f", initialLoan.effectiveTotalBrl).replace('.', ',')
-            } else ""
+            if (initialLoan != null && initialLoan.effectiveInstallmentCount == 0) "AVULSO" else "PARCELADO"
         )
     }
     var installmentsText by remember(initialLoan) {
-        mutableStateOf((initialLoan?.installmentCount ?: 12).toString())
+        val count = initialLoan?.effectiveInstallmentCount?.takeIf { it > 0 } ?: 12
+        mutableStateOf(count.toString())
+    }
+    var installmentAmountText by remember(initialLoan) {
+        val rawInst = initialLoan?.rawInstallmentAmountBrl ?: 0.0
+        mutableStateOf(
+            if (rawInst > 0.009) {
+                String.format(Locale.US, "%.2f", rawInst).replace('.', ',')
+            } else ""
+        )
+    }
+    var requestedAmountText by remember(initialLoan) {
+        val reqAmt = initialLoan?.effectiveRequestedAmountBrl ?: 0.0
+        mutableStateOf(
+            if (reqAmt > 0.009) {
+                String.format(Locale.US, "%.2f", reqAmt).replace('.', ',')
+            } else ""
+        )
+    }
+    var freeTotalText by remember(initialLoan) {
+        val total = initialLoan?.effectiveTotalBrl ?: 0.0
+        mutableStateOf(
+            if (total > 0.009) {
+                String.format(Locale.US, "%.2f", total).replace('.', ',')
+            } else ""
+        )
     }
     var paidAmountText by remember(initialLoan) {
         mutableStateOf(
@@ -1017,6 +1055,18 @@ private fun LoanEditorDialog(
     var defaultAccountId by remember(initialLoan, bankAccounts) {
         mutableStateOf(initialLoan?.defaultAccountId?.ifBlank { firstAcc?.id.orEmpty() } ?: firstAcc?.id.orEmpty())
     }
+
+    val instCountParsed = (installmentsText.toIntOrNull() ?: 0).coerceIn(0, 600)
+    val instAmountParsed = (parseSignedBrlInput(installmentAmountText) ?: 0.0).coerceAtLeast(0.0)
+    val requestedParsed = (parseSignedBrlInput(requestedAmountText) ?: 0.0).coerceAtLeast(0.0)
+    val freeTotalParsed = (parseSignedBrlInput(freeTotalText) ?: 0.0).coerceAtLeast(0.0)
+
+    val calculatedTotalParcelado = Math.round(instCountParsed * instAmountParsed * 100.0) / 100.0
+    val interestDiffParcelado = if (requestedParsed > 0.009 && calculatedTotalParcelado > requestedParsed + 0.009) {
+        Math.round((calculatedTotalParcelado - requestedParsed) * 100.0) / 100.0
+    } else 0.0
+
+    val resolvedTotalFinal = if (calculationMode == "PARCELADO") calculatedTotalParcelado else freeTotalParsed
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1078,44 +1128,132 @@ private fun LoanEditorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SignedCurrencyAmountField(
-                        value = principalText,
-                        onValueChange = {
-                            principalText = it
-                            if (totalFinalText.isBlank()) totalFinalText = it
-                        },
-                        label = "Valor Principal (R$)",
-                        allowNegative = false,
-                        modifier = Modifier.weight(1f)
+                Text(
+                    text = "Modelo de Cálculo",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = calculationMode == "PARCELADO",
+                        onClick = { calculationMode = "PARCELADO" },
+                        label = { Text("Parcelado", fontWeight = FontWeight.Bold) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("loan_mode_parcelado")
                     )
-                    SignedCurrencyAmountField(
-                        value = totalFinalText,
-                        onValueChange = { totalFinalText = it },
-                        label = "Total Final c/ Juros (R$)",
-                        allowNegative = false,
-                        modifier = Modifier.weight(1f)
+                    FilterChip(
+                        selected = calculationMode == "AVULSO",
+                        onClick = { calculationMode = "AVULSO" },
+                        label = { Text("Valor Livre / Avulso", fontWeight = FontWeight.Bold) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("loan_mode_avulso")
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = installmentsText,
-                        onValueChange = { installmentsText = it.filter { ch -> ch.isDigit() }.take(3) },
-                        label = { Text("Nº Parcelas (0=Avulso)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f)
+                if (calculationMode == "PARCELADO") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = installmentsText,
+                            onValueChange = { installmentsText = it.filter { ch -> ch.isDigit() }.take(3) },
+                            label = { Text("Número de parcelas *") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("loan_installment_count_input")
+                        )
+                        SignedCurrencyAmountField(
+                            value = installmentAmountText,
+                            onValueChange = { installmentAmountText = it },
+                            label = "Valor da parcela (R$) *",
+                            allowNegative = false,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("loan_installment_amount_input")
+                        )
+                    }
+
+                    SignedCurrencyAmountField(
+                        value = requestedAmountText,
+                        onValueChange = { requestedAmountText = it },
+                        label = if (type == "A_RECEBER") {
+                            "Valor solicitado / emprestado (R$) (Opcional)"
+                        } else {
+                            "Valor solicitado / recebido (R$) (Opcional)"
+                        },
+                        allowNegative = false,
+                        supportingText = "Opcional — preencha se quiser visualizar o total de juros.",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("loan_requested_amount_input")
                     )
-                    OutlinedTextField(
-                        value = dueDayText,
-                        onValueChange = { dueDayText = it.filter { ch -> ch.isDigit() }.take(2) },
-                        label = { Text("Dia Vencimento (1-31)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f)
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                                RoundedCornerShape(12.dp)
+                            )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            val totalPrefix = if (type == "A_RECEBER") "Total a receber" else "Total a pagar"
+                            Text(
+                                text = "$totalPrefix: ${formatNonBreakingBrl(calculatedTotalParcelado)} (${instCountParsed} × ${formatNonBreakingBrl(instAmountParsed)})",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.testTag("loan_live_total_summary")
+                            )
+                            if (interestDiffParcelado > 0.009) {
+                                Text(
+                                    text = "Juros / acréscimo total: ${formatNonBreakingBrl(interestDiffParcelado)}",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    fontWeight = FontWeight.Bold,
+                                    color = ExpenseCoral,
+                                    modifier = Modifier.testTag("loan_live_interest_summary")
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    SignedCurrencyAmountField(
+                        value = freeTotalText,
+                        onValueChange = { freeTotalText = it },
+                        label = "Valor total (R$) *",
+                        allowNegative = false,
+                        supportingText = "Sem parcelas fixas — permite devoluções ou amortizações parciais livres.",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("loan_free_total_input")
                     )
                 }
+
+                OutlinedTextField(
+                    value = dueDayText,
+                    onValueChange = { dueDayText = it.filter { ch -> ch.isDigit() }.take(2) },
+                    label = { Text("Dia Vencimento (1-31)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 SignedCurrencyAmountField(
                     value = paidAmountText,
@@ -1180,13 +1318,30 @@ private fun LoanEditorDialog(
             }
         },
         confirmButton = {
-            val principal = (parseSignedBrlInput(principalText) ?: 0.0).coerceAtLeast(0.0)
-            val totalFinal = (parseSignedBrlInput(totalFinalText) ?: principal).coerceAtLeast(principal)
-            val canSave = title.isNotBlank() && totalFinal > 0.0
+            val canSave = if (calculationMode == "PARCELADO") {
+                title.isNotBlank() && instCountParsed > 0 && instAmountParsed > 0.0 && calculatedTotalParcelado > 0.0
+            } else {
+                title.isNotBlank() && freeTotalParsed > 0.0
+            }
             Button(
                 onClick = {
-                    val paidBrl = (parseSignedBrlInput(paidAmountText) ?: 0.0).coerceIn(0.0, totalFinal)
-                    val instCount = (installmentsText.toIntOrNull() ?: 1).coerceIn(0, 360)
+                    val finalInstCount = if (calculationMode == "PARCELADO") instCountParsed else 0
+                    val finalInstAmount = if (calculationMode == "PARCELADO") {
+                        Math.round(instAmountParsed * 100.0) / 100.0
+                    } else 0.0
+                    val finalRequested = if (calculationMode == "PARCELADO") requestedParsed else 0.0
+                    val finalTotal = resolvedTotalFinal
+                    val paidBrl = (parseSignedBrlInput(paidAmountText) ?: 0.0).coerceIn(0.0, finalTotal)
+                    val computedPaidInstallments = when {
+                        finalInstCount == 0 -> 0
+                        initialLoan != null &&
+                            kotlin.math.abs(paidBrl - initialLoan.paidAmountBrl) < 0.01 &&
+                            initialLoan.effectiveInstallmentCount == finalInstCount ->
+                            initialLoan.paidInstallments.coerceIn(0, finalInstCount)
+                        finalInstAmount > 0.0 ->
+                            kotlin.math.floor((paidBrl + 0.01) / finalInstAmount).toInt().coerceIn(0, finalInstCount)
+                        else -> (initialLoan?.paidInstallments ?: 0).coerceIn(0, finalInstCount)
+                    }
                     val dueDay = (dueDayText.toIntOrNull() ?: 10).coerceIn(1, 31)
                     val selectedAcc = bankAccounts.firstOrNull { it.id == defaultAccountId }
                     onSave(
@@ -1196,10 +1351,13 @@ private fun LoanEditorDialog(
                             title = title.trim(),
                             counterpartyName = counterparty.trim(),
                             type = type,
-                            principalAmountBrl = if (principal > 0.0) principal else totalFinal,
-                            totalFinalAmountBrl = totalFinal,
-                            installmentCount = instCount,
-                            paidInstallments = initialLoan?.paidInstallments ?: 0,
+                            principalAmountBrl = finalRequested,
+                            requestedAmountBrl = finalRequested,
+                            totalFinalAmountBrl = finalTotal,
+                            installmentCount = finalInstCount,
+                            totalInstallments = finalInstCount,
+                            installmentAmountBrl = finalInstAmount,
+                            paidInstallments = computedPaidInstallments,
                             paidAmountBrl = paidBrl,
                             dueDayOfMonth = dueDay,
                             defaultAccountId = selectedAcc?.id.orEmpty(),
@@ -1212,7 +1370,8 @@ private fun LoanEditorDialog(
                         )
                     )
                 },
-                enabled = canSave
+                enabled = canSave,
+                modifier = Modifier.testTag("loan_save_button")
             ) {
                 Text("Salvar Empréstimo")
             }

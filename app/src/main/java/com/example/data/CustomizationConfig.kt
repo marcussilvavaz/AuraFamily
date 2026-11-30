@@ -288,6 +288,8 @@ data class AppCustomizationConfig(
     val bloodPressureReminderTime: String = "21:30 (Antes de dormir)",
     val chronicPainFatigueEnabled: Boolean = false,
     val geminiApiKey: String = "",
+    val priceSearchCity: String = "Rio de Janeiro - RJ",
+    val alwaysUseFreePriceEstimate: Boolean = false,
     val hourlyMoodEnabled: Boolean = true,
     val threeShiftQuotesEnabled: Boolean = true,
     val aiSupportLetterEnabled: Boolean = true,
@@ -955,6 +957,9 @@ class CustomizationRepository(context: Context) {
                 ?: "21:30 (Antes de dormir)",
             chronicPainFatigueEnabled = readMemberBool(KEY_PAIN_FATIGUE_ENABLED, false),
             geminiApiKey = (prefs.getString(KEY_GEMINI_API_KEY, "") ?: "").trim(),
+            priceSearchCity = (prefs.getString(KEY_PRICE_SEARCH_CITY, "Rio de Janeiro - RJ") ?: "Rio de Janeiro - RJ")
+                .trim().ifBlank { "Rio de Janeiro - RJ" },
+            alwaysUseFreePriceEstimate = prefs.getBoolean(KEY_SHOPPING_ALWAYS_USE_FREE_ESTIMATE, false),
             hourlyMoodEnabled = prefs.getBoolean(KEY_HOURLY_MOOD_ENABLED, true),
             threeShiftQuotesEnabled = readMemberBool(KEY_THREE_SHIFT_QUOTES_ENABLED, true),
             aiSupportLetterEnabled = prefs.getBoolean(KEY_AI_SUPPORT_LETTER_ENABLED, true),
@@ -1092,6 +1097,8 @@ class CustomizationRepository(context: Context) {
             .putString(KEY_BP_REMINDER_TIME, updated.bloodPressureReminderTime)
             .putBoolean(KEY_PAIN_FATIGUE_ENABLED, updated.chronicPainFatigueEnabled)
             .putString(KEY_GEMINI_API_KEY, updated.geminiApiKey.trim())
+            .putString(KEY_PRICE_SEARCH_CITY, updated.priceSearchCity.trim().ifBlank { "Rio de Janeiro - RJ" })
+            .putBoolean(KEY_SHOPPING_ALWAYS_USE_FREE_ESTIMATE, updated.alwaysUseFreePriceEstimate)
             .putBoolean(KEY_HOURLY_MOOD_ENABLED, updated.hourlyMoodEnabled)
             .putBoolean(KEY_THREE_SHIFT_QUOTES_ENABLED, updated.threeShiftQuotesEnabled)
             .putBoolean(KEY_AI_SUPPORT_LETTER_ENABLED, updated.aiSupportLetterEnabled)
@@ -1769,6 +1776,19 @@ class CustomizationRepository(context: Context) {
         saveAndEmit(current.copy(chronicPainFatigueEnabled = enabled))
     }
 
+    fun updatePriceSearchCity(city: String) {
+        val current = _configFlow.value
+        val clean = city.trim().take(80).ifBlank { "Rio de Janeiro - RJ" }
+        if (current.priceSearchCity == clean) return
+        saveAndEmit(current.copy(priceSearchCity = clean))
+    }
+
+    fun updateAlwaysUseFreePriceEstimate(alwaysFree: Boolean) {
+        val current = _configFlow.value
+        if (current.alwaysUseFreePriceEstimate == alwaysFree) return
+        saveAndEmit(current.copy(alwaysUseFreePriceEstimate = alwaysFree))
+    }
+
     fun updateDiaryAndSupportModules(
         hourlyMoodEnabled: Boolean = _configFlow.value.hourlyMoodEnabled,
         threeShiftQuotesEnabled: Boolean = _configFlow.value.threeShiftQuotesEnabled,
@@ -2231,6 +2251,8 @@ class CustomizationRepository(context: Context) {
         private const val KEY_BABY_NAME = "pregnancy_baby_name"
         private const val KEY_BABY_GENDER = "pregnancy_baby_gender"
         private const val KEY_GEMINI_API_KEY = "family_gemini_api_key"
+        private const val KEY_PRICE_SEARCH_CITY = "price_search_city"
+        private const val KEY_SHOPPING_ALWAYS_USE_FREE_ESTIMATE = "shopping_always_use_free_estimate"
         private const val KEY_WATER_GOAL_ENABLED = "water_goal_enabled"
 
         fun normalizeBabyGender(raw: String): String {

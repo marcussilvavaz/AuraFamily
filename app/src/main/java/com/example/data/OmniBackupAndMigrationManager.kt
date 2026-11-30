@@ -2,12 +2,14 @@ package com.example.data
 
 import android.content.Context
 import android.net.Uri
+import androidx.annotation.Keep
 import com.example.BuildConfig
 import com.example.R
 import com.example.widget.OmniHomeWidgetProvider
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.IgnoreExtraProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -48,11 +50,13 @@ object MuralImportanceLevel {
     }
 }
 
+@Keep
+@IgnoreExtraProperties
 data class FamilyMuralItem(
     val id: String = "mural_" + UUID.randomUUID().toString().take(8),
     val title: String = "",
     val notes: String = "",
-    val category: String = "Mercado", // "Mercado", "Farmácia", "Casa", "Bebê", "Pet", "Mural"
+    val category: String = ShoppingCategoryCatalog.MERCADO,
     val quantity: String = "1 un",
     val importanceLevel: String = MuralImportanceLevel.NORMAL, // "NORMAL", "IMPORTANTE", "MUITO_IMPORTANTE"
     val dueDateBr: String = "", // DD/MM/AAAA opcional para Recados
@@ -65,12 +69,33 @@ data class FamilyMuralItem(
     val completed: Boolean = false,
     val pinned: Boolean = false,
     val isNote: Boolean = false,
+    val quotedPriceBrl: Double = 0.0,
+    val quotedStoreName: String = "",
+    val quotedAtEpochMs: Long = 0L,
+    val quotedUrl: String = "",
+    val paidUnitPriceBrl: Double = 0.0,
+    val paidStoreName: String = "",
+    val paidAtEpochMs: Long = 0L,
     val createdAtEpochMs: Long = System.currentTimeMillis(),
     val updatedAtEpochMs: Long = System.currentTimeMillis(),
     val updatedBy: String = ""
 ) {
     val done: Boolean
         get() = completed
+
+    val effectiveReferenceUnitPriceBrl: Double
+        get() = when {
+            paidUnitPriceBrl > 0.0 -> paidUnitPriceBrl
+            quotedPriceBrl > 0.0 -> quotedPriceBrl
+            else -> 0.0
+        }
+
+    val estimatedLineTotalBrl: Double
+        get() {
+            val unit = effectiveReferenceUnitPriceBrl
+            if (unit <= 0.0) return 0.0
+            return Math.round(unit * ShoppingCategoryCatalog.estimatedQuantityMultiplier(quantity) * 100.0) / 100.0
+        }
 }
 
 data class OmniMigrationResult(
@@ -174,8 +199,7 @@ object OmniBackupAndMigrationManager {
                                 notes = obj.optString("notes", ""),
                                 category = when {
                                     isNoteFlag -> "Recados"
-                                    rawCat.isBlank() || rawCat.equals("Compras", ignoreCase = true) -> "Mercado"
-                                    else -> rawCat
+                                    else -> ShoppingCategoryCatalog.normalizeCategory(rawCat)
                                 },
                                 quantity = obj.optString("quantity", "1 un").ifBlank { "1 un" },
                                 importanceLevel = obj.optString("importanceLevel", MuralImportanceLevel.NORMAL)
@@ -190,6 +214,13 @@ object OmniBackupAndMigrationManager {
                                 completed = obj.optBoolean("completed", false),
                                 pinned = obj.optBoolean("pinned", false),
                                 isNote = isNoteFlag,
+                                quotedPriceBrl = obj.optDouble("quotedPriceBrl", 0.0).takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0,
+                                quotedStoreName = obj.optString("quotedStoreName", ""),
+                                quotedAtEpochMs = obj.optLong("quotedAtEpochMs", 0L),
+                                quotedUrl = obj.optString("quotedUrl", ""),
+                                paidUnitPriceBrl = obj.optDouble("paidUnitPriceBrl", 0.0).takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0,
+                                paidStoreName = obj.optString("paidStoreName", ""),
+                                paidAtEpochMs = obj.optLong("paidAtEpochMs", 0L),
                                 createdAtEpochMs = createdMs,
                                 updatedAtEpochMs = obj.optLong("updatedAtEpochMs", createdMs),
                                 updatedBy = obj.optString("updatedBy", obj.optString("addedBy", "Família"))
@@ -237,6 +268,13 @@ object OmniBackupAndMigrationManager {
                     put("completed", item.completed)
                     put("pinned", item.pinned)
                     put("isNote", item.isNote)
+                    put("quotedPriceBrl", item.quotedPriceBrl)
+                    put("quotedStoreName", item.quotedStoreName)
+                    put("quotedAtEpochMs", item.quotedAtEpochMs)
+                    put("quotedUrl", item.quotedUrl)
+                    put("paidUnitPriceBrl", item.paidUnitPriceBrl)
+                    put("paidStoreName", item.paidStoreName)
+                    put("paidAtEpochMs", item.paidAtEpochMs)
                     put("createdAtEpochMs", item.createdAtEpochMs)
                     put("updatedAtEpochMs", item.updatedAtEpochMs)
                     put("updatedBy", item.updatedBy)
@@ -275,8 +313,7 @@ object OmniBackupAndMigrationManager {
         val now = System.currentTimeMillis()
         val resolvedCategory = when {
             isNote -> "Recados"
-            category.isBlank() || category.equals("Compras", ignoreCase = true) -> "Mercado"
-            else -> category.trim()
+            else -> ShoppingCategoryCatalog.normalizeCategory(category)
         }
         val current = getFamilyMuralItems(context).toMutableList()
         val newItem = FamilyMuralItem(
@@ -950,9 +987,15 @@ object OmniBackupAndMigrationManager {
                     put("title", loan.title)
                     put("counterpartyName", loan.counterpartyName)
                     put("type", loan.type)
-                    put("principalAmountBrl", loan.principalAmountBrl)
+                    put("principalAmountBrl", loan.effectiveRequestedAmountBrl)
+                    put("requestedAmountBrl", loan.effectiveRequestedAmountBrl)
+                    put("requestedAmount", loan.effectiveRequestedAmountBrl)
                     put("totalFinalAmountBrl", loan.effectiveTotalBrl)
-                    put("installmentCount", loan.installmentCount)
+                    put("totalAmount", loan.effectiveTotalBrl)
+                    put("installmentCount", loan.effectiveInstallmentCount)
+                    put("totalInstallments", loan.effectiveInstallmentCount)
+                    put("installmentAmountBrl", loan.installmentAmountBrl.coerceAtLeast(0.0))
+                    put("installmentAmount", loan.installmentAmountBrl.coerceAtLeast(0.0))
                     put("paidInstallments", loan.paidInstallments)
                     put("paidAmountBrl", loan.paidAmountBrl)
                     put("dueDayOfMonth", loan.dueDayOfMonth)
@@ -1075,14 +1118,56 @@ object OmniBackupAndMigrationManager {
                 JSONObject().apply {
                     put("id", item.id)
                     put("title", item.title)
+                    put("notes", item.notes)
                     put("category", item.category)
+                    put("quantity", item.quantity)
+                    put("importanceLevel", item.importanceLevel)
+                    put("dueDateBr", item.dueDateBr)
+                    put("dueTimeHHmm", item.dueTimeHHmm)
+                    put("alarmEnabled", item.alarmEnabled)
                     put("addedBy", item.addedBy)
+                    put("addedByColorHex", item.addedByColorHex)
+                    put("checkedBy", item.checkedBy)
+                    put("checkedByColorHex", item.checkedByColorHex)
                     put("completed", item.completed)
+                    put("pinned", item.pinned)
+                    put("isNote", item.isNote)
+                    put("quotedPriceBrl", item.quotedPriceBrl)
+                    put("quotedStoreName", item.quotedStoreName)
+                    put("quotedAtEpochMs", item.quotedAtEpochMs)
+                    put("quotedUrl", item.quotedUrl)
+                    put("paidUnitPriceBrl", item.paidUnitPriceBrl)
+                    put("paidStoreName", item.paidStoreName)
+                    put("paidAtEpochMs", item.paidAtEpochMs)
                     put("createdAtEpochMs", item.createdAtEpochMs)
+                    put("updatedAtEpochMs", item.updatedAtEpochMs)
+                    put("updatedBy", item.updatedBy)
                 }
             )
         }
         root.put("familyMuralItems", muralArr)
+
+        // Price History Memory
+        val priceHistoryArr = JSONArray()
+        runCatching {
+            LocalOfflineStore(context).priceHistoryFlow.value.forEach { ph ->
+                priceHistoryArr.put(
+                    JSONObject().apply {
+                        put("id", ph.id)
+                        put("householdId", ph.householdId)
+                        put("userId", ph.userId)
+                        put("normalizedProduct", ph.normalizedProduct)
+                        put("productName", ph.productName)
+                        put("unitPriceBrl", ph.unitPriceBrl)
+                        put("storeName", ph.storeName)
+                        put("dateEpochDay", ph.dateEpochDay)
+                        put("dateBr", ph.dateBr)
+                        put("createdAtMillis", ph.createdAtMillis)
+                    }
+                )
+            }
+        }
+        root.put("priceHistory", priceHistoryArr)
 
         return root.toString(2)
     }
@@ -1267,14 +1352,36 @@ object OmniBackupAndMigrationManager {
                     val title = obj.optString("title", "").trim()
                     if (title.isNotEmpty() && title.lowercase() !in existingTitles) {
                         existingTitles.add(title.lowercase())
+                        val rawCat = obj.optString("category", ShoppingCategoryCatalog.MERCADO)
+                        val isNoteFlag = obj.optBoolean("isNote", false) || rawCat.equals("Recados", ignoreCase = true)
                         currentMural.add(
                             FamilyMuralItem(
                                 id = obj.optString("id", "mural_" + UUID.randomUUID().toString().take(8)),
                                 title = title,
-                                category = obj.optString("category", "Compras"),
+                                notes = obj.optString("notes", ""),
+                                category = if (isNoteFlag) "Recados" else ShoppingCategoryCatalog.normalizeCategory(rawCat),
+                                quantity = obj.optString("quantity", "1 un").ifBlank { "1 un" },
+                                importanceLevel = obj.optString("importanceLevel", MuralImportanceLevel.NORMAL),
+                                dueDateBr = obj.optString("dueDateBr", ""),
+                                dueTimeHHmm = obj.optString("dueTimeHHmm", ""),
+                                alarmEnabled = obj.optBoolean("alarmEnabled", false),
                                 addedBy = obj.optString("addedBy", "Família"),
+                                addedByColorHex = obj.optLong("addedByColorHex", 0xFF0E7C5B),
+                                checkedBy = obj.optString("checkedBy", ""),
+                                checkedByColorHex = obj.optLong("checkedByColorHex", 0L),
                                 completed = obj.optBoolean("completed", false),
-                                createdAtEpochMs = obj.optLong("createdAtEpochMs", System.currentTimeMillis())
+                                pinned = obj.optBoolean("pinned", false),
+                                isNote = isNoteFlag,
+                                quotedPriceBrl = obj.optDouble("quotedPriceBrl", 0.0).takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0,
+                                quotedStoreName = obj.optString("quotedStoreName", ""),
+                                quotedAtEpochMs = obj.optLong("quotedAtEpochMs", 0L),
+                                quotedUrl = obj.optString("quotedUrl", ""),
+                                paidUnitPriceBrl = obj.optDouble("paidUnitPriceBrl", 0.0).takeIf { !it.isNaN() && it >= 0.0 } ?: 0.0,
+                                paidStoreName = obj.optString("paidStoreName", ""),
+                                paidAtEpochMs = obj.optLong("paidAtEpochMs", 0L),
+                                createdAtEpochMs = obj.optLong("createdAtEpochMs", System.currentTimeMillis()),
+                                updatedAtEpochMs = obj.optLong("updatedAtEpochMs", System.currentTimeMillis()),
+                                updatedBy = obj.optString("updatedBy", obj.optString("addedBy", "Família"))
                             )
                         )
                         muralMerged++
@@ -1282,6 +1389,47 @@ object OmniBackupAndMigrationManager {
                 }
                 if (muralMerged > 0) {
                     saveFamilyMuralItems(appContext, currentMural, notifyWidgets = true)
+                    repository.syncHouseholdMuralItems(activeHouseholdId, currentMural)
+                }
+            }
+
+            // 6b. Price History
+            root.optJSONArray("priceHistory")?.let { arr ->
+                val localStore = LocalOfflineStore(appContext)
+                val existingSigs = localStore.priceHistoryFlow.value
+                    .map { "${it.normalizedProduct}_${it.storeName.trim().lowercase()}_${it.dateEpochDay}_${kotlin.math.round(it.unitPriceBrl * 100)}" }
+                    .toMutableSet()
+                val importedEntries = mutableListOf<PriceHistoryEntry>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val prodName = obj.optString("productName", "").trim()
+                    val unitPrice = obj.optDouble("unitPriceBrl", 0.0)
+                    if (prodName.isBlank() || unitPrice.isNaN() || unitPrice <= 0.0) continue
+                    val norm = obj.optString("normalizedProduct", "").ifBlank { PriceHistoryCatalog.normalizeProductKey(prodName) }
+                    val store = obj.optString("storeName", "").trim()
+                    val epochDay = obj.optLong("dateEpochDay", DateCalendarUtils.todayEpochDay())
+                    val sig = "${norm}_${store.lowercase()}_${epochDay}_${kotlin.math.round(unitPrice * 100)}"
+                    if (sig !in existingSigs) {
+                        existingSigs.add(sig)
+                        importedEntries.add(
+                            PriceHistoryEntry(
+                                id = obj.optString("id", "ph_" + UUID.randomUUID().toString().take(8)),
+                                householdId = activeHouseholdId,
+                                userId = obj.optString("userId", ""),
+                                normalizedProduct = norm,
+                                productName = prodName,
+                                unitPriceBrl = Math.round(unitPrice * 100.0) / 100.0,
+                                storeName = store,
+                                dateEpochDay = epochDay,
+                                dateBr = obj.optString("dateBr", "").ifBlank { DateCalendarUtils.formatEpochDayPt(epochDay) },
+                                createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis())
+                            )
+                        )
+                    }
+                }
+                if (importedEntries.isNotEmpty()) {
+                    repository.savePriceHistoryBatch(activeHouseholdId, importedEntries)
+                    muralMerged += importedEntries.size
                 }
             }
 
@@ -1314,15 +1462,28 @@ object OmniBackupAndMigrationManager {
                                 }
                             }
                         }
+                        val instCount = obj.optInt("installmentCount", obj.optInt("totalInstallments", 1)).coerceAtLeast(0)
+                        val instAmt = obj.optDouble("installmentAmountBrl", obj.optDouble("installmentAmount", 0.0)).coerceAtLeast(0.0)
+                        val reqAmt = obj.optDouble("requestedAmountBrl", obj.optDouble("requestedAmount", 0.0)).coerceAtLeast(0.0)
+                        val principalAmt = obj.optDouble("principalAmountBrl", reqAmt).coerceAtLeast(0.0)
+                        val rawTotal = obj.optDouble("totalFinalAmountBrl", obj.optDouble("totalAmount", 0.0)).coerceAtLeast(0.0)
+                        val resolvedTotal = when {
+                            rawTotal > 0.0 -> rawTotal
+                            instCount > 0 && instAmt > 0.0 -> Math.round(instCount * instAmt * 100.0) / 100.0
+                            else -> principalAmt
+                        }
                         val loan = LoanRecord(
                             id = obj.optString("id", "loan_" + UUID.randomUUID().toString().take(8)),
                             householdId = activeHouseholdId,
                             title = title,
                             counterpartyName = obj.optString("counterpartyName", ""),
                             type = type,
-                            principalAmountBrl = obj.optDouble("principalAmountBrl", 0.0),
-                            totalFinalAmountBrl = obj.optDouble("totalFinalAmountBrl", obj.optDouble("principalAmountBrl", 0.0)),
-                            installmentCount = obj.optInt("installmentCount", 1),
+                            principalAmountBrl = principalAmt,
+                            requestedAmountBrl = reqAmt,
+                            totalFinalAmountBrl = resolvedTotal,
+                            installmentCount = instCount,
+                            totalInstallments = instCount,
+                            installmentAmountBrl = instAmt,
                             paidInstallments = obj.optInt("paidInstallments", 0),
                             paidAmountBrl = obj.optDouble("paidAmountBrl", 0.0),
                             dueDayOfMonth = obj.optInt("dueDayOfMonth", 10),

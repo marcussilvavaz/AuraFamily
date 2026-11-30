@@ -244,6 +244,7 @@ fun MainFeatureScreen(
     val subscriptionsState by viewModel.subscriptionsState.collectAsStateWithLifecycle()
     val savingsGoalsState by viewModel.savingsGoalsState.collectAsStateWithLifecycle()
     val loansState by viewModel.loansState.collectAsStateWithLifecycle()
+    val priceHistoryState by viewModel.priceHistoryState.collectAsStateWithLifecycle()
 
     val userProfile = (userProfileState as? UiState.Success)?.data
     val loadedHousehold = (householdState as? UiState.Success)?.data
@@ -310,7 +311,8 @@ fun MainFeatureScreen(
         loadedHousehold?.pregnancyComparisonMode,
         loadedHousehold?.babyName,
         loadedHousehold?.babyGender,
-        loadedHousehold?.geminiApiKey
+        loadedHousehold?.geminiApiKey,
+        loadedHousehold?.priceSearchCity
     ) {
         customizationRepo.syncSharedPregnancyDetailsFromCloud(
             dppDate = loadedHousehold?.pregnancyDppDate.orEmpty(),
@@ -321,6 +323,10 @@ fun MainFeatureScreen(
         val remoteGeminiKey = loadedHousehold?.geminiApiKey?.trim().orEmpty()
         if (remoteGeminiKey.isNotBlank() && remoteGeminiKey != customizationConfig.geminiApiKey) {
             customizationRepo.updateGeminiApiKey(remoteGeminiKey)
+        }
+        val remoteCity = loadedHousehold?.priceSearchCity?.trim().orEmpty()
+        if (remoteCity.isNotBlank() && remoteCity != customizationConfig.priceSearchCity) {
+            customizationRepo.updatePriceSearchCity(remoteCity)
         }
     }
 
@@ -423,6 +429,9 @@ fun MainFeatureScreen(
                     },
                     onSyncMemberHealthSettingsToCloud = { settingsMap ->
                         viewModel.syncMemberHealthSettingsToCloud(settingsMap)
+                    },
+                    onSavePriceSearchCity = { city ->
+                        viewModel.updatePriceSearchCity(context, city, showConfirmationBanner = false)
                     },
                     onSyncGeminiApiKeyToCloud = { key ->
                         viewModel.updateHouseholdGeminiApiKey(key)
@@ -1661,6 +1670,44 @@ fun MainFeatureScreen(
                                 },
                                 onDeleteMuralItem = { itemId ->
                                     viewModel.deleteMuralItem(context, itemId)
+                                },
+                                priceSearchCity = loadedHousehold?.priceSearchCity?.takeIf { it.isNotBlank() }
+                                    ?: customizationConfig.priceSearchCity.ifBlank { "Rio de Janeiro - RJ" },
+                                priceHistory = (priceHistoryState as? UiState.Success)?.data.orEmpty(),
+                                bankAccounts = household.bankAccounts,
+                                onUpdatePriceSearchCity = { city ->
+                                    viewModel.updatePriceSearchCity(context, city)
+                                },
+                                onUpdateAlwaysUseFreePriceEstimate = { alwaysFree ->
+                                    customizationRepo.updateAlwaysUseFreePriceEstimate(alwaysFree)
+                                },
+                                onApplyShoppingQuotes = { quotes, banner ->
+                                    viewModel.applyShoppingQuotes(context, quotes, banner)
+                                },
+                                onMarkShoppingItemWithPaidPrice = { itemId, markCompleted, unitPricePaid, storeName ->
+                                    viewModel.markShoppingItemWithPaidPrice(
+                                        context = context,
+                                        itemId = itemId,
+                                        markCompleted = markCompleted,
+                                        unitPricePaidBrl = unitPricePaid,
+                                        storeName = storeName,
+                                        checkedBy = customizationConfig.profileName.ifBlank { "Família" },
+                                        checkedByColorHex = customizationConfig.profileColorHex
+                                    )
+                                },
+                                onDeletePriceHistoryEntry = { entryId ->
+                                    viewModel.deletePriceHistoryEntry(entryId)
+                                },
+                                onApplyFiscalReceiptImport = { receipt, selectedItems, saveHist, checkList, createTx, targetAcc ->
+                                    viewModel.applyFiscalReceiptImport(
+                                        context = context,
+                                        receipt = receipt,
+                                        selectedItems = selectedItems,
+                                        saveToPriceHistory = saveHist,
+                                        checkMatchingShoppingItems = checkList,
+                                        createFinanceExpense = createTx,
+                                        targetAccount = targetAcc
+                                    )
                                 },
                                 onShowBannerMessage = { localStudioBanner = it }
                             )

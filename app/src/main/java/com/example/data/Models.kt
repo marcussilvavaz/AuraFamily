@@ -722,11 +722,18 @@ object BankAccountCatalog {
             // 3. Parcelas futuras de empréstimos "A Pagar"
             var loansSum = 0.0
             activePayableLoans.forEach { loan ->
-                val count = if (loan.installmentCount > 0) loan.installmentCount else loan.totalInstallments
+                val count = loan.effectiveInstallmentCount
                 val projectedLoanAmt = if (count > 0) {
                     val remainingInst = (count - loan.paidInstallments).coerceAtLeast(1)
                     if (offset <= remainingInst) {
-                        loan.estimatedInstallmentBrl.coerceAtMost(loan.remainingAmountBrl)
+                        if (loan.installmentAmountBrl > 0.0) {
+                            val remainingAfterPrior = (loan.remainingAmountBrl - ((offset - 1) * loan.installmentAmountBrl)).coerceAtLeast(0.0)
+                            if (remainingAfterPrior > 0.009) {
+                                loan.installmentAmountBrl.coerceAtMost(remainingAfterPrior)
+                            } else 0.0
+                        } else {
+                            loan.estimatedInstallmentBrl.coerceAtMost(loan.remainingAmountBrl)
+                        }
                     } else 0.0
                 } else if (loan.singleDueDateEpochDay > 0L) {
                     val dueYm = DateCalendarUtils.yearMonthFromEpochDay(loan.singleDueDateEpochDay)
@@ -785,6 +792,7 @@ data class Household(
     val babyName: String = "",
     val babyGender: String = "SURPRESA",
     val geminiApiKey: String = "",
+    val priceSearchCity: String = "Rio de Janeiro - RJ",
     val memberHealthSettings: Map<String, Map<String, Boolean>> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -1261,9 +1269,11 @@ data class LoanRecord(
     val counterpartyName: String = "", // Banco ou Pessoa
     val privacyScope: String = PrivacyScope.FAMILY, // FAMILY ou PERSONAL
     val principalAmountBrl: Double = 0.0,
+    val requestedAmountBrl: Double = 0.0,
     val totalFinalAmountBrl: Double = 0.0,
     val installmentCount: Int = 1, // 0 = avulso/livre, >= 1 = parcelado
     val totalInstallments: Int = installmentCount,
+    val installmentAmountBrl: Double = 0.0,
     val paidInstallments: Int = 0,
     val paidAmountBrl: Double = 0.0,
     val dueDayOfMonth: Int = 10,
@@ -1292,8 +1302,43 @@ data class LoanRecord(
             "PAYABLE"
         }
 
+    val effectiveInstallmentCount: Int
+        get() = when {
+            installmentCount > 0 -> installmentCount
+            totalInstallments > 0 -> totalInstallments
+            else -> 0
+        }
+
+    val isInstallmentBased: Boolean
+        get() = effectiveInstallmentCount > 0
+
     val effectiveTotalBrl: Double
-        get() = if (totalFinalAmountBrl > 0.0) totalFinalAmountBrl else principalAmountBrl.coerceAtLeast(0.0)
+        get() = when {
+            totalFinalAmountBrl > 0.0 -> totalFinalAmountBrl
+            effectiveInstallmentCount > 0 && installmentAmountBrl > 0.0 ->
+                Math.round(effectiveInstallmentCount * installmentAmountBrl * 100.0) / 100.0
+            else -> principalAmountBrl.coerceAtLeast(0.0)
+        }
+
+    val effectiveRequestedAmountBrl: Double
+        get() = when {
+            requestedAmountBrl > 0.009 -> requestedAmountBrl
+            principalAmountBrl > 0.009 && principalAmountBrl < effectiveTotalBrl - 0.009 -> principalAmountBrl
+            else -> 0.0
+        }
+
+    val totalInterestCostBrl: Double
+        get() = if (effectiveRequestedAmountBrl > 0.009 && effectiveTotalBrl > effectiveRequestedAmountBrl + 0.009) {
+            Math.round((effectiveTotalBrl - effectiveRequestedAmountBrl) * 100.0) / 100.0
+        } else 0.0
+
+    val rawInstallmentAmountBrl: Double
+        get() = when {
+            effectiveInstallmentCount <= 0 -> 0.0
+            installmentAmountBrl > 0.009 -> installmentAmountBrl
+            effectiveTotalBrl > 0.009 -> Math.round((effectiveTotalBrl / effectiveInstallmentCount) * 100.0) / 100.0
+            else -> 0.0
+        }
 
     val remainingAmountBrl: Double
         get() = (effectiveTotalBrl - paidAmountBrl).coerceAtLeast(0.0)
@@ -1310,10 +1355,13 @@ data class LoanRecord(
     val estimatedInstallmentBrl: Double
         get() {
             if (isSettled || remainingAmountBrl <= 0.009) return 0.0
-            val count = if (installmentCount > 0) installmentCount else totalInstallments
+            if (installmentAmountBrl > 0.009) {
+                return installmentAmountBrl.coerceAtMost(remainingAmountBrl)
+            }
+            val count = effectiveInstallmentCount
             if (count > 0) {
                 val remainingInst = (count - paidInstallments).coerceAtLeast(1)
-                return remainingAmountBrl / remainingInst
+                return (remainingAmountBrl / remainingInst).coerceAtMost(remainingAmountBrl)
             }
             return remainingAmountBrl
         }
@@ -1350,4 +1398,194 @@ fun formatCurrencyOriginal(amount: Double, currency: String, hideValues: Boolean
     if (hideValues) return "$symbol •••••"
     return String.format(Locale.forLanguageTag("pt-BR"), "%s %,.2f", symbol, amount)
 }
+
+/**
+ * Catálogo oficial de corredores / categorias da Lista de Compras + normalização de itens legados.
+ */
+object ShoppingCategoryCatalog {
+    const val MERCADO = "Mercado / Mercearia"
+    const val HORTIFRUTI = "Hortifrúti"
+    const val ACOUGUE = "Açougue / Frios"
+    const val PADARIA = "Padaria / Laticínios"
+    const val FARMACIA_BEBE = "Farmácia / Bebê"
+    const val LIMPEZA_CASA = "Limpeza / Casa"
+    const val OUTROS = "Outros"
+
+    val canonicalAisles: List<String> = listOf(
+        MERCADO,
+        HORTIFRUTI,
+        ACOUGUE,
+        PADARIA,
+        FARMACIA_BEBE,
+        LIMPEZA_CASA,
+        OUTROS
+    )
+
+    fun emojiFor(category: String): String {
+        val norm = normalizeCategory(category).lowercase(Locale.ROOT)
+        return when {
+            norm.contains("hortifr") -> "🥬"
+            norm.contains("açougue") || norm.contains("acougue") || norm.contains("frios") -> "🥩"
+            norm.contains("padaria") || norm.contains("latic") -> "🥖"
+            norm.contains("farm") || norm.contains("beb") -> "💊"
+            norm.contains("limpeza") || norm.contains("casa") -> "🧼"
+            norm.contains("mercado") || norm.contains("mercearia") -> "🛒"
+            norm == OUTROS.lowercase(Locale.ROOT) -> "📦"
+            else -> "🏷️"
+        }
+    }
+
+    fun normalizeCategory(raw: String): String {
+        val clean = raw.trim()
+        if (clean.isBlank()) return MERCADO
+        val lower = clean.lowercase(Locale.ROOT)
+        return when {
+            lower == "recados" || lower == "mural" -> "Recados"
+            lower == "mercado" || lower == "compras" || lower == "supermercado" || lower == "mercado / mercearia" -> MERCADO
+            lower == "hortifruti" || lower == "hortifrúti" || lower == "feira" || lower == "frutas" -> HORTIFRUTI
+            lower == "açougue" || lower == "acougue" || lower == "frios" || lower == "açougue / frios" || lower == "acougue / frios" -> ACOUGUE
+            lower == "padaria" || lower == "laticínios" || lower == "laticinios" || lower == "padaria / laticínios" || lower == "padaria / laticinios" -> PADARIA
+            lower == "farmácia" || lower == "farmacia" || lower == "bebê" || lower == "bebe" || lower == "farmácia / bebê" || lower == "farmacia / bebe" -> FARMACIA_BEBE
+            lower == "limpeza" || lower == "casa" || lower == "limpeza / casa" -> LIMPEZA_CASA
+            lower == "pet" || lower == "outros" -> OUTROS
+            else -> canonicalAisles.firstOrNull { it.equals(clean, ignoreCase = true) } ?: clean.take(40)
+        }
+    }
+
+    /**
+     * Extrai um multiplicador numérico aproximado de campos como "2x", "3 un", "1,5 kg".
+     * Para pesos em gramas/ml ("500g", "750ml"), mantém multiplicador 1.0 (preço da embalagem).
+     */
+    fun estimatedQuantityMultiplier(quantity: String): Double {
+        val clean = quantity.trim().lowercase(Locale.ROOT)
+        if (clean.isBlank()) return 1.0
+        val match = Regex("^(\\d+(?:[.,]\\d+)?)\\s*(.*)$").find(clean) ?: return 1.0
+        val num = match.groupValues[1].replace(",", ".").toDoubleOrNull() ?: return 1.0
+        val unit = match.groupValues[2].trim()
+        if (num <= 0.0) return 1.0
+        if ((unit == "g" || unit == "gr" || unit == "ml") && num >= 50.0) {
+            return 1.0
+        }
+        return num.coerceIn(0.1, 200.0)
+    }
+}
+
+/**
+ * Memória de Preços da Família (subcoleção households/{familyId}/price_history).
+ */
+@Keep
+@IgnoreExtraProperties
+data class PriceHistoryEntry(
+    @DocumentId val id: String = "",
+    val householdId: String = "",
+    val userId: String = "",
+    val normalizedProduct: String = "",
+    val productName: String = "",
+    val unitPriceBrl: Double = 0.0,
+    val storeName: String = "",
+    val dateEpochDay: Long = DateCalendarUtils.todayEpochDay(),
+    val dateBr: String = DateCalendarUtils.formatEpochDayPt(dateEpochDay),
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class ProductPriceSummary(
+    val normalizedProduct: String,
+    val lastPurchase: PriceHistoryEntry,
+    val minPriceBrl: Double,
+    val recordCount: Int
+)
+
+object PriceHistoryCatalog {
+    fun normalizeProductKey(rawName: String): String {
+        val trimmed = rawName.trim()
+        if (trimmed.isEmpty()) return ""
+        val normalized = java.text.Normalizer.normalize(trimmed, java.text.Normalizer.Form.NFD)
+        val noDiacritics = Regex("\\p{InCombiningDiacriticalMarks}+").replace(normalized, "")
+        return noDiacritics
+            .lowercase(Locale.ROOT)
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    fun buildStatsByProduct(entries: List<PriceHistoryEntry>): Map<String, ProductPriceSummary> {
+        if (entries.isEmpty()) return emptyMap()
+        return entries
+            .filter { it.unitPriceBrl > 0.0 && (it.normalizedProduct.isNotBlank() || it.productName.isNotBlank()) }
+            .groupBy { it.normalizedProduct.ifBlank { normalizeProductKey(it.productName) } }
+            .filterKeys { it.isNotBlank() }
+            .mapValues { (key, list) ->
+                val sorted = list.sortedWith(
+                    compareByDescending<PriceHistoryEntry> { it.dateEpochDay }
+                        .thenByDescending { it.createdAtMillis }
+                )
+                val minPrice = list.minOf { it.unitPriceBrl }
+                ProductPriceSummary(
+                    normalizedProduct = key,
+                    lastPurchase = sorted.first(),
+                    minPriceBrl = minPrice,
+                    recordCount = list.size
+                )
+            }
+    }
+
+    fun findSummaryForProduct(
+        productTitle: String,
+        statsMap: Map<String, ProductPriceSummary>
+    ): ProductPriceSummary? {
+        val key = normalizeProductKey(productTitle)
+        if (key.isBlank()) return null
+        statsMap[key]?.let { return it }
+        // Fallback match by strong token overlap (avoid overly broad 1-2 char matches)
+        val tokens = key.split(" ").filter { it.length >= 3 }.toSet()
+        if (tokens.isEmpty()) return null
+        return statsMap.entries
+            .mapNotNull { (candidateKey, summary) ->
+                val candidateTokens = candidateKey.split(" ").filter { it.length >= 3 }.toSet()
+                if (candidateTokens.isEmpty()) return@mapNotNull null
+                val overlap = tokens.intersect(candidateTokens).size
+                val required = minOf(tokens.size, candidateTokens.size)
+                if (overlap >= required && overlap >= 1) {
+                    summary to overlap
+                } else null
+            }
+            .maxByOrNull { it.second }
+            ?.first
+    }
+
+    fun recentStores(entries: List<PriceHistoryEntry>, limit: Int = 6): List<String> {
+        val seen = mutableSetOf<String>()
+        val result = mutableListOf<String>()
+        entries
+            .sortedWith(compareByDescending<PriceHistoryEntry> { it.dateEpochDay }.thenByDescending { it.createdAtMillis })
+            .forEach { entry ->
+                val store = entry.storeName.trim()
+                if (store.isNotBlank()) {
+                    val key = store.lowercase(Locale.ROOT)
+                    if (seen.add(key)) {
+                        result.add(store)
+                        if (result.size >= limit) return result
+                    }
+                }
+            }
+        return result
+    }
+
+    fun doProductNamesMatch(shoppingTitle: String, receiptItemName: String): Boolean {
+        val keyA = normalizeProductKey(shoppingTitle)
+        val keyB = normalizeProductKey(receiptItemName)
+        if (keyA.isBlank() || keyB.isBlank()) return false
+        if (keyA == keyB) return true
+        if (keyA.length >= 4 && keyB.contains(keyA)) return true
+        if (keyB.length >= 4 && keyA.contains(keyB)) return true
+        val tokensA = keyA.split(" ").filter { it.length >= 3 }.toSet()
+        val tokensB = keyB.split(" ").filter { it.length >= 3 }.toSet()
+        if (tokensA.isEmpty() || tokensB.isEmpty()) return false
+        val intersection = tokensA.intersect(tokensB)
+        return intersection.size >= minOf(tokensA.size, tokensB.size)
+    }
+}
+
 

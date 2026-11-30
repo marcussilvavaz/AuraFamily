@@ -354,7 +354,7 @@ test("Transactions, Subscriptions, and SavingsGoals CRUD and subcollection list 
 
   await assertSucceeds(houseRef.collection("savings_goals").get());
 
-  // Create and update a loan in households/{householdId}/loans/{loanId}
+  // Create and update an installment-based loan in households/{householdId}/loans/{loanId}
   await assertSucceeds(
     houseRef.collection("loans").doc("loan_1").set({
       id: "loan_1",
@@ -363,10 +363,16 @@ test("Transactions, Subscriptions, and SavingsGoals CRUD and subcollection list 
       counterpartyName: "Itaú",
       type: "A_PAGAR",
       principalAmountBrl: 24000.0,
-      totalFinalAmountBrl: 28000.0,
+      requestedAmountBrl: 24000.0,
+      requestedAmount: 24000.0,
+      totalFinalAmountBrl: 30000.0,
+      totalAmount: 30000.0,
       installmentCount: 24,
+      totalInstallments: 24,
+      installmentAmountBrl: 1250.0,
+      installmentAmount: 1250.0,
       paidInstallments: 2,
-      paidAmountBrl: 2333.33,
+      paidAmountBrl: 2500.0,
       dueDayOfMonth: 10,
       privacyScope: "FAMILY",
       createdByUserId: ALICE_UID,
@@ -374,6 +380,49 @@ test("Transactions, Subscriptions, and SavingsGoals CRUD and subcollection list 
       updatedAt: now,
     })
   );
+
+  // Create a free-amount (Avulso) loan without fixed installments
+  await assertSucceeds(
+    houseRef.collection("loans").doc("loan_avulso").set({
+      id: "loan_avulso",
+      householdId: HOUSEHOLD_ID,
+      title: "Empréstimo Irmão",
+      counterpartyName: "Lucas",
+      type: "A_RECEBER",
+      principalAmountBrl: 0.0,
+      requestedAmountBrl: 0.0,
+      requestedAmount: 0.0,
+      totalFinalAmountBrl: 1500.0,
+      totalAmount: 1500.0,
+      installmentCount: 0,
+      totalInstallments: 0,
+      installmentAmountBrl: 0.0,
+      installmentAmount: 0.0,
+      paidInstallments: 0,
+      paidAmountBrl: 300.0,
+      dueDayOfMonth: 15,
+      privacyScope: "FAMILY",
+      createdByUserId: ALICE_UID,
+      createdByName: "Alice Silva",
+      updatedAt: now,
+    })
+  );
+
+  // Reject negative installmentAmount
+  await assertFails(
+    houseRef.collection("loans").doc("loan_bad").set({
+      id: "loan_bad",
+      householdId: HOUSEHOLD_ID,
+      title: "Inválido",
+      type: "A_PAGAR",
+      installmentCount: 12,
+      installmentAmount: -100.0,
+      totalAmount: 1200.0,
+      dueDayOfMonth: 10,
+      updatedAt: now,
+    })
+  );
+
   await assertSucceeds(houseRef.collection("loans").get());
 
   // Cross-user isolation on subcollections
@@ -382,4 +431,104 @@ test("Transactions, Subscriptions, and SavingsGoals CRUD and subcollection list 
   await assertFails(charlieHouseRef.collection("subscriptions").get());
   await assertFails(charlieHouseRef.collection("savings_goals").get());
   await assertFails(charlieHouseRef.collection("loans").get());
+  await assertFails(charlieHouseRef.collection("price_history").get());
 });
+
+test("PriceSearchCity, MuralItem quotes, and price_history subcollection CRUD + isolation", async () => {
+  await seedAliceHousehold();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 2000);
+
+  const houseRef = aliceDb.collection("households").doc(HOUSEHOLD_ID);
+
+  // Update priceSearchCity + memberUids + muralItems with quote/paid fields
+  await assertSucceeds(
+    houseRef.update({
+      memberUids: [ALICE_UID, BOB_UID],
+      priceSearchCity: "Rio de Janeiro - RJ, Barra",
+      muralItems: [
+        {
+          id: "mural_1",
+          title: "Leite Integral",
+          category: "Padaria / Laticínios",
+          quantity: "2x",
+          quotedPriceBrl: 5.49,
+          quotedStoreName: "Zona Sul",
+          quotedUrl: "https://www.zonasul.com.br/leite",
+          completed: false,
+          isNote: false,
+        },
+      ],
+      updatedAt: now,
+    })
+  );
+
+  // Household member creates price_history entry (without extra 'id' field)
+  await assertSucceeds(
+    houseRef.collection("price_history").doc("ph_1").set({
+      householdId: HOUSEHOLD_ID,
+      userId: ALICE_UID,
+      normalizedProduct: "leite integral",
+      productName: "Leite Integral",
+      unitPriceBrl: 5.29,
+      storeName: "Guanabara",
+      dateEpochDay: 20780,
+      dateBr: "24/11/2026",
+      createdAtMillis: Date.now(),
+      updatedAt: now,
+    })
+  );
+
+  // Co-member Bob can read and list household price_history
+  await assertSucceeds(bobDb.collection("households").doc(HOUSEHOLD_ID).collection("price_history").get());
+
+  // Member can update price_history entry keeping userId/householdId intact
+  await assertSucceeds(
+    houseRef.collection("price_history").doc("ph_1").update({
+      unitPriceBrl: 4.99,
+      storeName: "Mundial",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject extra 'id' field or non-positive unitPriceBrl
+  await assertFails(
+    houseRef.collection("price_history").doc("ph_bad_id").set({
+      id: "ph_bad_id",
+      householdId: HOUSEHOLD_ID,
+      userId: ALICE_UID,
+      productName: "Arroz 5kg",
+      unitPriceBrl: 24.9,
+      storeName: "Guanabara",
+      dateEpochDay: 20780,
+    })
+  );
+  await assertFails(
+    houseRef.collection("price_history").doc("ph_bad_price").set({
+      householdId: HOUSEHOLD_ID,
+      userId: ALICE_UID,
+      productName: "Arroz 5kg",
+      unitPriceBrl: -5.0,
+      storeName: "Guanabara",
+      dateEpochDay: 20780,
+    })
+  );
+
+  // Non-member Charlie & unauthenticated cannot read or write price_history
+  await assertFails(
+    charlieDb.collection("households").doc(HOUSEHOLD_ID).collection("price_history").doc("ph_charlie").set({
+      householdId: HOUSEHOLD_ID,
+      userId: CHARLIE_UID,
+      productName: "Café",
+      unitPriceBrl: 18.0,
+    })
+  );
+  await assertFails(unauthDb.collection("households").doc(HOUSEHOLD_ID).collection("price_history").get());
+
+  // Member can delete price_history entry
+  await assertSucceeds(houseRef.collection("price_history").doc("ph_1").delete());
+});
+

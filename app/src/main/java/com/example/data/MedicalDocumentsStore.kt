@@ -426,7 +426,8 @@ object MedicalDocumentImageProcessor {
  * NUNCA executa em segundo plano e NUNCA contém chave hardcoded.
  */
 object GeminiMedicalExtractor {
-    const val GEMINI_MODEL = "gemini-4-hydrogen"
+    const val GEMINI_MODEL = GeminiResilientClient.GEMINI_MODEL
+    const val GEMINI_FALLBACK_MODEL = GeminiResilientClient.GEMINI_FALLBACK_MODEL
 
     fun resolveConfiguredGeminiApiKey(context: Context): String {
         val fromProfile = runCatching {
@@ -562,44 +563,22 @@ object GeminiMedicalExtractor {
                 .put("generationConfig", generationConfig)
                 .toString()
 
-            val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$GEMINI_MODEL:generateContent?key=$cleanKey"
-            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 30_000
-                readTimeout = 60_000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            }
-
-            conn.outputStream.use { os ->
-                os.write(requestBody.toByteArray(Charsets.UTF_8))
-            }
-
-            val statusCode = conn.responseCode
-            val responseText = if (statusCode in 200..299) {
-                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            } else {
-                val errBody = runCatching {
-                    conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                }.getOrDefault("")
-                throw IllegalStateException("Erro Gemini ($statusCode): ${extractGeminiErrorMessage(errBody, statusCode)}")
+            val httpResult = GeminiResilientClient.generateContent(
+                apiKey = cleanKey,
+                requestJsonBody = requestBody
+            )
+            if (!httpResult.isSuccess) {
+                throw IllegalStateException(httpResult.userFriendlyErrorMessage)
             }
 
             parseGeminiResponseToRecord(
-                responseText = responseText,
+                responseText = httpResult.responseBody,
                 memberId = memberId,
                 memberName = memberName,
                 pageCount = pages.size,
                 fallbackCategory = preferredCategoryHint
             )
         }
-    }
-
-    private fun extractGeminiErrorMessage(errBody: String, statusCode: Int): String {
-        return runCatching {
-            val msg = JSONObject(errBody).optJSONObject("error")?.optString("message").orEmpty()
-            if (msg.isNotBlank()) msg else "Falha na comunicação com a API Gemini ($statusCode)"
-        }.getOrDefault("Falha na comunicação com a API Gemini ($statusCode)")
     }
 
     private fun parseGeminiResponseToRecord(

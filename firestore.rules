@@ -233,7 +233,7 @@ service cloud.firestore {
                          'memberIds', 'members', 'membersMap', 'bankAccounts',
                          'categoryBudgetsBrl', 'customCategories', 'muralItems',
                          'insulinConfigs', 'pregnancyDppDate', 'pregnancyComparisonMode',
-                         'babyName', 'babyGender', 'geminiApiKey', 'memberHealthSettings', 'memberThemeProfiles',
+                         'babyName', 'babyGender', 'geminiApiKey', 'priceSearchCity', 'memberHealthSettings', 'memberThemeProfiles',
                          'defaultSplitMode', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidHousehold(incoming());
@@ -255,7 +255,7 @@ service cloud.firestore {
                              'memberIds', 'members', 'membersMap', 'bankAccounts',
                              'categoryBudgetsBrl', 'customCategories', 'muralItems',
                              'insulinConfigs', 'pregnancyDppDate', 'pregnancyComparisonMode',
-                             'babyName', 'babyGender', 'geminiApiKey', 'memberHealthSettings', 'memberThemeProfiles',
+                             'babyName', 'babyGender', 'geminiApiKey', 'priceSearchCity', 'memberHealthSettings', 'memberThemeProfiles',
                              'defaultSplitMode', 'updatedAt'
                            ])
                          ) ||
@@ -461,9 +461,57 @@ service cloud.firestore {
       }
 
       // Subcollection: Loans & Financiamentos (A Pagar / A Receber)
+      function isValidLoanRecord(data) {
+        return data.householdId is string && data.householdId.size() >= 1 &&
+               data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+               (!('type' in data) || data.type in ['A_PAGAR', 'A_RECEBER']) &&
+               (!('principalAmountBrl' in data) || (data.principalAmountBrl is number && data.principalAmountBrl >= 0)) &&
+               (!('requestedAmountBrl' in data) || (data.requestedAmountBrl is number && data.requestedAmountBrl >= 0)) &&
+               (!('requestedAmount' in data) || (data.requestedAmount is number && data.requestedAmount >= 0)) &&
+               (!('totalFinalAmountBrl' in data) || (data.totalFinalAmountBrl is number && data.totalFinalAmountBrl >= 0)) &&
+               (!('totalAmount' in data) || (data.totalAmount is number && data.totalAmount >= 0)) &&
+               (!('installmentAmountBrl' in data) || (data.installmentAmountBrl is number && data.installmentAmountBrl >= 0)) &&
+               (!('installmentAmount' in data) || (data.installmentAmount is number && data.installmentAmount >= 0)) &&
+               (!('installmentCount' in data) || (data.installmentCount is int && data.installmentCount >= 0 && data.installmentCount <= 600)) &&
+               (!('totalInstallments' in data) || (data.totalInstallments is int && data.totalInstallments >= 0 && data.totalInstallments <= 600)) &&
+               (!('paidInstallments' in data) || (data.paidInstallments is int && data.paidInstallments >= 0)) &&
+               (!('paidAmountBrl' in data) || (data.paidAmountBrl is number && data.paidAmountBrl >= 0)) &&
+               (!('dueDayOfMonth' in data) || (data.dueDayOfMonth is int && data.dueDayOfMonth >= 1 && data.dueDayOfMonth <= 31));
+      }
+
       match /loans/{loanId} {
         allow get, list: if isSignedIn() && isHouseholdMember(householdId);
-        allow create, update, delete: if isSignedIn() && isValidId(loanId) && isHouseholdMember(householdId);
+        allow create, update: if isSignedIn() && isValidId(loanId) && isHouseholdMember(householdId) && isValidLoanRecord(incoming());
+        allow delete: if isSignedIn() && isValidId(loanId) && isHouseholdMember(householdId);
+      }
+
+      // Subcollection: Price History ("Memória de Preços" da família)
+      function isValidPriceHistoryEntry(data) {
+        return !('id' in data) &&
+               data.householdId is string && data.householdId == householdId &&
+               data.userId is string && isValidId(data.userId) &&
+               data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120 &&
+               (!('normalizedProduct' in data) || (data.normalizedProduct is string && data.normalizedProduct.size() <= 120)) &&
+               isValidNumber(data.unitPriceBrl) && data.unitPriceBrl > 0 && data.unitPriceBrl <= 1000000 &&
+               (!('storeName' in data) || (data.storeName is string && data.storeName.size() <= 80)) &&
+               (!('dateEpochDay' in data) || (data.dateEpochDay is int && data.dateEpochDay >= 0 && data.dateEpochDay <= 100000)) &&
+               (!('dateBr' in data) || (data.dateBr is string && data.dateBr.size() <= 20));
+      }
+
+      match /price_history/{entryId} {
+        allow get, list: if isSignedIn() && isHouseholdMember(householdId);
+        allow create: if isSignedIn() &&
+                         isValidId(entryId) &&
+                         isHouseholdMember(householdId) &&
+                         incoming().userId == request.auth.uid &&
+                         isValidPriceHistoryEntry(incoming());
+        allow update: if isSignedIn() &&
+                         isValidId(entryId) &&
+                         isHouseholdMember(householdId) &&
+                         incoming().householdId == existing().householdId &&
+                         incoming().userId == existing().userId &&
+                         isValidPriceHistoryEntry(incoming());
+        allow delete: if isSignedIn() && isValidId(entryId) && isHouseholdMember(householdId);
       }
 
       // Subcollection: HealthLogs

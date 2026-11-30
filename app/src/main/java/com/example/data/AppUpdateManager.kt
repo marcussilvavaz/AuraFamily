@@ -64,9 +64,8 @@ data class AppReleaseMetadata(
         const val GITHUB_LATEST_RELEASE_API_URL = "https://api.github.com/repos/marcussilvavaz/AuraFamily/releases/latest"
         const val GITHUB_DEFAULT_APK_DOWNLOAD_URL = "https://github.com/marcussilvavaz/AuraFamily/releases/latest/download/Omni.apk"
         const val RELEASE_NOTES_SIMPLE =
-            "• Correção de Permissões Firestore em Finanças & Cartões (v1.12.12): Regras sincronizadas para forma de pagamento, linha digitável, caixinhas/metas vinculadas e empréstimos (/households/{familyId}/loans), além de ajuste visual na pílula 'Saídas'\n" +
-            "• Limpeza Visual em Saúde & Hub: Remoção do card avulso duplicado de Água (mantendo a hidratação concentrada apenas nos Trackers Diários)\n" +
-            "• Projeção 6 Meses, Leitura via IA (gemini-4-hydrogen) & Relatório Mensal PDF/CSV: Importação inteligente de comprovantes/boletos/extratos, exportação PDF/CSV e botão 'Repetir' lançamento"
+            "• Resiliência Automática da IA (v1.12.15): Fallback automático de gemini-4-hydrogen para gemini-3.8-flash em picos de demanda (HTTP 503/429) em Documentos Médicos, Carta IA, Leitor Financeiro, Cupom Fiscal e Cotações, com mensagens amigáveis em português\n" +
+            "• Modo Gratuito Direto na Lista de Compras: Opção local para ir direto à estimativa gratuita com IA sem repetir o alerta de busca web no Free Tier, com toggle discreto em Cidade/Bairro para reativar a busca ao vivo depois"
 
         const val DEFAULT_RELEASE_NOTES = RELEASE_NOTES_SIMPLE
     }

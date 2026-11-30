@@ -165,8 +165,6 @@ object GeminiFinanceExtractor {
             }
 
             val todayStr = LocalDate.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
-            val endpoint =
-                "https://generativelanguage.googleapis.com/v1beta/models/${GeminiMedicalExtractor.GEMINI_MODEL}:generateContent?key=$apiKey"
 
             val systemPrompt = """
                 Você é um extrator financeiro de alta precisão para o aplicativo familiar brasileiro Omni.
@@ -248,30 +246,16 @@ object GeminiFinanceExtractor {
                 )
             }
 
-            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 30_000
-                readTimeout = 60_000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            }
-
-            OutputStreamWriter(conn.outputStream, StandardCharsets.UTF_8).use { writer ->
-                writer.write(payload.toString())
-                writer.flush()
-            }
-
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val responseText = BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8)).use {
-                it.readText()
-            }
-
-            if (code !in 200..299) {
+            val httpResult = GeminiResilientClient.generateContent(
+                apiKey = apiKey,
+                requestJsonBody = payload.toString()
+            )
+            if (!httpResult.isSuccess) {
                 return@withContext Result.failure(
-                    IllegalStateException("Erro na API Gemini ($code): ${responseText.take(240)}")
+                    IllegalStateException(httpResult.userFriendlyErrorMessage)
                 )
             }
+            val responseText = httpResult.responseBody
 
             val root = JSONObject(responseText)
             val rawText = root.optJSONArray("candidates")

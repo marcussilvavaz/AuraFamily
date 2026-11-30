@@ -212,11 +212,16 @@ class AuraFirestoreRepository(
 
     private fun muralItemsToFirestoreList(items: List<FamilyMuralItem>): List<Map<String, Any>> {
         return items.filterNot { it.id.startsWith("mural_seed_") }.take(200).map { item ->
+            val cleanCategory = if (item.isNote) {
+                "Recados"
+            } else {
+                ShoppingCategoryCatalog.normalizeCategory(item.category).take(40)
+            }
             mapOf(
                 "id" to item.id.take(64).ifBlank { "mural_" + UUID.randomUUID().toString().take(8) },
                 "title" to item.title.take(240),
                 "notes" to item.notes.take(800),
-                "category" to item.category.take(40).ifBlank { if (item.isNote) "Recados" else "Mercado" },
+                "category" to cleanCategory,
                 "quantity" to item.quantity.take(32).ifBlank { "1 un" },
                 "importanceLevel" to item.importanceLevel.take(24).ifBlank { "NORMAL" },
                 "dueDateBr" to item.dueDateBr.take(20),
@@ -229,6 +234,13 @@ class AuraFirestoreRepository(
                 "completed" to item.completed,
                 "pinned" to item.pinned,
                 "isNote" to item.isNote,
+                "quotedPriceBrl" to item.quotedPriceBrl.coerceAtLeast(0.0),
+                "quotedStoreName" to item.quotedStoreName.take(80),
+                "quotedAtEpochMs" to item.quotedAtEpochMs.coerceAtLeast(0L),
+                "quotedUrl" to item.quotedUrl.take(500),
+                "paidUnitPriceBrl" to item.paidUnitPriceBrl.coerceAtLeast(0.0),
+                "paidStoreName" to item.paidStoreName.take(80),
+                "paidAtEpochMs" to item.paidAtEpochMs.coerceAtLeast(0L),
                 "createdAtEpochMs" to item.createdAtEpochMs,
                 "updatedAtEpochMs" to item.updatedAtEpochMs.coerceAtLeast(item.createdAtEpochMs),
                 "updatedBy" to item.updatedBy.take(80).ifBlank { item.addedBy.take(80) }
@@ -929,6 +941,11 @@ class AuraFirestoreRepository(
             isVisibleForMember(uid, loan.createdByUserId, loan.createdByUserId, loan.privacyScope, emptyList())
         }
 
+        val priceHistorySnap = runCatching { houseRef.collection("price_history").get().await() }.getOrNull()
+        val remotePriceHistory = priceHistorySnap?.documents.orEmpty().mapNotNull { doc ->
+            parsePriceHistoryDocument(doc.id, householdId, doc.data)
+        }
+
         localStore?.replaceAllWithCloudPull(
             profile = profile,
             household = remoteHousehold,
@@ -936,7 +953,8 @@ class AuraFirestoreRepository(
             transactions = remoteTx,
             subscriptions = remoteSubs,
             savingsGoals = remoteGoals,
-            loans = remoteLoans
+            loans = remoteLoans,
+            priceHistory = remotePriceHistory
         )
 
         val ctx = appContext
@@ -1124,6 +1142,9 @@ class AuraFirestoreRepository(
                 )
                 if (remoteHousehold.geminiApiKey.isNotBlank()) {
                     customRepo.updateGeminiApiKey(remoteHousehold.geminiApiKey.trim())
+                }
+                if (remoteHousehold.priceSearchCity.isNotBlank()) {
+                    customRepo.updatePriceSearchCity(remoteHousehold.priceSearchCity.trim())
                 }
 
                 // Pull initial health_documents metadata snapshot
@@ -4082,8 +4103,24 @@ class AuraFirestoreRepository(
                 notes = (m["notes"] as? String).orEmpty()
             )
         }
-        val principal = (data["principalAmountBrl"] as? Number)?.toDouble() ?: 0.0
-        val totalFinal = (data["totalFinalAmountBrl"] as? Number)?.toDouble() ?: principal
+        val instCount = ((data["installmentCount"] as? Number)?.toInt()
+            ?: (data["totalInstallments"] as? Number)?.toInt()
+            ?: 1).coerceAtLeast(0)
+        val instAmount = ((data["installmentAmountBrl"] as? Number)?.toDouble()
+            ?: (data["installmentAmount"] as? Number)?.toDouble()
+            ?: 0.0).coerceAtLeast(0.0)
+        val requested = ((data["requestedAmountBrl"] as? Number)?.toDouble()
+            ?: (data["requestedAmount"] as? Number)?.toDouble()
+            ?: 0.0).coerceAtLeast(0.0)
+        val principal = ((data["principalAmountBrl"] as? Number)?.toDouble() ?: requested).coerceAtLeast(0.0)
+        val rawTotal = ((data["totalFinalAmountBrl"] as? Number)?.toDouble()
+            ?: (data["totalAmount"] as? Number)?.toDouble()
+            ?: 0.0).coerceAtLeast(0.0)
+        val resolvedTotal = when {
+            rawTotal > 0.0 -> rawTotal
+            instCount > 0 && instAmount > 0.0 -> Math.round(instCount * instAmount * 100.0) / 100.0
+            else -> principal
+        }
         return LoanRecord(
             id = docId,
             householdId = (data["householdId"] as? String).orEmpty().ifBlank { householdId },
@@ -4091,8 +4128,11 @@ class AuraFirestoreRepository(
             counterpartyName = (data["counterpartyName"] as? String).orEmpty(),
             type = (data["type"] as? String).orEmpty().ifBlank { "A_PAGAR" },
             principalAmountBrl = principal,
-            totalFinalAmountBrl = if (totalFinal > 0.0) totalFinal else principal,
-            installmentCount = ((data["installmentCount"] as? Number)?.toInt() ?: 1).coerceAtLeast(0),
+            requestedAmountBrl = requested,
+            totalFinalAmountBrl = resolvedTotal,
+            installmentCount = instCount,
+            totalInstallments = instCount,
+            installmentAmountBrl = instAmount,
             paidInstallments = ((data["paidInstallments"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
             paidAmountBrl = ((data["paidAmountBrl"] as? Number)?.toDouble() ?: 0.0).coerceAtLeast(0.0),
             dueDayOfMonth = ((data["dueDayOfMonth"] as? Number)?.toInt() ?: 10).coerceIn(1, 31),
@@ -4114,6 +4154,9 @@ class AuraFirestoreRepository(
 
     private fun serializeLoanToMap(loan: LoanRecord, uid: String): Map<String, Any> {
         val cleanTotal = loan.effectiveTotalBrl
+        val cleanCount = loan.effectiveInstallmentCount.coerceIn(0, 600)
+        val cleanInstAmount = if (cleanCount > 0) loan.installmentAmountBrl.coerceAtLeast(0.0) else 0.0
+        val cleanRequested = loan.effectiveRequestedAmountBrl
         val historyList = loan.paymentHistory.map { entry ->
             mapOf(
                 "id" to entry.id,
@@ -4130,9 +4173,15 @@ class AuraFirestoreRepository(
             "title" to loan.title.trim().take(120).ifBlank { "Empréstimo" },
             "counterpartyName" to loan.counterpartyName.trim().take(100),
             "type" to (if (loan.type == "A_RECEBER") "A_RECEBER" else "A_PAGAR"),
-            "principalAmountBrl" to (if (loan.principalAmountBrl > 0.0) loan.principalAmountBrl else cleanTotal),
+            "principalAmountBrl" to cleanRequested,
+            "requestedAmountBrl" to cleanRequested,
+            "requestedAmount" to cleanRequested,
             "totalFinalAmountBrl" to cleanTotal,
-            "installmentCount" to loan.installmentCount.coerceIn(0, 360),
+            "totalAmount" to cleanTotal,
+            "installmentCount" to cleanCount,
+            "totalInstallments" to cleanCount,
+            "installmentAmountBrl" to cleanInstAmount,
+            "installmentAmount" to cleanInstAmount,
             "paidInstallments" to loan.paidInstallments.coerceAtLeast(0),
             "paidAmountBrl" to loan.paidAmountBrl.coerceIn(0.0, cleanTotal),
             "dueDayOfMonth" to loan.dueDayOfMonth.coerceIn(1, 31),
@@ -4343,6 +4392,217 @@ class AuraFirestoreRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // 9. Price Search City & Household Price History ("Memória de Preços")
+    suspend fun updateHouseholdPriceSearchCity(
+        householdId: String,
+        city: String
+    ): Result<String> {
+        val cleanCity = city.trim().take(80).ifBlank { "Rio de Janeiro - RJ" }
+        localStore?.updateHouseholdPriceSearchCity(cleanCity)
+        appContext?.let { CustomizationRepository(it).updatePriceSearchCity(cleanCity) }
+        if (isLocalOfflineMode() || householdId.isBlank()) {
+            return Result.success(cleanCity)
+        }
+        var docPath = "households/$householdId"
+        return try {
+            requireUserId()
+            val ref = db.collection("households").document(householdId)
+            docPath = ref.path
+            ref.update(
+                mapOf(
+                    "priceSearchCity" to cleanCity,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(cleanCity)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    private fun parsePriceHistoryDocument(
+        docId: String,
+        householdId: String,
+        data: Map<String, Any>?
+    ): PriceHistoryEntry? {
+        if (data == null) return null
+        val productName = (data["productName"] as? String)?.trim().orEmpty()
+        val unitPrice = (data["unitPriceBrl"] as? Number)?.toDouble() ?: 0.0
+        if (productName.isBlank() || unitPrice.isNaN() || unitPrice <= 0.0) return null
+        val epochDay = (data["dateEpochDay"] as? Number)?.toLong() ?: DateCalendarUtils.todayEpochDay()
+        return PriceHistoryEntry(
+            id = docId,
+            householdId = (data["householdId"] as? String)?.ifBlank { householdId } ?: householdId,
+            userId = (data["userId"] as? String).orEmpty(),
+            normalizedProduct = (data["normalizedProduct"] as? String)?.ifBlank {
+                PriceHistoryCatalog.normalizeProductKey(productName)
+            } ?: PriceHistoryCatalog.normalizeProductKey(productName),
+            productName = productName,
+            unitPriceBrl = Math.round(unitPrice * 100.0) / 100.0,
+            storeName = (data["storeName"] as? String)?.trim().orEmpty(),
+            dateEpochDay = epochDay,
+            dateBr = (data["dateBr"] as? String)?.ifBlank {
+                DateCalendarUtils.formatEpochDayPt(epochDay)
+            } ?: DateCalendarUtils.formatEpochDayPt(epochDay),
+            createdAtMillis = (data["createdAtMillis"] as? Number)?.toLong() ?: System.currentTimeMillis()
+        )
+    }
+
+    private fun serializePriceHistoryToMap(
+        entry: PriceHistoryEntry,
+        householdId: String,
+        uid: String
+    ): Map<String, Any> {
+        val cleanName = entry.productName.trim().take(120)
+        val cleanEpoch = if (entry.dateEpochDay > 0L) entry.dateEpochDay else DateCalendarUtils.todayEpochDay()
+        return mapOf(
+            "householdId" to householdId,
+            "userId" to entry.userId.ifBlank { uid },
+            "normalizedProduct" to entry.normalizedProduct.ifBlank {
+                PriceHistoryCatalog.normalizeProductKey(cleanName)
+            }.take(120),
+            "productName" to cleanName,
+            "unitPriceBrl" to (Math.round(entry.unitPriceBrl * 100.0) / 100.0).coerceAtLeast(0.01),
+            "storeName" to entry.storeName.trim().take(80),
+            "dateEpochDay" to cleanEpoch,
+            "dateBr" to entry.dateBr.ifBlank { DateCalendarUtils.formatEpochDayPt(cleanEpoch) }.take(20),
+            "createdAtMillis" to entry.createdAtMillis,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+
+    fun observeHouseholdPriceHistory(householdId: String): Flow<List<PriceHistoryEntry>> = flow {
+        if (isLocalOfflineMode() || auth.currentUser == null || householdId.isBlank()) {
+            val localFlow = localStore?.priceHistoryFlow
+            if (localFlow != null) {
+                emitAll(localFlow)
+            } else {
+                emit(emptyList())
+            }
+            return@flow
+        }
+        requireUserId()
+        val collectionPath = "households/$householdId/price_history"
+        val remoteFlow = callbackFlow {
+            val registration = db.collection("households")
+                .document(householdId)
+                .collection("price_history")
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        handleFirestoreError(error, OperationType.LIST, collectionPath)
+                        close(error)
+                        return@addSnapshotListener
+                    }
+                    val items = snapshot?.documents.orEmpty().mapNotNull { doc ->
+                        parsePriceHistoryDocument(doc.id, householdId, doc.data)
+                    }.sortedWith(compareByDescending<PriceHistoryEntry> { it.dateEpochDay }.thenByDescending { it.createdAtMillis })
+                    localStore?.syncRemotePriceHistory(items)
+                    trySend(items)
+                }
+            awaitClose { registration.remove() }
+        }
+        emitAll(remoteFlow)
+    }
+
+    suspend fun savePriceHistoryEntry(
+        householdId: String,
+        entry: PriceHistoryEntry
+    ): Result<PriceHistoryEntry> {
+        val cleanHouseId = householdId.ifBlank { localStore?.householdFlow?.value?.householdId ?: OFFICIAL_HOUSEHOLD_ID }
+        val currentUid = currentEffectiveUserId()
+        val prepared = entry.copy(
+            householdId = cleanHouseId,
+            userId = entry.userId.ifBlank { currentUid }
+        )
+        val savedLocal = localStore?.savePriceHistoryEntry(prepared) ?: prepared.copy(
+            id = prepared.id.ifBlank { "ph_" + UUID.randomUUID().toString().take(8) }
+        )
+        if (isLocalOfflineMode() || cleanHouseId.isBlank()) {
+            return Result.success(savedLocal)
+        }
+        var docPath = "households/$cleanHouseId/price_history/${savedLocal.id}"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("households").document(cleanHouseId)
+                .collection("price_history").document(savedLocal.id)
+            docPath = ref.path
+            ref.set(serializePriceHistoryToMap(savedLocal, cleanHouseId, uid)).await()
+            Result.success(savedLocal)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun savePriceHistoryBatch(
+        householdId: String,
+        entries: List<PriceHistoryEntry>
+    ): Result<List<PriceHistoryEntry>> {
+        if (entries.isEmpty()) return Result.success(emptyList())
+        val cleanHouseId = householdId.ifBlank { localStore?.householdFlow?.value?.householdId ?: OFFICIAL_HOUSEHOLD_ID }
+        val currentUid = currentEffectiveUserId()
+        val prepared = entries.map { e ->
+            e.copy(
+                id = e.id.ifBlank { "ph_" + UUID.randomUUID().toString().take(8) },
+                householdId = cleanHouseId,
+                userId = e.userId.ifBlank { currentUid }
+            )
+        }
+        val savedLocal = localStore?.savePriceHistoryBatch(prepared) ?: prepared
+        if (isLocalOfflineMode() || cleanHouseId.isBlank()) {
+            return Result.success(savedLocal)
+        }
+        var docPath = "households/$cleanHouseId/price_history"
+        return try {
+            val uid = requireUserId()
+            val colRef = db.collection("households").document(cleanHouseId).collection("price_history")
+            savedLocal.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { entry ->
+                    val ref = colRef.document(entry.id)
+                    docPath = ref.path
+                    batch.set(ref, serializePriceHistoryToMap(entry, cleanHouseId, uid))
+                }
+                batch.commit().await()
+            }
+            Result.success(savedLocal)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePriceHistoryEntry(
+        householdId: String,
+        entryId: String
+    ): Result<Unit> {
+        localStore?.deletePriceHistoryEntry(entryId)
+        if (isLocalOfflineMode() || householdId.isBlank() || entryId.isBlank()) {
+            return Result.success(Unit)
+        }
+        var docPath = "households/$householdId/price_history/$entryId"
+        return try {
+            requireUserId()
+            val ref = db.collection("households").document(householdId)
+                .collection("price_history").document(entryId)
+            docPath = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
         }
     }
