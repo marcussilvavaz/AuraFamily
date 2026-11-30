@@ -1,6 +1,8 @@
 package com.example.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,15 +19,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
@@ -33,6 +39,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
@@ -43,6 +50,7 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -110,9 +118,12 @@ import com.example.ui.theme.IncomeEmerald
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalOrganicCardRadius
 import kotlinx.coroutines.launch
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import java.io.File
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -494,34 +505,30 @@ fun PrivateDiaryScreen(
             return@Column
         }
 
-    var selectedDayEpoch by rememberSaveable(initialEpochDay) {
-        mutableLongStateOf(initialEpochDay)
-    }
-    val selectedDate = remember(selectedDayEpoch) { LocalDate.ofEpochDay(selectedDayEpoch) }
-    val todayEpoch = remember { LocalDate.now().toEpochDay() }
+    val diaryAccentColor = Color(customizationConfig.diaryColorHex)
+    val todayDate = remember { LocalDate.now() }
+    val todayEpoch = remember(todayDate) { todayDate.toEpochDay() }
+    val initialDateObj = remember(initialEpochDay) { LocalDate.ofEpochDay(initialEpochDay) }
 
-    val dayEntries = remember(diaryState.entries, selectedDayEpoch) {
-        diaryState.entries
-            .filter { it.epochDay == selectedDayEpoch }
-            .sortedBy { it.hour * 60 + it.minute }
-    }
+    var selectedYearMonth by remember { mutableStateOf(YearMonth.from(initialDateObj)) }
+    var selectedFilterDayEpoch by remember { mutableStateOf<Long?>(null) }
+    var showMonthlyCalendar by remember { mutableStateOf(false) }
 
-    // Form state for quick hourly mood & symptom logging
-    val nowTime = remember { LocalTime.now() }
-    var entryHour by remember { mutableIntStateOf(nowTime.hour) }
-    var entryMinute by remember { mutableIntStateOf(nowTime.minute) }
-    var selectedMoodId by remember { mutableStateOf("CALM") }
-    val selectedSymptoms = remember { mutableStateListOf("Boa disposição") }
-    var freeTextInput by remember { mutableStateOf("") }
+    var isSearchOpen by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
 
-    var showAddSymptomDialog by remember { mutableStateOf(false) }
-    var newSymptomInput by remember { mutableStateOf("") }
-
-    // Edit & Delete diary entry states
-    var editingEntry by remember { mutableStateOf<PrivateDiaryEntry?>(null) }
+    // Full-screen editor & reader states
+    var isEditorOpen by remember { mutableStateOf(false) }
+    var editorInitialEntry by remember { mutableStateOf<PrivateDiaryEntry?>(null) }
+    var editorInitialEpochDay by remember { mutableLongStateOf(todayEpoch) }
+    var editorStartVoice by remember { mutableStateOf(false) }
+    var readingEntry by remember { mutableStateOf<PrivateDiaryEntry?>(null) }
     var deletingEntry by remember { mutableStateOf<PrivateDiaryEntry?>(null) }
 
-    // AI Support Letter generation states
+    // Letters Hub sheet/dialog states (preserves AI Support Letter + Personal Diary Letters intact)
+    var showLettersHubDialog by remember { mutableStateOf(false) }
+    var lettersHubTab by remember { mutableIntStateOf(0) } // 0 = Carta de Apoio IA, 1 = Cartas para o Futuro
+    var aiSupportTargetEpochDay by remember { mutableLongStateOf(todayEpoch) }
     var isGeneratingLetter by remember { mutableStateOf(false) }
     var activeLetter by remember { mutableStateOf<SupportLetterRecord?>(null) }
     var showSavedLettersHistory by remember { mutableStateOf(false) }
@@ -531,8 +538,35 @@ fun PrivateDiaryScreen(
         (PrivateDiaryCatalog.defaultSymptomTags + diaryState.customSymptomTags).distinct()
     }
 
-    val dateFormatter = remember {
-        DateTimeFormatter.ofPattern("EEEE, dd 'de' MMMM", Locale.forLanguageTag("pt-BR"))
+    val entriesByEpochDayCount = remember(diaryState.entries) {
+        diaryState.entries.groupingBy { it.epochDay }.eachCount()
+    }
+
+    val filteredEntries = remember(diaryState.entries, selectedYearMonth, selectedFilterDayEpoch, searchQuery) {
+        val query = searchQuery.trim().lowercase(Locale.ROOT)
+        diaryState.entries.filter { entry ->
+            if (query.isNotBlank()) {
+                val matchesText = entry.freeText.lowercase(Locale.ROOT).contains(query)
+                val matchesTag = entry.symptomTags.any { it.lowercase(Locale.ROOT).contains(query) }
+                val moodLabel = PrivateDiaryCatalog.moodById(entry.moodId).label.lowercase(Locale.ROOT)
+                matchesText || matchesTag || moodLabel.contains(query)
+            } else if (selectedFilterDayEpoch != null) {
+                entry.epochDay == selectedFilterDayEpoch
+            } else {
+                val d = LocalDate.ofEpochDay(entry.epochDay)
+                d.year == selectedYearMonth.year && d.monthValue == selectedYearMonth.monthValue
+            }
+        }
+    }
+
+    val groupedByDay = remember(filteredEntries) {
+        filteredEntries
+            .groupBy { it.epochDay }
+            .entries
+            .sortedByDescending { it.key }
+            .map { (dayEp, list) ->
+                dayEp to list.sortedBy { it.hour * 60 + it.minute }
+            }
     }
 
     if (showSecurityConfigModal && customizationRepo != null) {
@@ -557,11 +591,6 @@ fun PrivateDiaryScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Quando ativado, o Omni exigirá Biometria (impressão digital / facial) ou PIN sempre que você abrir a aba Diário.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -572,7 +601,7 @@ fun PrivateDiaryScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Bold
                         )
-                        androidx.compose.material3.Switch(
+                        Switch(
                             checked = lockEnabledDraft,
                             onCheckedChange = { lockEnabledDraft = it },
                             modifier = Modifier.testTag("diary_modal_biometric_switch")
@@ -683,785 +712,414 @@ fun PrivateDiaryScreen(
         modifier = Modifier
             .fillMaxSize()
             .testTag("private_diary_screen_list"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. HEADER: DIÁRIO PRIVADO & ISOLADO POR USUÁRIO
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(cardRadius),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                ),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-            ) {
-                Column(modifier = Modifier.padding(18.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Lock,
-                                    contentDescription = "Privado",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                            Column {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = "Diário Privado & Acolhimento",
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                }
-                                Text(
-                                    text = "Espaço 100% individual • Humor por hora, sintomas e Carta de Apoio",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        if (customizationRepo != null) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                if (customizationConfig.diaryBiometricLockEnabled) {
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(50))
-                                            .clickable { isUnlockedInThisVisit = false }
-                                            .testTag("btn_lock_diary_now")
-                                    ) {
-                                        Text(
-                                            text = "🔒 Trancar",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                        )
-                                    }
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .clickable { showSecurityConfigModal = true }
-                                        .testTag("btn_diary_security_settings")
-                                ) {
-                                    Text(
-                                        text = if (customizationConfig.diaryBiometricLockEnabled) "🔒 PIN: ••••" else "🔓 Biometria",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-                        }
+        // 1. TOPO SILENCIOSO: Mês/Ano (calendário) | Busca | Cartas | Cadeado
+        item(key = "diary_silent_top_bar") {
+            DiarySilentTopBar(
+                selectedYearMonth = selectedYearMonth,
+                selectedFilterDayEpoch = selectedFilterDayEpoch,
+                isSearchOpen = isSearchOpen,
+                lettersTotalCount = diaryState.savedSupportLetters.size + diaryState.diaryLetters.size,
+                biometricLockEnabled = customizationConfig.diaryBiometricLockEnabled,
+                hasSecurityConfig = customizationRepo != null,
+                accentColor = diaryAccentColor,
+                onOpenCalendar = { showMonthlyCalendar = true },
+                onClearDayFilter = { selectedFilterDayEpoch = null },
+                onToggleSearch = {
+                    isSearchOpen = !isSearchOpen
+                    if (!isSearchOpen) searchQuery = ""
+                },
+                onOpenLettersHub = {
+                    aiSupportTargetEpochDay = selectedFilterDayEpoch ?: todayEpoch
+                    showLettersHubDialog = true
+                },
+                onLockOrConfigure = {
+                    if (customizationConfig.diaryBiometricLockEnabled) {
+                        isUnlockedInThisVisit = false
+                    } else {
+                        showSecurityConfigModal = true
                     }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // Date selector bar (< Dia anterior | Data | Próximo dia >)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        IconButton(
-                            onClick = { selectedDayEpoch -= 1L },
-                            modifier = Modifier.testTag("diary_prev_day_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                contentDescription = "Dia anterior"
-                            )
-                        }
-
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = selectedDate.format(dateFormatter)
-                                    .replaceFirstChar { it.titlecase(Locale.forLanguageTag("pt-BR")) },
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                text = if (selectedDayEpoch == todayEpoch) {
-                                    "Hoje • ${dayEntries.size} registro(s)"
-                                } else {
-                                    "${String.format(Locale.US, "%02d/%02d/%04d", selectedDate.dayOfMonth, selectedDate.monthValue, selectedDate.year)} • ${dayEntries.size} registro(s)"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (selectedDayEpoch != todayEpoch) {
-                                TextButton(onClick = { selectedDayEpoch = todayEpoch }) {
-                                    Text("Ir para Hoje", fontWeight = FontWeight.Bold)
-                                }
-                            }
-                            IconButton(
-                                onClick = { selectedDayEpoch += 1L },
-                                modifier = Modifier.testTag("diary_next_day_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                    contentDescription = "Próximo dia"
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Quick 7-day history strip anchored so "Hoje" only appears on todayEpoch
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val stripEpochs = remember(selectedDayEpoch, todayEpoch) {
-                            val base = (-6..0).map { todayEpoch + it }
-                            if (selectedDayEpoch in base) {
-                                base
-                            } else {
-                                ((-3..3).map { selectedDayEpoch + it })
-                            }
-                        }
-                        stripEpochs.forEachIndexed { idx, dayEp ->
-                            val d = LocalDate.ofEpochDay(dayEp)
-                            val countForDay = diaryState.entries.count { it.epochDay == dayEp }
-                            val isSelected = dayEp == selectedDayEpoch
-                            val isActuallyToday = dayEp == todayEpoch
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                                },
-                                modifier = Modifier
-                                    .clickable { selectedDayEpoch = dayEp }
-                                    .testTag("diary_day_chip_$idx")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text(
-                                        text = if (isActuallyToday) {
-                                            "Hoje"
-                                        } else {
-                                            String.format(Locale.US, "%02d/%02d", d.dayOfMonth, d.monthValue)
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isSelected) {
-                                            MaterialTheme.colorScheme.onPrimary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        }
-                                    )
-                                    Text(
-                                        text = if (countForDay > 0) "$countForDay reg." else "—",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isSelected) {
-                                            MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+                },
+                onOpenSecuritySettings = { showSecurityConfigModal = true }
+            )
         }
 
-        // 2. CARTA DE APOIO PERSONALIZADA VIA IA (Menu Expansível — Mensagem Diária fica exclusivamente no Hub)
-        if (customizationConfig.aiSupportLetterEnabled) {
-            item {
-                AuraExpandableSectionCard(
-                    title = "💌 Carta de Apoio Personalizada via IA",
-                    subtitle = "Reflexão empática baseada nos seus registros recentes de humor e sintomas",
-                    icon = Icons.Default.AutoAwesome,
-                    accentColor = Color(customizationConfig.diaryColorHex),
-                    badgeText = "${diaryState.savedSupportLetters.size} salvas",
-                    initiallyExpanded = false,
-                    testTag = "expandable_support_letter_section"
-                ) {
-                    SupportLetterGeneratorCard(
-                        diaryState = diaryState,
-                        hasProfileApiKey = customizationConfig.geminiApiKey.isNotBlank(),
-                        activeLetter = activeLetter,
-                        isGenerating = isGeneratingLetter,
-                        showHistory = showSavedLettersHistory,
-                        onToggleHistory = { showSavedLettersHistory = !showSavedLettersHistory },
-                        onGenerateLetter = {
-                            scope.launch {
-                                isGeneratingLetter = true
-                                val generated = diaryRepo.generatePersonalizedSupportLetter(
-                                    userName = customizationConfig.profileName.takeIf {
-                                        it.isNotBlank() && !it.equals("Você", ignoreCase = true)
-                                    } ?: "Membro",
-                                    targetEpochDay = selectedDayEpoch,
-                                    overrideApiKey = customizationConfig.geminiApiKey
-                                )
-                                activeLetter = generated
-                                isGeneratingLetter = false
-                                if (generated.cloudNotice.isNotBlank()) {
-                                    onShowBannerMessage(generated.cloudNotice)
-                                }
-                            }
-                        },
-                        onSaveLetter = { letter ->
-                            diaryRepo.saveSupportLetterToHistory(letter)
-                            onShowBannerMessage("Carta de Apoio salva no seu histórico privado!")
-                        },
-                        onDeleteLetter = { id ->
-                            diaryRepo.deleteSupportLetter(id)
-                        },
-                        onOpenApiKeyConfig = { showApiKeyConfigDialog = true }
-                    )
-                }
-            }
-        }
-
-        // 3B. CARTA DO DIÁRIO (Cartas autorais para o Bebê, Família ou Futuro — sincronizadas na nuvem)
-        item {
-            AuraExpandableSectionCard(
-                title = "✉️ Carta do Diário (Para o Bebê, Família & Futuro)",
-                subtitle = "Escreva e guarde cartas afetivas sincronizadas com segurança na sua família",
-                icon = Icons.Default.EditNote,
-                accentColor = Color(customizationConfig.diaryColorHex),
-                badgeText = "${diaryState.diaryLetters.size} cartas",
-                initiallyExpanded = false,
-                testTag = "expandable_diary_letters_section"
-            ) {
-                PersonalDiaryLettersCard(
-                    letters = diaryState.diaryLetters,
-                    defaultAuthorName = customizationConfig.profileName.takeIf {
-                        it.isNotBlank() && !it.equals("Você", ignoreCase = true)
-                    } ?: "Família",
-                    babyNameHint = customizationConfig.babyName,
-                    selectedEpochDay = selectedDayEpoch,
-                    onSaveLetter = { title, recipientLabel, bodyText ->
-                        diaryRepo.saveDiaryLetter(
-                            title = title,
-                            content = bodyText,
-                            recipientLabel = recipientLabel,
-                            authorName = customizationConfig.profileName.takeIf {
-                                it.isNotBlank() && !it.equals("Você", ignoreCase = true)
-                            } ?: "Família"
-                        )
-                        triggerFeedback("Carta do Diário salva e sincronizada!")
-                    },
-                    onDeleteLetter = { id ->
-                        diaryRepo.deleteDiaryLetter(id)
-                        triggerFeedback("Carta do Diário removida.")
-                    }
-                )
-            }
-        }
-
-        // 4. NOVO REGISTRO DE HUMOR E SINTOMAS POR HORA (Menu Expansível - Somente se marcado no questionário)
-        if (customizationConfig.hourlyMoodEnabled) {
-            item {
-                val formattedSelectedTime = String.format(Locale.US, "%02d:%02d", entryHour, entryMinute)
-                AuraExpandableSectionCard(
-                    title = "📝 Registrar Humor & Sintomas por Hora",
-                    subtitle = "Carimbo das $formattedSelectedTime • Humor, tags e relato livre",
-                    icon = Icons.Default.EditNote,
-                    accentColor = Color(customizationConfig.diaryColorHex),
-                    badgeText = formattedSelectedTime,
-                    initiallyExpanded = false,
-                    testTag = "card_new_diary_entry"
-                ) {
-                    // Quick Hour Adjuster Chips
-                    val presetHours = remember {
-                        listOf(8 to 0, 10 to 30, 13 to 0, 16 to 0, 19 to 30, 22 to 0)
-                    }
-                    val isPresetSelected = presetHours.any { (h, m) -> entryHour == h && entryMinute == m }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Horário:",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        FilterChip(
-                            selected = !isPresetSelected,
-                            onClick = {
-                                val now = LocalTime.now()
-                                entryHour = now.hour
-                                entryMinute = now.minute
-                            },
-                            label = {
-                                val labelTime = if (!isPresetSelected) {
-                                    formattedSelectedTime
-                                } else {
-                                    LocalTime.now().let { String.format(Locale.US, "%02d:%02d", it.hour, it.minute) }
-                                }
-                                Text("Agora ($labelTime)")
-                            }
-                        )
-                        presetHours.forEach { (h, m) ->
-                            val isSel = entryHour == h && entryMinute == m
-                            FilterChip(
-                                selected = isSel,
-                                onClick = {
-                                    entryHour = h
-                                    entryMinute = m
-                                },
-                                label = { Text(String.format(Locale.US, "%02d:%02d", h, m)) }
-                            )
-                        }
-                    }
-
-                // Mood Selection Chips
-                Text(
-                    text = "1. Como está o seu humor agora?",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold
-                )
-
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    PrivateDiaryCatalog.moodOptions.forEach { mood ->
-                        val isSelected = selectedMoodId == mood.id
-                        val moodColor = Color(mood.colorHex.toInt())
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = if (isSelected) {
-                                moodColor.copy(alpha = 0.22f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                            },
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .border(
-                                    width = if (isSelected) 2.dp else 1.dp,
-                                    color = if (isSelected) moodColor else Color.Transparent,
-                                    shape = RoundedCornerShape(50)
-                                )
-                                .clickable { selectedMoodId = mood.id }
-                                .testTag("mood_chip_${mood.id}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(text = mood.emoji)
-                                Text(
-                                    text = mood.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
-                                    color = if (isSelected) moodColor else MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Symptom Multi-Tags Selection
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "2. Sintomas ou Sensações (múltipla escolha)",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    TextButton(
-                        onClick = { showAddSymptomDialog = true },
-                        modifier = Modifier.testTag("btn_add_custom_symptom")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Nova Tag", style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    allSymptomTags.forEach { tag ->
-                        val isSelected = selectedSymptoms.contains(tag)
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = {
-                                if (isSelected) {
-                                    selectedSymptoms.remove(tag)
-                                } else {
-                                    selectedSymptoms.add(tag)
-                                }
-                            },
-                            label = { Text(tag) }
-                        )
-                    }
-                }
-
-                // Free text input
+        // Busca inline (quando aberta)
+        if (isSearchOpen) {
+            item(key = "diary_inline_search") {
                 OutlinedTextField(
-                    value = freeTextInput,
-                    onValueChange = { freeTextInput = it },
-                    label = { Text("3. Relato livre (pensamentos, gatilhos ou observações)") },
-                    placeholder = { Text("Ex.: Hoje acordei bem disposto, sem dor de cabeça...") },
-                    minLines = 2,
-                    maxLines = 4,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("input_diary_free_text")
-                )
-
-                Button(
-                    onClick = {
-                        diaryRepo.addDiaryEntry(
-                            epochDay = selectedDayEpoch,
-                            hour = entryHour,
-                            minute = entryMinute,
-                            moodId = selectedMoodId,
-                            symptomTags = selectedSymptoms.toList(),
-                            freeText = freeTextInput
-                        )
-                        freeTextInput = ""
-                        triggerFeedback("Registro das $formattedSelectedTime salvo na linha do tempo do Diário Privado!")
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Buscar por palavra, título ou tag...") },
+                    singleLine = true,
+                    leadingIcon = {
+                        Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                     },
-                    shape = RoundedCornerShape(50),
+                    trailingIcon = {
+                        if (searchQuery.isNotBlank()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Limpar busca", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("btn_save_diary_entry")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Salvar Registro das $formattedSelectedTime",
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
+                        .testTag("diary_search_input")
+                )
             }
         }
+
+        // 2. CONVITE IMEDIATO PARA ESCREVER ("Folha de Hoje")
+        item(key = "diary_today_leaf") {
+            DiaryTodayLeafPrompt(
+                todayDate = todayDate,
+                accentColor = diaryAccentColor,
+                onOpenNewEntry = {
+                    editorInitialEntry = null
+                    editorInitialEpochDay = selectedFilterDayEpoch ?: todayEpoch
+                    editorStartVoice = false
+                    isEditorOpen = true
+                },
+                onOpenNewEntryWithVoice = {
+                    editorInitialEntry = null
+                    editorInitialEpochDay = selectedFilterDayEpoch ?: todayEpoch
+                    editorStartVoice = true
+                    isEditorOpen = true
+                }
+            )
         }
 
-        // 5. LINHA DO TEMPO DIÁRIA ORDENADA POR HORA + ALTERNADOR DE MODO DE LEITURA
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
+        // 3. FEED EDITORIAL AGRUPADO POR DIA (sem caixas pesadas)
+        if (groupedByDay.isEmpty()) {
+            item(key = "diary_empty_editorial") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 28.dp, horizontal = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
-                        text = "Linha do Tempo do Dia (${dayEntries.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Text(
-                        text = "Ordenada por hora",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = if (searchQuery.isNotBlank()) {
+                            "Nenhuma anotação encontrada para \"$searchQuery\""
+                        } else {
+                            "Nenhuma anotação neste período"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                }
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable { diaryCompactReadingMode = !diaryCompactReadingMode }
-                        .testTag("btn_toggle_diary_reading_mode")
-                ) {
-                    Text(
-                        text = if (diaryCompactReadingMode) "📖 Modo: Compacto" else "📖 Modo: Expandido",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                }
-            }
-        }
-
-        if (dayEntries.isEmpty()) {
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(cardRadius),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                    )
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                    OutlinedButton(
+                        onClick = {
+                            editorInitialEntry = null
+                            editorInitialEpochDay = selectedFilterDayEpoch ?: todayEpoch
+                            editorStartVoice = false
+                            isEditorOpen = true
+                        },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.testTag("btn_new_diary_note")
                     ) {
-                        Text(
-                            text = "📔 Nenhum registro neste dia ainda",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Registre seu humor e sintomas acima ou use o microfone no cabeçalho superior por voz.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Nova anotação", fontWeight = FontWeight.Bold)
                     }
                 }
             }
         } else {
-            items(dayEntries, key = { it.id }) { entry ->
-                PrivateDiaryTimelineItemCard(
-                    entry = entry,
-                    compactReadingMode = diaryCompactReadingMode,
-                    onEdit = { editingEntry = entry },
-                    onDelete = { deletingEntry = entry }
-                )
-            }
-        }
-
-        item {
-            Spacer(modifier = Modifier.height(88.dp))
-        }
-    }
-
-    if (showAddSymptomDialog) {
-        AlertDialog(
-            onDismissRequest = { showAddSymptomDialog = false },
-            title = { Text("Nova Tag de Sintoma / Sensação", fontWeight = FontWeight.Bold) },
-            text = {
-                OutlinedTextField(
-                    value = newSymptomInput,
-                    onValueChange = { newSymptomInput = it },
-                    label = { Text("Nome do sintoma ou sensação") },
-                    placeholder = { Text("Ex.: Sensibilidade à luz, Azia, Calma...") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val clean = newSymptomInput.trim()
-                        if (clean.isNotBlank()) {
-                            diaryRepo.addCustomSymptomTag(clean)
-                            if (!selectedSymptoms.contains(clean)) {
-                                selectedSymptoms.add(clean)
-                            }
-                            newSymptomInput = ""
-                            showAddSymptomDialog = false
-                            triggerFeedback("Tag '$clean' adicionada!")
-                        }
-                    }
-                ) {
-                    Text("Adicionar")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddSymptomDialog = false }) {
-                    Text("Cancelar")
-                }
-            }
-        )
-    }
-
-    // Edit Diary Entry Dialog
-    val currentEditingEntry = editingEntry
-    if (currentEditingEntry != null) {
-        var editDateDigits by remember(currentEditingEntry) {
-            mutableStateOf(OmniDateMaskUtils.epochDayToDigits(currentEditingEntry.epochDay))
-        }
-        var editHourText by remember(currentEditingEntry) {
-            mutableStateOf(String.format(Locale.US, "%02d", currentEditingEntry.hour))
-        }
-        var editMinuteText by remember(currentEditingEntry) {
-            mutableStateOf(String.format(Locale.US, "%02d", currentEditingEntry.minute))
-        }
-        var editMoodId by remember(currentEditingEntry) {
-            mutableStateOf(currentEditingEntry.moodId)
-        }
-        val editSymptoms = remember(currentEditingEntry) {
-            mutableStateListOf<String>().apply { addAll(currentEditingEntry.symptomTags) }
-        }
-        var editFreeText by remember(currentEditingEntry) {
-            mutableStateOf(currentEditingEntry.freeText)
-        }
-
-        AlertDialog(
-            onDismissRequest = { editingEntry = null },
-            title = { Text("Editar Registro do Diário Privado", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        MaskedDateTextField(
-                            digitsValue = editDateDigits,
-                            onDigitsChange = { editDateDigits = it },
-                            label = "Data (DD/MM/AAAA)",
-                            modifier = Modifier.weight(1.3f),
-                            testTag = "edit_diary_date_masked_input"
-                        )
-                        OutlinedTextField(
-                            value = editHourText,
-                            onValueChange = { editHourText = it.filter { ch -> ch.isDigit() }.take(2) },
-                            label = { Text("Hora") },
-                            singleLine = true,
-                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
-                            ),
-                            modifier = Modifier.weight(0.6f)
-                        )
-                        OutlinedTextField(
-                            value = editMinuteText,
-                            onValueChange = { editMinuteText = it.filter { ch -> ch.isDigit() }.take(2) },
-                            label = { Text("Min") },
-                            singleLine = true,
-                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
-                            ),
-                            modifier = Modifier.weight(0.6f)
-                        )
-                    }
-
-                    Text("Humor:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        PrivateDiaryCatalog.moodOptions.forEach { mood ->
-                            FilterChip(
-                                selected = editMoodId == mood.id,
-                                onClick = { editMoodId = mood.id },
-                                label = { Text("${mood.emoji} ${mood.label}", style = MaterialTheme.typography.labelSmall) }
-                            )
-                        }
-                    }
-
-                    Text("Sintomas / Sensações:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        allSymptomTags.forEach { tag ->
-                            val isSel = editSymptoms.contains(tag)
-                            FilterChip(
-                                selected = isSel,
-                                onClick = {
-                                    if (isSel) editSymptoms.remove(tag) else editSymptoms.add(tag)
-                                },
-                                label = { Text(tag, style = MaterialTheme.typography.labelSmall) }
-                            )
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = editFreeText,
-                        onValueChange = { editFreeText = it },
-                        label = { Text("Relato livre") },
-                        minLines = 2,
-                        maxLines = 4,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("edit_diary_free_text_input")
+            groupedByDay.forEach { (dayEp, dayList) ->
+                item(key = "diary_day_hdr_$dayEp") {
+                    Text(
+                        text = formatDayHeaderEditorialPt(dayEp),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = diaryAccentColor,
+                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp, start = 4.dp)
                     )
                 }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val newEpochDay = OmniDateMaskUtils.digitsToEpochDayOrNull(editDateDigits)
-                            ?: currentEditingEntry.epochDay
-                        val h = (editHourText.toIntOrNull() ?: currentEditingEntry.hour).coerceIn(0, 23)
-                        val m = (editMinuteText.toIntOrNull() ?: currentEditingEntry.minute).coerceIn(0, 59)
-                        diaryRepo.updateDiaryEntry(
-                            entryId = currentEditingEntry.id,
-                            epochDay = newEpochDay,
-                            hour = h,
-                            minute = m,
-                            moodId = editMoodId,
-                            symptomTags = editSymptoms.toList(),
-                            freeText = editFreeText
-                        )
-                        editingEntry = null
-                        triggerFeedback("Registro do diário atualizado com sucesso!")
-                    },
-                    modifier = Modifier.testTag("confirm_edit_diary_entry_btn")
-                ) {
-                    Text("Salvar Alterações")
+                items(dayList, key = { it.id }) { entry ->
+                    DiaryEditorialEntryRow(
+                        entry = entry,
+                        onClick = { readingEntry = entry }
+                    )
                 }
+            }
+        }
+
+        item { Spacer(modifier = Modifier.height(72.dp)) }
+    }
+
+    // Calendário mensal com pontinhos nos dias com registro
+    if (showMonthlyCalendar) {
+        DiaryMonthlyCalendarDialog(
+            initialMonth = selectedYearMonth,
+            selectedFilterDayEpoch = selectedFilterDayEpoch,
+            entriesByEpochDay = entriesByEpochDayCount,
+            accentColor = diaryAccentColor,
+            onSelectMonthAndOptionalDay = { month, dayEp ->
+                selectedYearMonth = month
+                selectedFilterDayEpoch = dayEp
+                showMonthlyCalendar = false
             },
-            dismissButton = {
-                TextButton(onClick = { editingEntry = null }) {
-                    Text("Cancelar")
+            onDismiss = { showMonthlyCalendar = false }
+        )
+    }
+
+    // Editor em Página Cheia (Novo ou Edição)
+    if (isEditorOpen) {
+        DiaryFullScreenEditorDialog(
+            initialEntry = editorInitialEntry,
+            initialEpochDay = editorInitialEpochDay,
+            startVoiceImmediately = editorStartVoice,
+            allCustomAndSymptomTags = allSymptomTags,
+            accentColor = diaryAccentColor,
+            onAddCustomTag = { newTag ->
+                diaryRepo.addCustomSymptomTag(newTag)
+            },
+            onSave = { existingId, epDay, h, m, moodId, tags, encodedFreeText ->
+                if (existingId != null) {
+                    diaryRepo.updateDiaryEntry(
+                        entryId = existingId,
+                        epochDay = epDay,
+                        hour = h,
+                        minute = m,
+                        moodId = moodId,
+                        symptomTags = tags,
+                        freeText = encodedFreeText
+                    )
+                    triggerFeedback("Anotação atualizada!")
+                } else {
+                    diaryRepo.addDiaryEntry(
+                        epochDay = epDay,
+                        hour = h,
+                        minute = m,
+                        moodId = moodId,
+                        symptomTags = tags,
+                        freeText = encodedFreeText
+                    )
+                    val savedDate = LocalDate.ofEpochDay(epDay)
+                    selectedYearMonth = YearMonth.from(savedDate)
+                    triggerFeedback("Anotação salva no Diário!")
                 }
+                isEditorOpen = false
+                editorInitialEntry = null
+                editorStartVoice = false
+            },
+            onDismiss = {
+                isEditorOpen = false
+                editorInitialEntry = null
+                editorStartVoice = false
             }
         )
     }
 
-    // Delete Diary Entry Confirmation Dialog
+    // Modo Leitura Limpo em Página Cheia
+    val currentReading = readingEntry
+    if (currentReading != null) {
+        val latestReading = remember(currentReading.id, diaryState.entries) {
+            diaryState.entries.firstOrNull { it.id == currentReading.id } ?: currentReading
+        }
+        DiaryFullScreenReaderDialog(
+            entry = latestReading,
+            showAiSupportAction = customizationConfig.aiSupportLetterEnabled,
+            accentColor = diaryAccentColor,
+            onEdit = {
+                readingEntry = null
+                editorInitialEntry = latestReading
+                editorInitialEpochDay = latestReading.epochDay
+                editorStartVoice = false
+                isEditorOpen = true
+            },
+            onDelete = {
+                deletingEntry = latestReading
+            },
+            onGenerateSupportLetterForDay = {
+                val targetEp = latestReading.epochDay
+                readingEntry = null
+                aiSupportTargetEpochDay = targetEp
+                lettersHubTab = 0
+                showLettersHubDialog = true
+                scope.launch {
+                    isGeneratingLetter = true
+                    val generated = diaryRepo.generatePersonalizedSupportLetter(
+                        userName = customizationConfig.profileName.takeIf {
+                            it.isNotBlank() && !it.equals("Você", ignoreCase = true)
+                        } ?: "Membro",
+                        targetEpochDay = targetEp,
+                        overrideApiKey = customizationConfig.getEffectiveGeminiApiKey()
+                    )
+                    activeLetter = generated
+                    isGeneratingLetter = false
+                    if (generated.cloudNotice.isNotBlank()) {
+                        onShowBannerMessage(generated.cloudNotice)
+                    }
+                }
+            },
+            onDismiss = { readingEntry = null }
+        )
+    }
+
+    // Central de Cartas (Carta de Apoio IA + Cartas para o Futuro / Diário)
+    if (showLettersHubDialog) {
+        Dialog(
+            onDismissRequest = { showLettersHubDialog = false },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            BackHandler { showLettersHubDialog = false }
+            Surface(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .testTag("diary_letters_hub_dialog"),
+                color = MaterialTheme.colorScheme.background
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { showLettersHubDialog = false }) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Fechar Cartas")
+                            }
+                            Text(
+                                text = "Cartas do Diário",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (customizationConfig.aiSupportLetterEnabled) {
+                            FilterChip(
+                                selected = lettersHubTab == 0,
+                                onClick = { lettersHubTab = 0 },
+                                label = {
+                                    Text(
+                                        text = "✨ Carta de Apoio IA (${diaryState.savedSupportLetters.size})",
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                shape = organicButtonShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("expandable_support_letter_section")
+                            )
+                        }
+                        FilterChip(
+                            selected = lettersHubTab == 1 || !customizationConfig.aiSupportLetterEnabled,
+                            onClick = { lettersHubTab = 1 },
+                            label = {
+                                Text(
+                                    text = "✉️ Para o Futuro (${diaryState.diaryLetters.size})",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            shape = organicButtonShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("expandable_diary_letters_section")
+                        )
+                    }
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(top = 6.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (lettersHubTab == 0 && customizationConfig.aiSupportLetterEnabled) {
+                            SupportLetterGeneratorCard(
+                                diaryState = diaryState,
+                                hasProfileApiKey = customizationConfig.getEffectiveGeminiApiKey().isNotBlank(),
+                                activeLetter = activeLetter,
+                                isGenerating = isGeneratingLetter,
+                                showHistory = showSavedLettersHistory,
+                                onToggleHistory = { showSavedLettersHistory = !showSavedLettersHistory },
+                                onGenerateLetter = {
+                                    scope.launch {
+                                        isGeneratingLetter = true
+                                        val generated = diaryRepo.generatePersonalizedSupportLetter(
+                                            userName = customizationConfig.profileName.takeIf {
+                                                it.isNotBlank() && !it.equals("Você", ignoreCase = true)
+                                            } ?: "Membro",
+                                            targetEpochDay = aiSupportTargetEpochDay,
+                                            overrideApiKey = customizationConfig.getEffectiveGeminiApiKey()
+                                        )
+                                        activeLetter = generated
+                                        isGeneratingLetter = false
+                                        if (generated.cloudNotice.isNotBlank()) {
+                                            onShowBannerMessage(generated.cloudNotice)
+                                        }
+                                    }
+                                },
+                                onSaveLetter = { letter ->
+                                    diaryRepo.saveSupportLetterToHistory(letter)
+                                    onShowBannerMessage("Carta de Apoio salva no seu histórico privado!")
+                                },
+                                onDeleteLetter = { id ->
+                                    diaryRepo.deleteSupportLetter(id)
+                                },
+                                onOpenApiKeyConfig = { showApiKeyConfigDialog = true }
+                            )
+                        } else {
+                            PersonalDiaryLettersCard(
+                                letters = diaryState.diaryLetters,
+                                defaultAuthorName = customizationConfig.profileName.takeIf {
+                                    it.isNotBlank() && !it.equals("Você", ignoreCase = true)
+                                } ?: "Família",
+                                babyNameHint = customizationConfig.babyName,
+                                selectedEpochDay = aiSupportTargetEpochDay,
+                                onSaveLetter = { title, recipientLabel, bodyText ->
+                                    diaryRepo.saveDiaryLetter(
+                                        title = title,
+                                        content = bodyText,
+                                        recipientLabel = recipientLabel,
+                                        authorName = customizationConfig.profileName.takeIf {
+                                            it.isNotBlank() && !it.equals("Você", ignoreCase = true)
+                                        } ?: "Família"
+                                    )
+                                    triggerFeedback("Carta do Diário salva e sincronizada!")
+                                },
+                                onDeleteLetter = { id ->
+                                    diaryRepo.deleteDiaryLetter(id)
+                                    triggerFeedback("Carta do Diário removida.")
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Confirmação em 2 etapas para excluir registro do diário
     val entryToDelete = deletingEntry
     if (entryToDelete != null) {
         OmniConfirmDeleteDialog(
@@ -1469,6 +1127,9 @@ fun PrivateDiaryScreen(
             message = "Deseja excluir o registro das ${entryToDelete.timeFormatted}?",
             onConfirm = {
                 diaryRepo.deleteDiaryEntry(entryToDelete.id)
+                if (readingEntry?.id == entryToDelete.id) {
+                    readingEntry = null
+                }
                 deletingEntry = null
                 triggerFeedback("Registro do diário excluído!")
             },
@@ -1479,7 +1140,7 @@ fun PrivateDiaryScreen(
     if (showApiKeyConfigDialog) {
         LocalGeminiApiKeyDialog(
             diaryRepo = diaryRepo,
-            initialProfileKey = customizationConfig.geminiApiKey,
+            initialProfileKey = customizationConfig.getEffectiveGeminiApiKey(),
             onDismiss = { showApiKeyConfigDialog = false },
             onSaved = { updatedKey ->
                 customizationRepo?.updateGeminiApiKey(updatedKey)
@@ -2161,14 +1822,10 @@ private fun FamilyMuralSharedSubScreen(
         ShoppingCategoryCatalog.canonicalAisles + customCats
     }
 
-    // Shopping list states
+    // Shopping list states (form moved to clean modal dialog)
     var selectedShoppingFilter by rememberSaveable { mutableStateOf("TODOS") }
-    var newShopTitle by remember { mutableStateOf("") }
-    var newShopCategory by rememberSaveable { mutableStateOf(ShoppingCategoryCatalog.MERCADO) }
-    var useCustomNewCategory by rememberSaveable { mutableStateOf(false) }
-    var customNewCategoryDraft by remember { mutableStateOf("") }
-    var newShopQuantity by remember { mutableStateOf("1 un") }
-    val quantityPresets = remember { listOf("1 un", "2x", "3x", "1 kg", "500g", "1 cx") }
+    var showAddShoppingModal by remember { mutableStateOf(false) }
+    var showAddNoteModal by remember { mutableStateOf(false) }
     var showBoughtSection by rememberSaveable { mutableStateOf(true) }
 
     // Price quotes, History & Receipt scanning states
@@ -2284,19 +1941,6 @@ private fun FamilyMuralSharedSubScreen(
                 }
             }
         }
-
-    // Notes ("Recados") states
-    var newNoteTitle by remember { mutableStateOf("") }
-    var newNoteDetails by remember { mutableStateOf("") }
-    var newNoteImportance by remember { mutableStateOf(com.example.data.MuralImportanceLevel.NORMAL) }
-    var newNotePinned by remember { mutableStateOf(true) }
-    var newNoteHasSchedule by remember { mutableStateOf(false) }
-    var newNoteDateDigits by remember {
-        mutableStateOf(OmniDateMaskUtils.epochDayToDigits(com.example.data.DateCalendarUtils.todayEpochDay()))
-    }
-    var newNoteHourText by remember { mutableStateOf("09") }
-    var newNoteMinuteText by remember { mutableStateOf("00") }
-    var newNoteAlarmEnabled by remember { mutableStateOf(true) }
 
     var editingNoteItem by remember { mutableStateOf<com.example.data.FamilyMuralItem?>(null) }
 
@@ -2766,9 +2410,9 @@ private fun FamilyMuralSharedSubScreen(
 
         if (activeMuralTab == 0) {
             // =========================================================================
-            // SUB-ABA 0: LISTA DE COMPRAS (Corredores, Cotações IA, Memória e Cupom)
+            // SUB-ABA 0: LISTA DE COMPRAS (Topo enxuto + barra + Adicionar + checklist imediato)
             // =========================================================================
-            item {
+            item(key = "shopping_top_summary") {
                 ShoppingSummaryAndToolbarCard(
                     pendingItemsCount = shoppingOnlyItems.count { !it.done },
                     checkedItemsCount = shoppingOnlyItems.count { it.done },
@@ -2792,187 +2436,46 @@ private fun FamilyMuralSharedSubScreen(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
-                    onOpenPriceHistory = { showPriceHistoryDialog = true }
+                    onOpenPriceHistory = { showPriceHistoryDialog = true },
+                    onClearCompletedClick = {
+                        val catToClear = if (selectedShoppingFilter == "TODOS") null else selectedShoppingFilter
+                        onClearCompletedMuralItems(catToClear)
+                        localTick++
+                    }
                 )
             }
 
-            item {
-                Card(
+            // Compact 1-line trigger bar: "+ Adicionar item à lista..." -> opens modal
+            item(key = "shopping_quick_add_bar") {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, accentColor.copy(alpha = 0.28f), RoundedCornerShape(cardRadius)),
-                    shape = RoundedCornerShape(cardRadius),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { showAddShoppingModal = true }
+                        .testTag("btn_open_add_shopping_modal")
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = "🛒 Adicionar Item à Lista de Compras",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.ExtraBold
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Adicionar item",
+                            tint = accentColor,
+                            modifier = Modifier.size(20.dp)
                         )
-
-                        // Aisle chips + custom "Outra..." option
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            availableShoppingCategories.forEach { cat ->
-                                FilterChip(
-                                    selected = !useCustomNewCategory && newShopCategory.equals(cat, ignoreCase = true),
-                                    onClick = {
-                                        useCustomNewCategory = false
-                                        newShopCategory = cat
-                                        if (selectedShoppingFilter != "TODOS") {
-                                            selectedShoppingFilter = cat
-                                        }
-                                    },
-                                    label = {
-                                        Text(
-                                            text = "${ShoppingCategoryCatalog.emojiFor(cat)} $cat",
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    },
-                                    shape = organicButtonShape
-                                )
-                            }
-                            FilterChip(
-                                selected = useCustomNewCategory,
-                                onClick = { useCustomNewCategory = true },
-                                label = { Text("✏️ Outra...", maxLines = 1, softWrap = false) },
-                                shape = organicButtonShape
-                            )
-                        }
-
-                        AnimatedVisibility(visible = useCustomNewCategory) {
-                            OutlinedTextField(
-                                value = customNewCategoryDraft,
-                                onValueChange = { customNewCategoryDraft = it.take(36) },
-                                label = { Text("Categoria / corredor personalizado") },
-                                placeholder = { Text("Ex.: Pet Shop, Suplementos...") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-
-                        val resolvedAddCategory = if (useCustomNewCategory) {
-                            customNewCategoryDraft.trim().ifBlank { ShoppingCategoryCatalog.OUTROS }
-                        } else {
-                            newShopCategory
-                        }
-
-                        // Compact Item + Quantity input row
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedTextField(
-                                value = newShopTitle,
-                                onValueChange = { newShopTitle = it },
-                                label = { Text("Item ($resolvedAddCategory)") },
-                                placeholder = { Text("Ex.: Leite, Fralda, Dipirona...") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .weight(1.8f)
-                                    .testTag("input_mural_new_title")
-                            )
-                            OutlinedTextField(
-                                value = newShopQuantity,
-                                onValueChange = { newShopQuantity = it.take(16) },
-                                label = { Text("Qtd.") },
-                                placeholder = { Text("1 un") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .weight(0.85f)
-                                    .testTag("input_mural_new_quantity")
-                            )
-                        }
-
-                        // Quick quantity presets + Add button
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            quantityPresets.forEach { preset ->
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = if (newShopQuantity == preset) {
-                                        accentColor.copy(alpha = 0.22f)
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                                    },
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .clickable { newShopQuantity = preset }
-                                ) {
-                                    Text(
-                                        text = preset,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (newShopQuantity == preset) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (newShopQuantity == preset) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        Button(
-                            onClick = {
-                                if (newShopTitle.isNotBlank()) {
-                                    onAddMuralItem(
-                                        newShopTitle.trim(),
-                                        "",
-                                        resolvedAddCategory,
-                                        false,
-                                        false,
-                                        newShopQuantity.trim().ifBlank { "1 un" },
-                                        com.example.data.MuralImportanceLevel.NORMAL,
-                                        "",
-                                        "",
-                                        false
-                                    )
-                                    newShopTitle = ""
-                                    newShopQuantity = "1 un"
-                                    if (useCustomNewCategory && customNewCategoryDraft.isNotBlank()) {
-                                        newShopCategory = customNewCategoryDraft.trim()
-                                        useCustomNewCategory = false
-                                        customNewCategoryDraft = ""
-                                    }
-                                    localTick++
-                                }
-                            },
-                            enabled = newShopTitle.isNotBlank(),
-                            shape = organicButtonShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("btn_add_mural_item_confirm")
-                        ) {
-                            Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Adicionar em $resolvedAddCategory",
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = "Adicionar item à lista...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -3190,223 +2693,31 @@ private fun FamilyMuralSharedSubScreen(
             }
         } else {
             // =========================================================================
-            // SUB-ABA 1: RECADOS (Unifica notas fixadas e normais + Nível de Importância)
+            // SUB-ABA 1: RECADOS (Lista imediatamente no topo + botão limpo + Novo Recado)
             // =========================================================================
-            item {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, accentColor.copy(alpha = 0.28f), RoundedCornerShape(cardRadius)),
-                    shape = RoundedCornerShape(cardRadius),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            item(key = "notes_top_action_row") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    Text(
+                        text = "Recados da Família (${allNotesItems.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = accentColor
+                    )
+                    Button(
+                        onClick = { showAddNoteModal = true },
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("btn_open_add_note_modal")
                     ) {
-                        Text(
-                            text = "📌 Novo Recado / Nota da Família",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-
-                        OutlinedTextField(
-                            value = newNoteTitle,
-                            onValueChange = { newNoteTitle = it },
-                            label = { Text("Título do Recado") },
-                            placeholder = { Text("Ex.: Técnico da internet vem às 14h / Lembrete da escola...") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("input_mural_note_title")
-                        )
-
-                        OutlinedTextField(
-                            value = newNoteDetails,
-                            onValueChange = { newNoteDetails = it },
-                            label = { Text("Detalhes da nota (opcional)") },
-                            minLines = 2,
-                            maxLines = 4,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("input_mural_new_notes")
-                        )
-
-                        // Importance Level Selector: Normal, Importante, Muito Importante
-                        Text(
-                            text = "Nível de Importância:",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            listOf(
-                                Triple(com.example.data.MuralImportanceLevel.NORMAL, "Normal", accentColor),
-                                Triple(com.example.data.MuralImportanceLevel.IMPORTANTE, "⚠️ Importante", Color(0xFFD97706)),
-                                Triple(com.example.data.MuralImportanceLevel.MUITO_IMPORTANTE, "🚨 Muito Importante", Color(0xFFE53935))
-                            ).forEach { (code, label, badgeColor) ->
-                                val isSelected = newNoteImportance == code
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = if (isSelected) badgeColor.copy(alpha = 0.20f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .then(
-                                            if (isSelected) Modifier.border(1.5.dp, badgeColor, RoundedCornerShape(50))
-                                            else Modifier
-                                        )
-                                        .clickable { newNoteImportance = code }
-                                        .testTag("mural_importance_chip_$code")
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
-                                        color = if (isSelected) badgeColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        // Optional Pin & Optional Due Date/Time + Alarm
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            FilterChip(
-                                selected = newNotePinned,
-                                onClick = { newNotePinned = !newNotePinned },
-                                label = { Text("📌 Fixar no topo", maxLines = 1, softWrap = false) }
-                            )
-                            FilterChip(
-                                selected = newNoteHasSchedule,
-                                onClick = { newNoteHasSchedule = !newNoteHasSchedule },
-                                label = { Text("⏰ Data & Alarme", maxLines = 1, softWrap = false) }
-                            )
-                        }
-
-                        AnimatedVisibility(visible = newNoteHasSchedule) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                MaskedDateTextField(
-                                    digitsValue = newNoteDateDigits,
-                                    onDigitsChange = { newNoteDateDigits = it },
-                                    label = "Data do Lembrete (DD/MM/AAAA)"
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedTextField(
-                                        value = newNoteHourText,
-                                        onValueChange = { newNoteHourText = it.filter { c -> c.isDigit() }.take(2) },
-                                        label = { Text("Hora (0-23)") },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    OutlinedTextField(
-                                        value = newNoteMinuteText,
-                                        onValueChange = { newNoteMinuteText = it.filter { c -> c.isDigit() }.take(2) },
-                                        label = { Text("Min (0-59)") },
-                                        singleLine = true,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Tocar alarme e notificação neste horário",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    androidx.compose.material3.Switch(
-                                        checked = newNoteAlarmEnabled,
-                                        onCheckedChange = { newNoteAlarmEnabled = it }
-                                    )
-                                }
-                            }
-                        }
-
-                        Button(
-                            onClick = {
-                                if (newNoteTitle.isNotBlank()) {
-                                    val ep = OmniDateMaskUtils.digitsToEpochDayOrNull(newNoteDateDigits)
-                                    val dateBr = if (newNoteHasSchedule && ep != null) {
-                                        com.example.data.DateCalendarUtils.formatEpochDayPt(ep)
-                                    } else ""
-                                    val h = (newNoteHourText.toIntOrNull() ?: 9).coerceIn(0, 23)
-                                    val m = (newNoteMinuteText.toIntOrNull() ?: 0).coerceIn(0, 59)
-                                    val timeStr = if (newNoteHasSchedule) {
-                                        com.example.data.DateCalendarUtils.formatTime(h, m)
-                                    } else ""
-                                    val finalAlarm = newNoteHasSchedule && newNoteAlarmEnabled
-
-                                    onAddMuralItem(
-                                        newNoteTitle.trim(),
-                                        newNoteDetails.trim(),
-                                        "Recados",
-                                        true,
-                                        newNotePinned,
-                                        "",
-                                        newNoteImportance,
-                                        dateBr,
-                                        timeStr,
-                                        finalAlarm
-                                    )
-                                    if (finalAlarm && dateBr.isNotBlank()) {
-                                        com.example.alarm.AlarmScheduler.scheduleMuralNoteAlarm(
-                                            context = context,
-                                            noteId = "mural_${System.currentTimeMillis()}",
-                                            title = newNoteTitle.trim(),
-                                            importanceLabel = com.example.data.MuralImportanceLevel.labelPt(newNoteImportance),
-                                            dueDateBr = dateBr,
-                                            dueTimeHHmm = timeStr
-                                        )
-                                    }
-                                    newNoteTitle = ""
-                                    newNoteDetails = ""
-                                    newNoteImportance = com.example.data.MuralImportanceLevel.NORMAL
-                                    newNoteHasSchedule = false
-                                    localTick++
-                                }
-                            },
-                            enabled = newNoteTitle.isNotBlank(),
-                            shape = organicButtonShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("btn_add_mural_note_confirm")
-                        ) {
-                            Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Publicar Recado no Mural",
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
+                        Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Novo Recado", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                     }
                 }
-            }
-
-            item {
-                Text(
-                    text = "📌 RECADOS & NOTAS DA FAMÍLIA (${allNotesItems.size})",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = accentColor
-                )
             }
 
             if (allNotesItems.isEmpty()) {
@@ -3629,6 +2940,205 @@ private fun FamilyMuralSharedSubScreen(
                 }
             }
         }
+    }
+
+    // Modal: Adicionar Item à Lista de Compras
+    if (showAddShoppingModal) {
+        AddShoppingItemDialog(
+            availableCategories = availableShoppingCategories,
+            initialCategory = if (selectedShoppingFilter == "TODOS") ShoppingCategoryCatalog.MERCADO else selectedShoppingFilter,
+            onDismiss = { showAddShoppingModal = false },
+            onAdd = { title, qty, category ->
+                onAddMuralItem(
+                    title,
+                    "",
+                    category,
+                    false,
+                    false,
+                    qty,
+                    com.example.data.MuralImportanceLevel.NORMAL,
+                    "",
+                    "",
+                    false
+                )
+                showAddShoppingModal = false
+                localTick++
+            }
+        )
+    }
+
+    // Modal: Novo Recado da Família
+    if (showAddNoteModal) {
+        var noteTitle by remember { mutableStateOf("") }
+        var noteDetails by remember { mutableStateOf("") }
+        var noteImportance by remember { mutableStateOf(com.example.data.MuralImportanceLevel.NORMAL) }
+        var notePinned by remember { mutableStateOf(true) }
+        var noteHasSchedule by remember { mutableStateOf(false) }
+        var noteDateDigits by remember {
+            mutableStateOf(OmniDateMaskUtils.epochDayToDigits(com.example.data.DateCalendarUtils.todayEpochDay()))
+        }
+        var noteHourText by remember { mutableStateOf("09") }
+        var noteMinText by remember { mutableStateOf("00") }
+        var noteAlarmEnabled by remember { mutableStateOf(true) }
+
+        AlertDialog(
+            onDismissRequest = { showAddNoteModal = false },
+            title = { Text("Novo Recado da Família", fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = noteTitle,
+                        onValueChange = { noteTitle = it },
+                        label = { Text("Título do Recado") },
+                        placeholder = { Text("Ex.: Técnico da internet vem às 14h...") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_mural_note_title")
+                    )
+                    OutlinedTextField(
+                        value = noteDetails,
+                        onValueChange = { noteDetails = it },
+                        label = { Text("Detalhes (opcional)") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_mural_new_notes")
+                    )
+                    Text(
+                        text = "Nível de Importância",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            com.example.data.MuralImportanceLevel.NORMAL to "Normal",
+                            com.example.data.MuralImportanceLevel.IMPORTANTE to "⚠️ Importante",
+                            com.example.data.MuralImportanceLevel.MUITO_IMPORTANTE to "🚨 Muito Importante"
+                        ).forEach { (code, label) ->
+                            FilterChip(
+                                selected = noteImportance == code,
+                                onClick = { noteImportance = code },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("mural_importance_chip_$code")
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = notePinned,
+                            onClick = { notePinned = !notePinned },
+                            label = { Text("📌 Fixar", maxLines = 1, softWrap = false) }
+                        )
+                        FilterChip(
+                            selected = noteHasSchedule,
+                            onClick = { noteHasSchedule = !noteHasSchedule },
+                            label = { Text("⏰ Data & Alarme", maxLines = 1, softWrap = false) }
+                        )
+                    }
+                    AnimatedVisibility(visible = noteHasSchedule) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MaskedDateTextField(
+                                digitsValue = noteDateDigits,
+                                onDigitsChange = { noteDateDigits = it },
+                                label = "Data (DD/MM/AAAA)"
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = noteHourText,
+                                    onValueChange = { noteHourText = it.filter { c -> c.isDigit() }.take(2) },
+                                    label = { Text("Hora (0-23)") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = noteMinText,
+                                    onValueChange = { noteMinText = it.filter { c -> c.isDigit() }.take(2) },
+                                    label = { Text("Min (0-59)") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Despertar alarme no horário", style = MaterialTheme.typography.labelSmall)
+                                Switch(
+                                    checked = noteAlarmEnabled,
+                                    onCheckedChange = { noteAlarmEnabled = it }
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (noteTitle.isNotBlank()) {
+                            val ep = OmniDateMaskUtils.digitsToEpochDayOrNull(noteDateDigits)
+                            val dateBr = if (noteHasSchedule && ep != null) {
+                                com.example.data.DateCalendarUtils.formatEpochDayPt(ep)
+                            } else ""
+                            val h = (noteHourText.toIntOrNull() ?: 9).coerceIn(0, 23)
+                            val m = (noteMinText.toIntOrNull() ?: 0).coerceIn(0, 59)
+                            val timeStr = if (noteHasSchedule) com.example.data.DateCalendarUtils.formatTime(h, m) else ""
+                            val finalAlarm = noteHasSchedule && noteAlarmEnabled
+                            onAddMuralItem(
+                                noteTitle.trim(),
+                                noteDetails.trim(),
+                                "Recados",
+                                true,
+                                notePinned,
+                                "",
+                                noteImportance,
+                                dateBr,
+                                timeStr,
+                                finalAlarm
+                            )
+                            if (finalAlarm && dateBr.isNotBlank()) {
+                                com.example.alarm.AlarmScheduler.scheduleMuralNoteAlarm(
+                                    context = context,
+                                    noteId = "mural_${System.currentTimeMillis()}",
+                                    title = noteTitle.trim(),
+                                    importanceLabel = com.example.data.MuralImportanceLevel.labelPt(noteImportance),
+                                    dueDateBr = dateBr,
+                                    dueTimeHHmm = timeStr
+                                )
+                            }
+                            showAddNoteModal = false
+                            localTick++
+                        }
+                    },
+                    enabled = noteTitle.isNotBlank(),
+                    modifier = Modifier.testTag("btn_add_mural_note_confirm")
+                ) {
+                    Text("Publicar", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddNoteModal = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
     }
 }
 

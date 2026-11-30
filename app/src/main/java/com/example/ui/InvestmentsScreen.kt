@@ -194,6 +194,8 @@ fun InvestmentsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // 1. Escopo + Ações Rápidas
+        val isSoloHousehold = household.members.size <= 1 && household.memberUids.size <= 1
+        val isPortfolioEmpty = scopedAssets.isEmpty() && scopedDividends.isEmpty() && summary.brokerageCashBrl <= 0.0
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
@@ -201,31 +203,42 @@ fun InvestmentsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("ALL" to "Tudo", PrivacyScope.FAMILY to "Familiar", PrivacyScope.PERSONAL to "Individual").forEach { (k, l) ->
-                            FilterChip(
-                                selected = scopeFilter == k,
-                                onClick = { scopeFilter = k },
-                                label = { Text(l, fontWeight = FontWeight.Bold) },
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier.testTag("investments_scope_$k")
-                            )
+                    if (!isSoloHousehold) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("ALL" to "Tudo", PrivacyScope.FAMILY to "Familiar", PrivacyScope.PERSONAL to "Individual").forEach { (k, l) ->
+                                FilterChip(
+                                    selected = scopeFilter == k,
+                                    onClick = { scopeFilter = k },
+                                    label = { Text(l, fontWeight = FontWeight.Bold) },
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier.testTag("investments_scope_$k")
+                                )
+                            }
                         }
+                    } else {
+                        Text(
+                            text = "Carteira & Proventos",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                    FilledTonalButton(
-                        onClick = { onRefreshQuotes(true) },
-                        enabled = !isRefreshingQuotes,
-                        shape = RoundedCornerShape(50),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("investments_refresh_quotes_btn")
-                    ) {
-                        if (isRefreshingQuotes) {
-                            CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Default.Refresh, contentDescription = "Atualizar Cotações", modifier = Modifier.size(16.dp))
+                    if (scopedAssets.isNotEmpty()) {
+                        FilledTonalButton(
+                            onClick = { onRefreshQuotes(true) },
+                            enabled = !isRefreshingQuotes,
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("investments_refresh_quotes_btn")
+                        ) {
+                            if (isRefreshingQuotes) {
+                                CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Default.Refresh, contentDescription = "Atualizar Cotações", modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Atualizar Cotações", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                         }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Atualizar Cotações", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                     }
                 }
                 if (!quoteStatusMessage.isNullOrBlank()) {
@@ -238,315 +251,366 @@ fun InvestmentsScreen(
             }
         }
 
-        // 2. Hero Card — Patrimônio Investido
-        item {
-            Card(
-                shape = RoundedCornerShape(cardRadius),
-                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("investments_hero_card")
-            ) {
-                Box(
+        if (isPortfolioEmpty) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(cardRadius),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                                    MaterialTheme.colorScheme.surface
+                        .testTag("investments_hero_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Carteira de Investimentos",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = "Ações, FIIs, Renda Fixa, ETFs e Cripto",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                editingAsset = null
+                                showAddAssetDialog = true
+                            },
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.testTag("investments_add_asset_btn")
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Começar Carteira de Investimentos", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { showBrokerageDialog = true },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.testTag("brokerage_deposit_btn")
+                    ) {
+                        Text("+ Saldo em Corretora", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = { showAddDividendDialog = true },
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text("+ Registrar Provento", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        } else {
+            // 2. Hero Card — Patrimônio Investido
+            item {
+                Card(
+                    shape = RoundedCornerShape(cardRadius),
+                    colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("investments_hero_card")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                        MaterialTheme.colorScheme.surface
+                                    )
                                 )
                             )
-                        )
-                        .padding(18.dp)
+                            .padding(18.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "PATRIMÔNIO INVESTIDO",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = maskedMoney(summary.totalInvestedPatrimonyBrl, hideValues),
+                                        style = MaterialTheme.typography.headlineMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        editingAsset = null
+                                        showAddAssetDialog = true
+                                    },
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier.testTag("investments_add_asset_btn")
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Novo Ativo", fontWeight = FontWeight.Bold)
+                                }
+                            }
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                HeroStatPill(
+                                    label = "Valor em Ativos",
+                                    value = maskedMoney(summary.totalAssetsValueBrl, hideValues)
+                                )
+                                HeroStatPill(
+                                    label = "Custo Aplicado",
+                                    value = maskedMoney(summary.totalCostBasisBrl, hideValues)
+                                )
+                                val priceColor = if (summary.totalPriceRoiBrl >= 0) IncomeEmerald else ExpenseCoral
+                                HeroStatPill(
+                                    label = "ROI Preço",
+                                    value = "${maskedMoney(summary.totalPriceRoiBrl, hideValues)} (${formatPct(summary.totalPriceRoiPercent)})",
+                                    valueColor = priceColor
+                                )
+                                val totalRoiColor = if (summary.totalRoiBrl >= 0) IncomeEmerald else ExpenseCoral
+                                HeroStatPill(
+                                    label = "ROI Total (+Div/Vendas)",
+                                    value = "${maskedMoney(summary.totalRoiBrl, hideValues)} (${formatPct(summary.totalRoiPercent)})",
+                                    valueColor = totalRoiColor
+                                )
+                                HeroStatPill(
+                                    label = "DY 12m / YoC",
+                                    value = "${String.format(Locale.US, "%.2f", summary.portfolioDy12mPercent)}% / ${String.format(Locale.US, "%.2f", summary.portfolioYoc12mPercent)}%",
+                                    valueColor = IncomeEmerald
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Conta Corretora / Investimentos
+            item {
+                Card(
+                    shape = RoundedCornerShape(cardRadius),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("investments_brokerage_card")
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
-                                Text(
-                                    text = "PATRIMÔNIO INVESTIDO",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    text = maskedMoney(summary.totalInvestedPatrimonyBrl, hideValues),
-                                    style = MaterialTheme.typography.headlineMedium.copy(fontFamily = JetBrainsMonoFontFamily),
-                                    fontWeight = FontWeight.ExtraBold
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.AccountBalance, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Text("Caixa na Corretora", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
                             }
-                            Button(
-                                onClick = {
-                                    editingAsset = null
-                                    showAddAssetDialog = true
-                                },
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier.testTag("investments_add_asset_btn")
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Novo Ativo", fontWeight = FontWeight.Bold)
-                            }
-                        }
-
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            HeroStatPill(
-                                label = "Valor em Ativos",
-                                value = maskedMoney(summary.totalAssetsValueBrl, hideValues)
-                            )
-                            HeroStatPill(
-                                label = "Custo Aplicado",
-                                value = maskedMoney(summary.totalCostBasisBrl, hideValues)
-                            )
-                            val priceColor = if (summary.totalPriceRoiBrl >= 0) IncomeEmerald else ExpenseCoral
-                            HeroStatPill(
-                                label = "ROI Preço",
-                                value = "${maskedMoney(summary.totalPriceRoiBrl, hideValues)} (${formatPct(summary.totalPriceRoiPercent)})",
-                                valueColor = priceColor
-                            )
-                            val totalRoiColor = if (summary.totalRoiBrl >= 0) IncomeEmerald else ExpenseCoral
-                            HeroStatPill(
-                                label = "ROI Total (+Div/Vendas)",
-                                value = "${maskedMoney(summary.totalRoiBrl, hideValues)} (${formatPct(summary.totalRoiPercent)})",
-                                valueColor = totalRoiColor
-                            )
-                            HeroStatPill(
-                                label = "DY 12m / YoC",
-                                value = "${String.format(Locale.US, "%.2f", summary.portfolioDy12mPercent)}% / ${String.format(Locale.US, "%.2f", summary.portfolioYoc12mPercent)}%",
-                                valueColor = IncomeEmerald
+                            Text(
+                                text = maskedMoney(summary.brokerageCashBrl, hideValues),
+                                style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                                fontWeight = FontWeight.ExtraBold,
+                                color = IncomeEmerald
                             )
                         }
-
-                        Text(
-                            text = "Separado do Saldo Total em Contas (Resumo) para não distorcer seu orçamento mensal.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        // 3. Conta Corretora / Investimentos
-        item {
-            Card(
-                shape = RoundedCornerShape(cardRadius),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("investments_brokerage_card")
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Default.AccountBalance, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Column {
-                                Text("Corretora / Investimentos", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
-                                Text("Saldo livre para novos aportes e proventos", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                        Text(
-                            text = maskedMoney(summary.brokerageCashBrl, hideValues),
-                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFontFamily),
-                            fontWeight = FontWeight.ExtraBold,
-                            color = IncomeEmerald
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Proventos acumulados: ${maskedMoney(summary.totalDividendsReceivedAllBrl, hideValues)} • Lucro realizado: ${maskedMoney(summary.totalRealizedProfitBrl, hideValues)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(
-                            onClick = { showBrokerageDialog = true },
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier.testTag("brokerage_deposit_btn")
-                        ) {
-                            Text("+ Depositar / Ajustar", fontWeight = FontWeight.Bold)
-                        }
-                        OutlinedButton(
-                            onClick = { showBrokerageDialog = false },
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier.testTag("brokerage_withdraw_btn")
-                        ) {
-                            Text("Resgatar", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-        }
-
-        // 4. Alocação por Classe & Metas
-        item {
-            Card(
-                shape = RoundedCornerShape(cardRadius),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("investments_allocation_card")
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Alocação por Classe", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
-                        TextButton(onClick = { showTargetsDialog = true }) {
-                            Text("Definir Metas (%)", fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    // Barra proporcional colorida
-                    if (summary.totalAssetsValueBrl > 0.0) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(10.dp)
-                                .clip(RoundedCornerShape(50))
-                        ) {
-                            summary.classAllocations.filter { it.actualPercent > 0.5 }.forEach { alloc ->
-                                Box(
-                                    modifier = Modifier
-                                        .weight(alloc.actualPercent.toFloat().coerceAtLeast(1f))
-                                        .fillMaxHeight()
-                                        .background(Color(InvestmentClass.colorHexForClass(alloc.assetClass)))
-                                )
-                            }
-                        }
-                    }
-
-                    summary.classAllocations.forEach { alloc ->
-                        val clsColor = Color(InvestmentClass.colorHexForClass(alloc.assetClass))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    classFilter = if (classFilter == alloc.assetClass) "ALL" else alloc.assetClass
-                                }
-                                .padding(vertical = 4.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(clsColor)
-                                )
-                                Text(
-                                    text = "${InvestmentClass.emojiForClass(alloc.assetClass)} ${alloc.assetClass} (${alloc.assetCount})",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            val targetNote = if (alloc.targetPercent > 0.0) " / Meta ${alloc.targetPercent.toInt()}%" else ""
                             Text(
-                                text = "${maskedMoney(alloc.currentValueBrl, hideValues)} • ${String.format(Locale.US, "%.1f", alloc.actualPercent)}%$targetNote",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "Proventos: ${maskedMoney(summary.totalDividendsReceivedAllBrl, hideValues)} • Lucro realizado: ${maskedMoney(summary.totalRealizedProfitBrl, hideValues)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
                             )
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalButton(
+                                onClick = { showBrokerageDialog = true },
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.testTag("brokerage_deposit_btn")
+                            ) {
+                                Text("+ Depositar / Ajustar", fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = { showBrokerageDialog = false },
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.testTag("brokerage_withdraw_btn")
+                            ) {
+                                Text("Resgatar", fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
+                }
+            }
 
-                    // Chips de filtro rápido por classe
-                    Row(
+            // 4. Alocação por Classe & Metas
+            if (summary.classAllocations.isNotEmpty()) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(cardRadius),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            .testTag("investments_allocation_card")
                     ) {
-                        FilterChip(
-                            selected = classFilter == "ALL",
-                            onClick = { classFilter = "ALL" },
-                            label = { Text("Todas") },
-                            shape = RoundedCornerShape(50)
-                        )
-                        InvestmentClass.allClasses.forEach { cls ->
-                            FilterChip(
-                                selected = classFilter == cls,
-                                onClick = { classFilter = cls },
-                                label = { Text("${InvestmentClass.emojiForClass(cls)} $cls") },
-                                shape = RoundedCornerShape(50)
-                            )
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Alocação por Classe", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                                TextButton(onClick = { showTargetsDialog = true }) {
+                                    Text("Metas (%)", fontWeight = FontWeight.Bold)
+                                }
+                            }
+
+                            if (summary.totalAssetsValueBrl > 0.0) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(50))
+                                ) {
+                                    summary.classAllocations.filter { it.actualPercent > 0.5 }.forEach { alloc ->
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(alloc.actualPercent.toFloat().coerceAtLeast(1f))
+                                                .fillMaxHeight()
+                                                .background(Color(InvestmentClass.colorHexForClass(alloc.assetClass)))
+                                        )
+                                    }
+                                }
+                            }
+
+                            summary.classAllocations.forEach { alloc ->
+                                val clsColor = Color(InvestmentClass.colorHexForClass(alloc.assetClass))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            classFilter = if (classFilter == alloc.assetClass) "ALL" else alloc.assetClass
+                                        }
+                                        .padding(vertical = 3.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(9.dp)
+                                                .clip(RoundedCornerShape(50))
+                                                .background(clsColor)
+                                        )
+                                        Text(
+                                            text = "${InvestmentClass.emojiForClass(alloc.assetClass)} ${alloc.assetClass} (${alloc.assetCount})",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    val targetNote = if (alloc.targetPercent > 0.0) " / Meta ${alloc.targetPercent.toInt()}%" else ""
+                                    Text(
+                                        text = "${maskedMoney(alloc.currentValueBrl, hideValues)} • ${String.format(Locale.US, "%.1f", alloc.actualPercent)}%$targetNote",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FilterChip(
+                                    selected = classFilter == "ALL",
+                                    onClick = { classFilter = "ALL" },
+                                    label = { Text("Todas") },
+                                    shape = RoundedCornerShape(50)
+                                )
+                                InvestmentClass.allClasses.forEach { cls ->
+                                    FilterChip(
+                                        selected = classFilter == cls,
+                                        onClick = { classFilter = cls },
+                                        label = { Text("${InvestmentClass.emojiForClass(cls)} $cls") },
+                                        shape = RoundedCornerShape(50)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
 
-        // 5. Meus Ativos
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Meus Ativos (${displayedAssets.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                TextButton(onClick = {
-                    editingAsset = null
-                    showAddAssetDialog = true
-                }) {
-                    Text("+ Cadastrar", fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        if (displayedAssets.isEmpty()) {
+            // 5. Meus Ativos
             item {
-                Card(
-                    shape = RoundedCornerShape(cardRadius),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text("Sua carteira ainda está vazia", fontWeight = FontWeight.Bold)
-                        Text(
-                            "Adicione Ações, FIIs, Renda Fixa, ETFs/BDRs ou Cripto para acompanhar PM, ROI, DY e cotações.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Text(
+                        text = "Meus Ativos (${displayedAssets.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    TextButton(onClick = {
+                        editingAsset = null
+                        showAddAssetDialog = true
+                    }) {
+                        Text("+ Cadastrar", fontWeight = FontWeight.Bold)
                     }
                 }
             }
-        } else {
+
+            if (displayedAssets.isEmpty()) {
+                item {
+                    OutlinedButton(
+                        onClick = {
+                            editingAsset = null
+                            showAddAssetDialog = true
+                        },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Começar Carteira de Investimentos", fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else {
             items(displayedAssets.size, key = { displayedAssets[it].asset.id }) { idx ->
                 val itemPerf = displayedAssets[idx]
                 InvestmentAssetItemCard(
@@ -637,14 +701,15 @@ fun InvestmentsScreen(
             )
         }
 
-        // 7. Simulador "Bola de Neve"
-        item {
-            SnowballSimulatorCard(
-                cardRadius = cardRadius,
-                hideValues = hideValues,
-                defaultInitialCapitalBrl = summary.totalInvestedPatrimonyBrl,
-                defaultAnnualDyPercent = summary.portfolioDy12mPercent.let { if (it > 0.5) it else 8.0 }
-            )
+            // 7. Simulador "Bola de Neve"
+            item {
+                SnowballSimulatorCard(
+                    cardRadius = cardRadius,
+                    hideValues = hideValues,
+                    defaultInitialCapitalBrl = summary.totalInvestedPatrimonyBrl,
+                    defaultAnnualDyPercent = summary.portfolioDy12mPercent.let { if (it > 0.5) it else 8.0 }
+                )
+            }
         }
 
         item { Spacer(modifier = Modifier.height(72.dp)) }

@@ -34,10 +34,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
@@ -48,10 +50,13 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FamilyRestroom
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -264,30 +269,19 @@ fun FamilySettingsScreen(
         userProfile?.avatarBase64.orEmpty()
     }
 
-    // Discrete top status bar state (combines Cloud Sync + App Update)
-    var expandCloudAndUpdateBar by remember { mutableStateOf(false) }
-
-    // 7 Sequential Expandable Sections (1..7)
-    var expandSection1ColorStudio by remember { mutableStateOf(false) }
-    var expandSection2ProfileIdentity by remember { mutableStateOf(false) }
-    var expandSection3ModularProfile by remember { mutableStateOf(false) }
-    var expandSection4HubBuilder by remember { mutableStateOf(false) }
-    var expandSection5SoundsSettings by remember { mutableStateOf(false) }
-    var expandSection6FamilySync by remember { mutableStateOf(false) }
-    var expandSection7BackupAndAccount by remember { mutableStateOf(false) }
+    var activeSubScreen by remember { mutableStateOf(ProfileSubScreen.ROOT) }
 
     LaunchedEffect(externalExpandSectionTrigger) {
         if (externalExpandSectionTrigger > 0) {
-            when (externalExpandSectionIndex) {
-                1 -> expandSection1ColorStudio = true
-                3 -> expandSection3ModularProfile = true
-                7 -> expandSection7BackupAndAccount = true
+            activeSubScreen = when (externalExpandSectionIndex) {
+                1 -> ProfileSubScreen.COLOR_STUDIO
+                3 -> ProfileSubScreen.GEMINI_API_KEY
+                7 -> ProfileSubScreen.BACKUP_AND_DATA
+                else -> ProfileSubScreen.ROOT
             }
         }
     }
 
-    // Advanced Family Options collapsed by default to protect FAM_OMNI2448
-    var expandAdvancedFamilyOptions by remember { mutableStateOf(false) }
     var showSignOutConfirmDialog by remember { mutableStateOf(false) }
 
     // 1-Tap Backup Export (.json) & Restore (.json)
@@ -321,10 +315,6 @@ fun FamilySettingsScreen(
         }
     }
 
-    var targetCodeInput by remember { mutableStateOf("") }
-    var targetFamilyNameInput by remember(household.name) { mutableStateOf(household.name) }
-    var copiedFeedback by remember { mutableStateOf(false) }
-
     // Create Family & Member Edit/Delete dialogs
     var showCreateFamilyDialog by remember { mutableStateOf(false) }
     var editingFamilyMember by remember { mutableStateOf<com.example.data.FamilyMemberBadge?>(null) }
@@ -332,12 +322,99 @@ fun FamilySettingsScreen(
     var deletingFamilyMember by remember { mutableStateOf<com.example.data.FamilyMemberBadge?>(null) }
 
     val activeTheme = customizationConfig.themeMode.takeIf { it.isNotBlank() } ?: "SYSTEM"
+    val themeModeSummary = when (activeTheme.uppercase()) {
+        "AMOLED" -> "AMOLED"
+        "DARK" -> "Escuro"
+        "LIGHT" -> "Claro"
+        else -> "Auto"
+    }
     val selectedMemberColor = remember(selectedColorHex) {
         Color(selectedColorHex.toInt())
     }
     val selectedColorName = remember(selectedColorHex) {
         CustomizationCatalog.memberAgendaColors.firstOrNull { it.second == selectedColorHex }?.first
-            ?: "Cor Personalizada"
+            ?: "Personalizada"
+    }
+
+    val effectiveMembers = remember(household.members, nameInput, selectedColorHex, userProfile, effectiveAvatarBase64) {
+        val realMembers = household.membersWithAssignedColors()
+        if (realMembers.isNotEmpty()) {
+            realMembers
+        } else {
+            listOf(
+                com.example.data.FamilyMemberBadge(
+                    userId = userProfile?.uid?.ifBlank { "local_user" } ?: "local_user",
+                    displayName = nameInput.ifBlank { "Membro" },
+                    colorHex = selectedColorHex,
+                    avatarEmoji = userProfile?.avatarEmoji ?: "🧑",
+                    role = "Admin",
+                    email = userEmail.orEmpty(),
+                    avatarBase64 = effectiveAvatarBase64
+                )
+            )
+        }
+    }
+    val isSoloMode = effectiveMembers.size <= 1
+
+    val activeModulesCount = remember(customizationConfig) {
+        listOf(
+            customizationConfig.pregnancyEnabled,
+            customizationConfig.diabetesEnabled,
+            customizationConfig.bloodPressureEnabled,
+            customizationConfig.chronicPainFatigueEnabled,
+            customizationConfig.investmentsEnabled
+        ).count { it }
+    }
+    val hasActiveGeminiKey = remember(customizationConfig.geminiApiKey) {
+        customizationConfig.getEffectiveGeminiApiKey().isNotBlank()
+    }
+    val morningTimeLabel = remember(customizationConfig.morningSummaryEnabled, customizationConfig.morningSummaryHour, customizationConfig.morningSummaryMinute) {
+        if (customizationConfig.morningSummaryEnabled) {
+            String.format(java.util.Locale.getDefault(), "%02d:%02d", customizationConfig.morningSummaryHour, customizationConfig.morningSummaryMinute)
+        } else {
+            "Silencioso"
+        }
+    }
+
+    val ensureBackgroundNotifications: () -> Unit = {
+        var openedSettings = false
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            val alarmManager = context.getSystemService(android.content.Context.ALARM_SERVICE) as? android.app.AlarmManager
+            if (alarmManager != null && !alarmManager.canScheduleExactAlarms()) {
+                runCatching {
+                    val intent = android.content.Intent(
+                        android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                        android.net.Uri.parse("package:${context.packageName}")
+                    ).apply {
+                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                    openedSettings = true
+                }
+            }
+        }
+        if (!openedSettings && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+            val pm = context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+            if (pm != null && !pm.isIgnoringBatteryOptimizations(context.packageName)) {
+                runCatching {
+                    val intent = android.content.Intent(
+                        android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        android.net.Uri.parse("package:${context.packageName}")
+                    ).apply {
+                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                    openedSettings = true
+                }
+            }
+        }
+        com.example.alarm.AlarmScheduler.rescheduleAllActiveAlarms(context)
+        if (openedSettings) {
+            onShowMessage("Autorize alarmes exatos / bateria sem restrições para notificações em 2º plano.")
+        } else {
+            triggerFeedback("Notificações e alarmes exatos verificados e reagendados!")
+            onShowMessage("✅ Alarmes exatos e bateria sem restrição ativos!")
+        }
     }
 
     // Zero-permission Android Photo Picker for Profile Picture
@@ -358,811 +435,159 @@ fun FamilySettingsScreen(
         }
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("family_settings_list"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // 0. Compact Top Header + Discrete Expandable Cloud & Version Bar
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(cardRadius),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            IconButton(
-                                onClick = onBackToHub,
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                                    .testTag("profile_back_to_hub_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Voltar ao Hub"
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = nameInput,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${household.name} • Cor: $selectedColorName",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = selectedMemberColor,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        ProfileAvatarBadge(
-                            profileName = nameInput,
-                            profileColorHex = selectedColorHex,
-                            profilePhotoPath = customizationConfig.profilePhotoPath,
-                            profilePhotoVersion = customizationConfig.profilePhotoVersion,
-                            profileAvatarBase64 = effectiveAvatarBase64,
-                            size = 48.dp,
-                            onClick = {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                            testTag = "profile_header_avatar"
-                        )
-                    }
-
-                    // Discrete Expandable Bar combining Cloud Status + App Version
-                    val installedVer = updateState?.localVersionName?.ifBlank { com.example.BuildConfig.VERSION_NAME }
-                        ?: com.example.BuildConfig.VERSION_NAME
-                    val hasUpdate = updateState?.isUpdateAvailable == true
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (hasUpdate) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { expandCloudAndUpdateBar = !expandCloudAndUpdateBar }
-                            .testTag("discrete_cloud_and_version_bar")
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.CloudDone,
-                                        contentDescription = null,
-                                        tint = IncomeEmerald,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "☁️ ${household.householdId} sincronizada • v$installedVer ✓",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Icon(
-                                    imageVector = if (expandCloudAndUpdateBar) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = if (expandCloudAndUpdateBar) "Recolher status" else "Expandir status",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-
-                            AnimatedVisibility(visible = expandCloudAndUpdateBar) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = if (!userEmail.isNullOrBlank()) {
-                                            "Conta Google: $userEmail • $syncedItemsTotalCount itens sincronizados no Cloud Firestore"
-                                        } else {
-                                            "Modo Local • Conecte sua conta Google para sincronizar na nuvem"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Button(
-                                            onClick = {
-                                                triggerFeedback("Sincronizando todos os dados com o Cloud Firestore...")
-                                                onForceCloudSyncNow()
-                                            },
-                                            shape = RoundedCornerShape(50),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("force_cloud_sync_now_btn")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.CloudDone,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = "Sincronizar Agora",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-
-                                        FilledTonalButton(
-                                            onClick = {
-                                                var openedSettings = false
-                                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                                                    val alarmManager = context.getSystemService(android.content.Context.ALARM_SERVICE) as? android.app.AlarmManager
-                                                    if (alarmManager != null && !alarmManager.canScheduleExactAlarms()) {
-                                                        runCatching {
-                                                            val intent = android.content.Intent(
-                                                                android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                                                                android.net.Uri.parse("package:${context.packageName}")
-                                                            ).apply {
-                                                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                            }
-                                                            context.startActivity(intent)
-                                                            openedSettings = true
-                                                        }
-                                                    }
-                                                }
-                                                if (!openedSettings && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-                                                    val pm = context.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
-                                                    if (pm != null && !pm.isIgnoringBatteryOptimizations(context.packageName)) {
-                                                        runCatching {
-                                                            val intent = android.content.Intent(
-                                                                android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                                                android.net.Uri.parse("package:${context.packageName}")
-                                                            ).apply {
-                                                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                            }
-                                                            context.startActivity(intent)
-                                                            openedSettings = true
-                                                        }
-                                                    }
-                                                }
-                                                com.example.alarm.AlarmScheduler.rescheduleAllActiveAlarms(context)
-                                                if (openedSettings) {
-                                                    onShowMessage("Autorize alarmes exatos / bateria sem restrições para notificações em 2º plano.")
-                                                } else {
-                                                    triggerFeedback("Notificações e alarmes exatos verificados e reagendados!")
-                                                    onShowMessage("✅ Alarmes exatos e bateria sem restrição ativos!")
-                                                }
-                                            },
-                                            shape = RoundedCornerShape(50),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("ensure_background_notifications_btn")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Notifications,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = "Notificações 2º Plano",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                    }
-
-                                    if (updateState != null && updateManager != null) {
-                                        AppUpdateControlCenterCard(
-                                            updateState = updateState,
-                                            updateManager = updateManager,
-                                            onShowMessage = onShowMessage
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Discreet Permissions Notice Banner (only shows if notifications or exact alarms are disabled)
-        item {
-            OmniPermissionsNoticeCard(compact = false)
-        }
-
-        // Card de acesso direto à Central "Como Usar o Omni (Guia Rápido)"
-        item {
-            Card(
-                shape = RoundedCornerShape(cardRadius),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(cardRadius))
-                    .clickable { onOpenGuide(com.example.data.OmniGuideCategory.ALL) }
-                    .testTag("profile_open_guide_card")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.HelpOutline,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Como Usar o Omni (Guia Rápido)",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Text(
-                            text = "Busca rápida, exemplos de voz, finanças, vacinas, IA gratuita e atalhos diretos",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = "Abrir guia",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-        }
-
-        // Card "Compartilhar o Omni" com link oficial do GitHub Releases + Copiar link
-        item {
-            OmniShareAppCard(
-                cardRadius = cardRadius,
-                onShowMessage = onShowMessage
+    when (activeSubScreen) {
+        ProfileSubScreen.CLOUD_AND_UPDATE -> {
+            ProfileCloudAndUpdateSubScreen(
+                household = household,
+                userEmail = userEmail,
+                syncedItemsTotalCount = syncedItemsTotalCount,
+                updateState = updateState,
+                updateManager = updateManager,
+                onForceCloudSyncNow = onForceCloudSyncNow,
+                onEnsureBackgroundNotifications = ensureBackgroundNotifications,
+                onShowMessage = onShowMessage,
+                onBack = { activeSubScreen = ProfileSubScreen.ROOT }
             )
         }
 
-        // =========================================================================
-        // 1. ESTÚDIO DE CORES, APARÊNCIA & TEMAS (3 PERFIS INDEPENDENTES: CLARO, ESCURO, AMOLED)
-        // =========================================================================
-        item {
-            ExpandableProfileSectionCard(
-                title = "1. Estúdio de Cores, Aparência & Temas",
-                subtitle = "Perfis independentes para Claro, Escuro e AMOLED • Cores por módulo, fontes e cartões",
-                icon = Icons.Default.Palette,
-                accentColor = selectedMemberColor,
-                expanded = expandSection1ColorStudio,
-                onToggleExpand = { expandSection1ColorStudio = !expandSection1ColorStudio },
+        ProfileSubScreen.COLOR_STUDIO -> {
+            ProfileSubScreenContainer(
+                title = "Estúdio de Cores & Tema",
+                onBack = { activeSubScreen = ProfileSubScreen.ROOT },
                 testTag = "section_structured_appearance"
             ) {
-                UnifiedMemberColorStudioSection(
-                    config = customizationConfig,
-                    customizationRepo = customizationRepo,
-                    activeThemeMode = activeTheme,
-                    onChangeThemeMode = { newMode ->
-                        onChangeThemeMode(newMode)
-                        onSyncMemberThemeProfilesToCloud()
-                    },
-                    onProfileMutated = {
-                        onSyncMemberThemeProfilesToCloud()
-                    },
-                    onShowMessage = onShowMessage
-                )
-            }
-        }
-
-        // =========================================================================
-        // 2. FOTO, NOME & COR NA AGENDA FAMILIAR
-        // =========================================================================
-        item {
-            ExpandableProfileSectionCard(
-                title = "2. Foto, Nome & Cor na Agenda Familiar",
-                subtitle = "Sua foto de perfil, nome e cor das suas tarefas ($selectedColorName)",
-                icon = Icons.Default.Person,
-                accentColor = selectedMemberColor,
-                expanded = expandSection2ProfileIdentity,
-                onToggleExpand = { expandSection2ProfileIdentity = !expandSection2ProfileIdentity },
-                testTag = "section_profile_identity"
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        ProfileAvatarBadge(
-                            profileName = nameInput,
-                            profileColorHex = selectedColorHex,
-                            profilePhotoPath = customizationConfig.profilePhotoPath,
-                            profilePhotoVersion = customizationConfig.profilePhotoVersion,
-                            profileAvatarBase64 = effectiveAvatarBase64,
-                            size = 72.dp,
-                            onClick = {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                            testTag = "profile_large_avatar_picker"
-                        )
-
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    photoPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                },
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("pick_profile_photo_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.AddAPhoto,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Escolher Foto do Perfil")
-                            }
-
-                            if (customizationConfig.profilePhotoPath.isNotBlank() || effectiveAvatarBase64.isNotBlank()) {
-                                OutlinedButton(
-                                    onClick = {
-                                        customizationRepo.clearProfilePhoto()
-                                        onUpdateAvatarBase64("")
-                                        onShowMessage("Foto removida. Usando iniciais do perfil.")
-                                    },
-                                    shape = RoundedCornerShape(50),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("clear_profile_photo_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.DeleteOutline,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Remover Foto")
-                                }
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = nameInput,
-                            onValueChange = { nameInput = it },
-                            label = { Text("Seu Nome na Agenda Familiar") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(22.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("profile_name_input")
-                        )
-                        FilledTonalButton(
-                            onClick = {
-                                val clean = nameInput.trim().takeIf {
-                                    it.isNotBlank() && !it.equals("Você", ignoreCase = true)
-                                } ?: userEmail?.substringBefore("@")?.takeIf { it.isNotBlank() } ?: "Membro"
-                                nameInput = clean
-                                customizationRepo.updateProfileIdentity(clean, selectedColorHex)
-                                onUpdateProfileIdentity(clean, selectedColorHex)
-                                triggerFeedback("Nome do perfil salvo com sucesso!")
-                            },
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier
-                                .height(54.dp)
-                                .testTag("save_profile_name_btn")
-                        ) {
-                            Text("Salvar", fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    Text(
-                        text = "Sua Cor na Agenda Familiar:",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        CustomizationCatalog.memberAgendaColors.forEach { (colorName, hex) ->
-                            val c = Color(hex.toInt())
-                            val isSelected = selectedColorHex == hex
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = {
-                                    customizationRepo.updateProfileIdentity(nameInput, hex)
-                                    onUpdateProfileIdentity(nameInput, hex)
-                                    triggerFeedback("Sua cor na Agenda mudou para $colorName!")
-                                },
-                                leadingIcon = {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(12.dp)
-                                            .clip(CircleShape)
-                                            .background(c)
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = colorName,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                },
-                                shape = RoundedCornerShape(50)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // =========================================================================
-        // 3. MEU PERFIL, MÓDULOS DE SAÚDE & IA (GEMINI)
-        // =========================================================================
-        item {
-            ExpandableProfileSectionCard(
-                title = "3. Meu Perfil, Módulos de Saúde & IA",
-                subtitle = "Gestação, Glicemia, Pressão, Fadiga, Diário e Chave API Gemini",
-                icon = Icons.Default.Person,
-                accentColor = MaterialTheme.colorScheme.primary,
-                expanded = expandSection3ModularProfile,
-                onToggleExpand = { expandSection3ModularProfile = !expandSection3ModularProfile },
-                testTag = "section_modular_profile_passo1"
-            ) {
-                ModularProfileEditorContent(
-                    config = customizationConfig,
-                    customizationRepo = customizationRepo,
-                    onSyncPregnancyConfigToCloud = onSyncPregnancyConfigToCloud,
-                    onSyncBabyIdentityToCloud = onSyncBabyIdentityToCloud,
-                    onSyncMemberHealthSettingsToCloud = onSyncMemberHealthSettingsToCloud,
-                    onSyncGeminiApiKeyToCloud = onSyncGeminiApiKeyToCloud,
-                    onReplayGuidedOnboarding = onReplayGuidedOnboarding
-                )
-            }
-        }
-
-        // =========================================================================
-        // 4. MONTAR MEU HUB
-        // =========================================================================
-        item {
-            ExpandableProfileSectionCard(
-                title = "4. Montar Meu Hub",
-                subtitle = "Escolha quais cards recolhíveis aparecem no seu Hub e a ordem deles",
-                icon = Icons.Default.Watch,
-                accentColor = MaterialTheme.colorScheme.primary,
-                expanded = expandSection4HubBuilder,
-                onToggleExpand = { expandSection4HubBuilder = !expandSection4HubBuilder },
-                testTag = "section_hub_builder"
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Ative apenas os blocos que você quer ver no Hub da Família e use as setas para mudar a ordem:",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    val orderedIds = customizationConfig.hubWidgetOrder
-                    orderedIds.forEachIndexed { index, widgetId ->
-                        val spec = CustomizationCatalog.hubWidgets.firstOrNull { it.id == widgetId }
-                        if (spec != null) {
-                            val isEnabled = widgetId in customizationConfig.enabledHubWidgets
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = if (isEnabled) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.38f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("hub_builder_row_$widgetId")
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "${index + 1}. ${spec.title}",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = spec.subtitle,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-
-                                    IconButton(
-                                        onClick = { customizationRepo.moveHubWidget(widgetId, -1) },
-                                        enabled = index > 0,
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .testTag("move_up_$widgetId")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.ArrowUpward,
-                                            contentDescription = "Subir widget",
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-
-                                    IconButton(
-                                        onClick = { customizationRepo.moveHubWidget(widgetId, 1) },
-                                        enabled = index < orderedIds.lastIndex,
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .testTag("move_down_$widgetId")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.ArrowDownward,
-                                            contentDescription = "Descer widget",
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-
-                                    Switch(
-                                        checked = isEnabled,
-                                        onCheckedChange = { checked ->
-                                            customizationRepo.toggleHubWidget(widgetId, checked)
-                                        },
-                                        modifier = Modifier.testTag("toggle_widget_$widgetId")
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            customizationRepo.resetHubWidgetsToDefault()
-                            onShowMessage("Blocos do Hub restaurados para o padrão!")
-                        },
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("reset_hub_widgets_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.RestartAlt,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Restaurar Padrão do Hub")
-                    }
-                }
-            }
-        }
-
-        // =========================================================================
-        // 5. SONS, NOTIFICAÇÕES & RESUMO MATINAL
-        // =========================================================================
-        item {
-            ExpandableProfileSectionCard(
-                title = "5. Sons, Notificações & Resumo Matinal",
-                subtitle = "Resumo Matinal (${String.format(java.util.Locale.getDefault(), "%02d:%02d", customizationConfig.morningSummaryHour, customizationConfig.morningSummaryMinute)}) • Alarmes (${customizationConfig.taskAlarmSoundTitle})",
-                icon = Icons.Default.Notifications,
-                accentColor = MaterialTheme.colorScheme.primary,
-                expanded = expandSection5SoundsSettings,
-                onToggleExpand = { expandSection5SoundsSettings = !expandSection5SoundsSettings },
-                testTag = "section_sounds_and_notifications"
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("morning_summary_config_card")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "☀️ Resumo Matinal Automático",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "Notificação diária com compromissos do dia, contas vencendo hoje e itens pendentes da Lista de Compras.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Switch(
-                                    checked = customizationConfig.morningSummaryEnabled,
-                                    onCheckedChange = { enabled ->
-                                        customizationRepo.updateMorningSummaryConfig(
-                                            enabled = enabled,
-                                            hour = customizationConfig.morningSummaryHour,
-                                            minute = customizationConfig.morningSummaryMinute
-                                        )
-                                        triggerFeedback(
-                                            if (enabled) "Resumo Matinal ativado!" else "Resumo Matinal desativado."
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("morning_summary_toggle")
-                                )
-                            }
-
-                            if (customizationConfig.morningSummaryEnabled) {
-                                Text(
-                                    text = "Horário do Resumo Matinal:",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    listOf(
-                                        7 to 0,
-                                        7 to 30,
-                                        8 to 0,
-                                        8 to 30,
-                                        9 to 0
-                                    ).forEach { (h, m) ->
-                                        val timeLabel = String.format(java.util.Locale.getDefault(), "%02d:%02d", h, m)
-                                        val isSelected = customizationConfig.morningSummaryHour == h &&
-                                            customizationConfig.morningSummaryMinute == m
-                                        FilterChip(
-                                            selected = isSelected,
-                                            onClick = {
-                                                customizationRepo.updateMorningSummaryConfig(
-                                                    enabled = true,
-                                                    hour = h,
-                                                    minute = m
-                                                )
-                                                triggerFeedback("Resumo Matinal agendado para $timeLabel!")
-                                            },
-                                            label = {
-                                                Text(
-                                                    text = timeLabel,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    maxLines = 1,
-                                                    softWrap = false
-                                                )
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    OmniGlobalSoundSettingsSection(
+                item {
+                    UnifiedMemberColorStudioSection(
                         config = customizationConfig,
                         customizationRepo = customizationRepo,
+                        activeThemeMode = activeTheme,
+                        onChangeThemeMode = { newMode ->
+                            onChangeThemeMode(newMode)
+                            onSyncMemberThemeProfilesToCloud()
+                        },
+                        onProfileMutated = {
+                            onSyncMemberThemeProfilesToCloud()
+                        },
                         onShowMessage = onShowMessage
                     )
                 }
             }
         }
 
-        // =========================================================================
-        // 6. GESTÃO DE FAMÍLIA & MEMBROS (COM OPÇÕES AVANÇADAS RECOLHIDAS)
-        // =========================================================================
-        item {
-            val effectiveMembers = remember(household.members, nameInput, selectedColorHex, userProfile, effectiveAvatarBase64) {
-                val realMembers = household.membersWithAssignedColors()
-                if (realMembers.isNotEmpty()) {
-                    realMembers
-                } else {
-                    listOf(
-                        com.example.data.FamilyMemberBadge(
-                            userId = userProfile?.uid?.ifBlank { "local_user" } ?: "local_user",
-                            displayName = nameInput.ifBlank { "Membro" },
-                            colorHex = selectedColorHex,
-                            avatarEmoji = userProfile?.avatarEmoji ?: "🧑",
-                            role = "Admin",
-                            email = userEmail.orEmpty(),
-                            avatarBase64 = effectiveAvatarBase64
-                        )
-                    )
-                }
-            }
+        ProfileSubScreen.MODULES_AND_HUB -> {
+            ProfileModulesAndHubSubScreen(
+                config = customizationConfig,
+                customizationRepo = customizationRepo,
+                onSyncPregnancyConfigToCloud = onSyncPregnancyConfigToCloud,
+                onSyncBabyIdentityToCloud = onSyncBabyIdentityToCloud,
+                onSyncMemberHealthSettingsToCloud = onSyncMemberHealthSettingsToCloud,
+                onSyncGeminiApiKeyToCloud = onSyncGeminiApiKeyToCloud,
+                onShowMessage = onShowMessage,
+                onBack = { activeSubScreen = ProfileSubScreen.ROOT }
+            )
+        }
 
-            ExpandableProfileSectionCard(
-                title = "6. Gestão de Família & Membros (${household.name})",
-                subtitle = "${effectiveMembers.size} integrante(s) • Código: ${household.householdId}",
-                icon = Icons.Default.FamilyRestroom,
-                accentColor = MaterialTheme.colorScheme.tertiary,
-                expanded = expandSection6FamilySync,
-                onToggleExpand = { expandSection6FamilySync = !expandSection6FamilySync },
-                testTag = "section_family_sync"
+        ProfileSubScreen.SOUNDS_AND_NOTIFICATIONS -> {
+            ProfileSoundsSubScreen(
+                config = customizationConfig,
+                customizationRepo = customizationRepo,
+                onEnsureBackgroundNotifications = ensureBackgroundNotifications,
+                onShowMessage = onShowMessage,
+                onBack = { activeSubScreen = ProfileSubScreen.ROOT }
+            )
+        }
+
+        ProfileSubScreen.GEMINI_API_KEY -> {
+            ProfileGeminiApiKeySubScreen(
+                config = customizationConfig,
+                customizationRepo = customizationRepo,
+                onSyncGeminiApiKeyToCloud = onSyncGeminiApiKeyToCloud,
+                onShowMessage = onShowMessage,
+                onBack = { activeSubScreen = ProfileSubScreen.ROOT }
+            )
+        }
+
+        ProfileSubScreen.PROFILE_IDENTITY -> {
+            ProfileIdentitySubScreen(
+                nameInput = nameInput,
+                onNameInputChange = { nameInput = it },
+                selectedColorHex = selectedColorHex,
+                profilePhotoPath = customizationConfig.profilePhotoPath,
+                profilePhotoVersion = customizationConfig.profilePhotoVersion,
+                effectiveAvatarBase64 = effectiveAvatarBase64,
+                userEmail = userEmail,
+                customizationRepo = customizationRepo,
+                onPickPhoto = {
+                    photoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                onClearPhoto = {
+                    customizationRepo.clearProfilePhoto()
+                    onUpdateAvatarBase64("")
+                    onShowMessage("Foto removida. Usando iniciais do perfil.")
+                },
+                onUpdateProfileIdentity = onUpdateProfileIdentity,
+                onBack = { activeSubScreen = ProfileSubScreen.ROOT }
+            )
+        }
+
+        ProfileSubScreen.FAMILY_AND_HOUSEHOLD -> {
+            ProfileFamilySubScreen(
+                household = household,
+                userProfile = userProfile,
+                effectiveMembers = effectiveMembers,
+                onOpenIdentity = { activeSubScreen = ProfileSubScreen.PROFILE_IDENTITY },
+                onToggleInviteOpen = onToggleInviteOpen,
+                onAddMember = {
+                    editingFamilyMember = null
+                    showMemberEditorDialog = true
+                },
+                onEditMember = { member ->
+                    editingFamilyMember = member
+                    showMemberEditorDialog = true
+                },
+                onRequestDeleteMember = { member ->
+                    deletingFamilyMember = member
+                },
+                onOpenCreateFamilyDialog = { showCreateFamilyDialog = true },
+                onJoinHousehold = onJoinHousehold,
+                onBack = { activeSubScreen = ProfileSubScreen.ROOT }
+            )
+        }
+
+        ProfileSubScreen.BACKUP_AND_DATA -> {
+            ProfileBackupSubScreen(
+                onExportJson = {
+                    val todayStr = java.time.LocalDate.now().toString()
+                    createBackupDocumentLauncher.launch("omni_backup_$todayStr.json")
+                },
+                onImportJson = {
+                    openBackupDocumentLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                },
+                onReplayGuidedOnboarding = onReplayGuidedOnboarding,
+                onBack = { activeSubScreen = ProfileSubScreen.ROOT }
+            )
+        }
+
+        ProfileSubScreen.ROOT -> {
+            val installedVer = updateState?.localVersionName?.ifBlank { com.example.BuildConfig.VERSION_NAME }
+                ?: com.example.BuildConfig.VERSION_NAME
+            val hasUpdate = updateState?.canTriggerUpdate == true
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("family_settings_list"),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                // 0. Compact Top Header: Avatar + Name + Family/Color + Clickable Cloud & Version Strip
+                item(key = "profile_compact_header") {
                     Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(cardRadius.coerceAtMost(22.dp)),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -1173,490 +598,285 @@ fun FamilySettingsScreen(
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "FAMÍLIA OFICIAL: ${household.name.uppercase()}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = "Código: ${household.householdId}",
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    IconButton(
+                                        onClick = onBackToHub,
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                            .testTag("profile_back_to_hub_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                            contentDescription = "Voltar ao Hub"
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { activeSubScreen = ProfileSubScreen.PROFILE_IDENTITY }
+                                            .padding(vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = nameInput,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${household.name} • $selectedColorName",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = selectedMemberColor,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
 
-                                OutlinedButton(
+                                ProfileAvatarBadge(
+                                    profileName = nameInput,
+                                    profileColorHex = selectedColorHex,
+                                    profilePhotoPath = customizationConfig.profilePhotoPath,
+                                    profilePhotoVersion = customizationConfig.profilePhotoVersion,
+                                    profileAvatarBase64 = effectiveAvatarBase64,
+                                    size = 46.dp,
                                     onClick = {
-                                        clipboardManager.setText(AnnotatedString(household.householdId))
-                                        copiedFeedback = true
-                                        triggerFeedback("Código ${household.householdId} copiado!")
+                                        photoPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
                                     },
-                                    shape = RoundedCornerShape(50),
-                                    modifier = Modifier.testTag("copy_household_code_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.ContentCopy,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(if (copiedFeedback) "Copiado!" else "Copiar")
-                                }
+                                    testTag = "profile_header_avatar"
+                                )
                             }
 
-                            // Trava de Convite (inviteOpen)
+                            // Discrete Clickable Status Bar (opens Cloud Sync & OTA Update sub-screen)
                             Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
-                                modifier = Modifier.fillMaxWidth()
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (hasUpdate) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { activeSubScreen = ProfileSubScreen.CLOUD_AND_UPDATE }
+                                    .testTag("discrete_cloud_and_version_bar")
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Aceitar novos membros (Convite aberto)",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Bold
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CloudDone,
+                                            contentDescription = null,
+                                            tint = IncomeEmerald,
+                                            modifier = Modifier.size(16.dp)
                                         )
                                         Text(
-                                            text = if (household.inviteOpen) {
-                                                "Aberto: familiares com o código ${household.householdId} podem entrar"
+                                            text = if (hasUpdate) {
+                                                "Nova versão disponível • v$installedVer → Atualizar"
                                             } else {
-                                                "Fechado: ninguém de fora pode entrar usando o código"
+                                                "☁️ Família sincronizada • v$installedVer ✓"
                                             },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (household.inviteOpen) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            }
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Switch(
-                                        checked = household.inviteOpen,
-                                        onCheckedChange = { checked ->
-                                            onToggleInviteOpen(checked)
-                                        },
-                                        modifier = Modifier.testTag("toggle_household_invite_open_switch")
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = "Abrir Nuvem e Atualizações",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
+                        }
+                    }
+                }
 
-                            FilledTonalButton(
-                                onClick = {
-                                    editingFamilyMember = null
-                                    showMemberEditorDialog = true
-                                },
+                // Discreet Permissions Notice Banner (renders nothing if all permissions granted)
+                item(key = "profile_permissions_notice") {
+                    OmniPermissionsNoticeCard(compact = true)
+                }
+
+                // GRUPO 1 — SUA EXPERIÊNCIA
+                item(key = "profile_group_experience") {
+                    ProfileSettingsSectionGroup(title = "Sua Experiência") {
+                        ProfileSettingsRow(
+                            icon = Icons.Default.Palette,
+                            iconTint = selectedMemberColor,
+                            title = "Estúdio de Cores & Tema",
+                            trailingText = themeModeSummary,
+                            onClick = { activeSubScreen = ProfileSubScreen.COLOR_STUDIO },
+                            testTag = "settings_row_color_studio"
+                        )
+                        ProfileRowDivider()
+                        ProfileSettingsRow(
+                            icon = Icons.Default.Tune,
+                            iconTint = MaterialTheme.colorScheme.primary,
+                            title = "Módulos & Meu Hub",
+                            trailingText = if (activeModulesCount > 0) "$activeModulesCount ativos" else "Personalizar",
+                            onClick = { activeSubScreen = ProfileSubScreen.MODULES_AND_HUB },
+                            testTag = "settings_row_modules_hub"
+                        )
+                        ProfileRowDivider()
+                        ProfileSettingsRow(
+                            icon = Icons.Default.Notifications,
+                            iconTint = MaterialTheme.colorScheme.tertiary,
+                            title = "Sons & Notificações",
+                            trailingText = morningTimeLabel,
+                            onClick = { activeSubScreen = ProfileSubScreen.SOUNDS_AND_NOTIFICATIONS },
+                            testTag = "settings_row_sounds"
+                        )
+                    }
+                }
+
+                // GRUPO 2 — INTELIGÊNCIA ARTIFICIAL & CASA
+                item(key = "profile_group_ai_home") {
+                    ProfileSettingsSectionGroup(title = "Inteligência Artificial & Casa") {
+                        ProfileSettingsRow(
+                            icon = Icons.Default.Key,
+                            iconTint = if (hasActiveGeminiKey) IncomeEmerald else MaterialTheme.colorScheme.primary,
+                            title = "Chave API Gemini (IA)",
+                            badgeText = if (hasActiveGeminiKey) "Ativa" else "Configurar",
+                            badgeColor = if (hasActiveGeminiKey) IncomeEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                            onClick = { activeSubScreen = ProfileSubScreen.GEMINI_API_KEY },
+                            testTag = "settings_row_gemini_api_key"
+                        )
+                        ProfileRowDivider()
+                        ProfileSettingsRow(
+                            icon = Icons.Default.FamilyRestroom,
+                            iconTint = MaterialTheme.colorScheme.secondary,
+                            title = "Casa & Família",
+                            trailingText = if (isSoloMode) "Modo Solo" else "${household.name} • ${household.householdId}",
+                            onClick = { activeSubScreen = ProfileSubScreen.FAMILY_AND_HOUSEHOLD },
+                            testTag = "settings_row_family"
+                        )
+                    }
+                }
+
+                // GRUPO 3 — AJUDA, BACKUP & APP
+                item(key = "profile_group_help_backup") {
+                    ProfileSettingsSectionGroup(title = "Ajuda, Backup & App") {
+                        ProfileSettingsRow(
+                            icon = Icons.AutoMirrored.Filled.HelpOutline,
+                            iconTint = MaterialTheme.colorScheme.primary,
+                            title = "Como Usar o Omni (Guia Rápido)",
+                            onClick = { onOpenGuide(com.example.data.OmniGuideCategory.ALL) },
+                            testTag = "profile_open_guide_card"
+                        )
+                        ProfileRowDivider()
+                        ProfileSettingsRow(
+                            icon = Icons.Default.Share,
+                            iconTint = IncomeEmerald,
+                            title = "Compartilhar o Omni",
+                            showChevron = false,
+                            trailingAction = {
+                                IconButton(
+                                    onClick = {
+                                        if (com.example.data.OmniShareHelper.copyDownloadLink(context)) {
+                                            triggerFeedback("Link oficial do Omni copiado!")
+                                            onShowMessage("Link oficial copiado!")
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .testTag("settings_copy_share_link_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = "Copiar link do Omni",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            },
+                            onClick = {
+                                if (!com.example.data.OmniShareHelper.shareOmniApp(context)) {
+                                    com.example.data.OmniShareHelper.copyDownloadLink(context)
+                                    onShowMessage("Link oficial copiado para compartilhar!")
+                                }
+                            },
+                            testTag = "settings_row_share_omni"
+                        )
+                        ProfileRowDivider()
+                        ProfileSettingsRow(
+                            icon = Icons.Default.Backup,
+                            iconTint = Color(0xFF0E7C5B),
+                            title = "Backup JSON & Dados",
+                            onClick = { activeSubScreen = ProfileSubScreen.BACKUP_AND_DATA },
+                            testTag = "profile_section_backup_and_mural"
+                        )
+                    }
+                }
+
+                // Discreet Footer: Sign Out (2-step confirmation) or Sign In
+                item(key = "profile_footer_account_action") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (!userEmail.isNullOrBlank()) {
+                            TextButton(
+                                onClick = { showSignOutConfirmDialog = true },
                                 shape = RoundedCornerShape(50),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("add_family_member_btn")
+                                modifier = Modifier.testTag("sign_out_btn")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.GroupAdd,
+                                    imageVector = Icons.AutoMirrored.Filled.Logout,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Sair da Conta",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = onSignOut,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.testTag("optional_login_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CloudDone,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("+ Adicionar Integrante na Família", fontWeight = FontWeight.Bold)
+                                Text("Entrar com Conta Google", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
-
-                    // QUEM FAZ PARTE DA FAMÍLIA (Members list)
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("family_members_list_card")
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = "👨‍👩‍👧‍👦 Quem faz parte da família (${effectiveMembers.size})",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-
-                            effectiveMembers.forEach { member ->
-                                val memberColor = if (member.colorHex != 0L) {
-                                    Color(member.colorHex.toInt())
-                                } else {
-                                    MaterialTheme.colorScheme.primary
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = memberColor.copy(alpha = 0.12f),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .border(1.dp, memberColor.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
-                                        .testTag("family_member_row_${member.userId}")
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            val memberBitmap = remember(member.avatarBase64) {
-                                                if (member.avatarBase64.isNotBlank()) {
-                                                    runCatching {
-                                                        val bytes = android.util.Base64.decode(member.avatarBase64, android.util.Base64.DEFAULT)
-                                                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                                                    }.getOrNull()
-                                                } else null
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(38.dp)
-                                                    .clip(CircleShape)
-                                                    .background(memberColor.copy(alpha = 0.2f))
-                                                    .border(2.dp, memberColor, CircleShape),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                if (memberBitmap != null) {
-                                                    Image(
-                                                        bitmap = memberBitmap,
-                                                        contentDescription = member.displayName,
-                                                        contentScale = ContentScale.Crop,
-                                                        modifier = Modifier
-                                                            .fillMaxSize()
-                                                            .padding(2.dp)
-                                                            .clip(CircleShape)
-                                                    )
-                                                } else {
-                                                    Text(
-                                                        text = member.avatarEmoji.ifBlank { "🧑" },
-                                                        style = MaterialTheme.typography.titleMedium
-                                                    )
-                                                }
-                                            }
-                                            Spacer(modifier = Modifier.width(10.dp))
-                                            Column {
-                                                Text(
-                                                    text = member.displayName,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                                Text(
-                                                    text = "${member.role.ifBlank { "Membro" }} • Cor na Agenda Familiar",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = memberColor,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
-                                            }
-                                        }
-
-                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            OutlinedButton(
-                                                onClick = {
-                                                    editingFamilyMember = member
-                                                    showMemberEditorDialog = true
-                                                },
-                                                shape = RoundedCornerShape(50),
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                                modifier = Modifier.testTag("edit_family_member_${member.userId}")
-                                            ) {
-                                                Text("Editar", style = MaterialTheme.typography.labelSmall)
-                                            }
-                                            val isAdminMember = member.role.equals("ADMIN", ignoreCase = true) ||
-                                                member.userId == userProfile?.userId ||
-                                                member.userId == household.ownerId ||
-                                                member.isCurrentUser
-                                            if (effectiveMembers.size > 1 && !isAdminMember) {
-                                                IconButton(
-                                                    onClick = { deletingFamilyMember = member },
-                                                    modifier = Modifier
-                                                        .size(32.dp)
-                                                        .testTag("delete_family_member_${member.userId}")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.DeleteOutline,
-                                                        contentDescription = "Remover membro",
-                                                        tint = MaterialTheme.colorScheme.error,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Collapsible "Opções avançadas de família ▼" to protect FAM_OMNI2448
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .testTag("advanced_family_options_container")
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { expandAdvancedFamilyOptions = !expandAdvancedFamilyOptions }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = if (expandAdvancedFamilyOptions) {
-                                        "Opções avançadas de família ▲"
-                                    } else {
-                                        "Opções avançadas de família ▼"
-                                    },
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            AnimatedVisibility(visible = expandAdvancedFamilyOptions) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Text(
-                                        text = "Atenção: trocar ou criar uma nova família desvinculará sua sessão atual da família ${household.householdId}.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = ExpenseCoral
-                                    )
-
-                                    OutlinedButton(
-                                        onClick = { showCreateFamilyDialog = true },
-                                        shape = RoundedCornerShape(50),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("open_create_family_dialog_btn")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.FamilyRestroom,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Criar Nova Família")
-                                    }
-
-                                    Text(
-                                        text = "Entrar em Outra Família por Código de Convite:",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-
-                                    OutlinedTextField(
-                                        value = targetCodeInput,
-                                        onValueChange = { targetCodeInput = it.uppercase() },
-                                        label = { Text("Código Familiar (Ex: FAM_SILVA01)") },
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(18.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("join_household_code_input")
-                                    )
-
-                                    OutlinedTextField(
-                                        value = targetFamilyNameInput,
-                                        onValueChange = { targetFamilyNameInput = it },
-                                        label = { Text("Nome da Família") },
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(18.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-
-                                    Button(
-                                        onClick = {
-                                            if (targetCodeInput.isNotBlank()) {
-                                                onJoinHousehold(targetCodeInput, targetFamilyNameInput)
-                                                targetCodeInput = ""
-                                            }
-                                        },
-                                        enabled = targetCodeInput.isNotBlank(),
-                                        shape = RoundedCornerShape(50),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("join_household_submit_btn")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.FamilyRestroom,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Conectar ao Espaço Familiar")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // =========================================================================
-        // 7. BACKUP (.JSON) & CONTA GOOGLE (COM CONFIRMAÇÃO EM 2 ETAPAS AO SAIR)
-        // =========================================================================
-        item {
-            ExpandableProfileSectionCard(
-                title = "7. Backup (.json) & Conta",
-                subtitle = "Exportar/Importar cópia completa (.json) e gerenciar sessão Google",
-                icon = Icons.Default.CloudDone,
-                accentColor = Color(0xFF0E7C5B),
-                expanded = expandSection7BackupAndAccount,
-                onToggleExpand = { expandSection7BackupAndAccount = !expandSection7BackupAndAccount },
-                testTag = "profile_section_backup_and_mural"
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = "Exporte ou restaure um arquivo completo de backup (.json) com todas as tarefas, finanças, contas fixas, saúde, diário e mural:",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilledTonalButton(
-                            onClick = {
-                                val todayStr = java.time.LocalDate.now().toString()
-                                createBackupDocumentLauncher.launch("omni_backup_$todayStr.json")
-                            },
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("export_backup_json_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.ArrowUpward,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Exportar JSON", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                openBackupDocumentLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                            },
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("restore_backup_json_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.ArrowDownward,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Importar JSON", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = onReplayGuidedOnboarding,
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("section7_replay_onboarding_btn")
-                    ) {
-                        Text(
-                            text = "✨ Rever Boas-Vindas (Onboarding)",
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    if (!userEmail.isNullOrBlank()) {
-                        OutlinedButton(
-                            onClick = { showSignOutConfirmDialog = true },
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error
-                            ),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("sign_out_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Logout,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Sair da Conta Google ($userEmail)", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    } else {
-                        Button(
-                            onClick = onSignOut,
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("optional_login_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CloudDone,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Entrar com Conta Google")
-                        }
-                    }
-                }
-            }
-        }
-
-        // Discreet footer action to replay Guided Welcome Onboarding anytime without cluttering the top
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                TextButton(
-                    onClick = onReplayGuidedOnboarding,
-                    shape = RoundedCornerShape(50),
-                    modifier = Modifier.testTag("replay_guided_onboarding_btn")
-                ) {
-                    Text(
-                        text = "✨ Rever Boas-Vindas (Onboarding)",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
                 }
             }
         }

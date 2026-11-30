@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,17 +43,225 @@ private fun formatProjectionCurrency(amount: Double, hideValues: Boolean = false
     return String.format(Locale("pt", "BR"), "R$ %,.2f", amount)
 }
 
+private fun formatShortYearMonthPtBr(yearMonth: String): String {
+    val parts = yearMonth.split("-")
+    val year = parts.getOrNull(0)?.toIntOrNull() ?: 2026
+    val month = parts.getOrNull(1)?.toIntOrNull() ?: 1
+    val shortMonth = when (month) {
+        1 -> "Jan"
+        2 -> "Fev"
+        3 -> "Mar"
+        4 -> "Abr"
+        5 -> "Mai"
+        6 -> "Jun"
+        7 -> "Jul"
+        8 -> "Ago"
+        9 -> "Set"
+        10 -> "Out"
+        11 -> "Nov"
+        12 -> "Dez"
+        else -> "Mês"
+    }
+    return "$shortMonth $year"
+}
+
+/**
+ * Topo Ultra-Compacto de Finanças (1 linha fina de controle abaixo das sub-abas):
+ * - Esquerda: seletor compacto de mês (‹ Nov 2026 ›)
+ * - Direita: chip discreto de escopo (Tudo ▾ — escondido automaticamente em modo Solo / 1 membro)
+ *   + ícone ⋯ (contendo "Exportar Mês PDF/CSV" e "Importar Extrato/Pix IA").
+ */
+@Composable
+fun FinanceUltraCompactTopBar(
+    selectedYearMonth: String,
+    onShiftMonth: (Int) -> Unit,
+    selectedScope: String,
+    onSelectScope: (String) -> Unit,
+    isSoloHousehold: Boolean,
+    onOpenExportMonth: () -> Unit,
+    onOpenAiImport: (() -> Unit)? = null
+) {
+    var showScopeMenu by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
+    val shortMonthLabel = remember(selectedYearMonth) { formatShortYearMonthPtBr(selectedYearMonth) }
+
+    val scopeLabel = when (selectedScope) {
+        PrivacyScope.FAMILY -> "Familiar"
+        PrivacyScope.PERSONAL -> "Individual"
+        else -> "Tudo"
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Esquerda: seletor compacto de mês (‹ Nov 2026 ›)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            IconButton(
+                onClick = { onShiftMonth(-1) },
+                modifier = Modifier
+                    .size(34.dp)
+                    .testTag("prev_month_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ChevronLeft,
+                    contentDescription = "Mês anterior",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            ) {
+                Text(
+                    text = shortMonthLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+            IconButton(
+                onClick = { onShiftMonth(1) },
+                modifier = Modifier
+                    .size(34.dp)
+                    .testTag("next_month_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ChevronRight,
+                    contentDescription = "Próximo mês",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        // Direita: chip discreto de escopo (Tudo ▾) + ícone ⋯
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (!isSoloHousehold) {
+                Box {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selectedScope == "ALL") {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        } else {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showScopeMenu = true }
+                            .testTag("finance_scope_dropdown_chip")
+                    ) {
+                        Text(
+                            text = "$scopeLabel ▾",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selectedScope == "ALL") {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = showScopeMenu,
+                        onDismissRequest = { showScopeMenu = false }
+                    ) {
+                        listOf(
+                            "ALL" to "Tudo",
+                            PrivacyScope.FAMILY to "Familiar",
+                            PrivacyScope.PERSONAL to "Individual"
+                        ).forEach { (key, label) ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = label,
+                                        fontWeight = if (selectedScope == key) FontWeight.ExtraBold else FontWeight.Medium,
+                                        color = if (selectedScope == key) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                onClick = {
+                                    showScopeMenu = false
+                                    onSelectScope(key)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Box {
+                IconButton(
+                    onClick = { showMoreMenu = true },
+                    modifier = Modifier
+                        .size(34.dp)
+                        .testTag("export_month_pdf_csv_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Mais ações do mês",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                DropdownMenu(
+                    expanded = showMoreMenu,
+                    onDismissRequest = { showMoreMenu = false }
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Text("Exportar Mês PDF/CSV", fontWeight = FontWeight.SemiBold)
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        },
+                        onClick = {
+                            showMoreMenu = false
+                            onOpenExportMonth()
+                        }
+                    )
+                    if (onOpenAiImport != null) {
+                        DropdownMenuItem(
+                            text = {
+                                Text("Importar Extrato/Pix IA", fontWeight = FontWeight.SemiBold)
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color(0xFF6366F1))
+                            },
+                            onClick = {
+                                showMoreMenu = false
+                                onOpenAiImport()
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 /**
  * Card "📈 Projeção dos Próximos 6 Meses":
- * Displays month-by-month future commitments (credit card installments + recurring fixed bills/expenses + payable loans)
- * with clean horizontal bars and a tap-to-inspect monthly breakdown modal.
+ * Recolhida em 1 linha compacta por padrão (initiallyExpanded = false), sem subtítulo óbvio.
  */
 @Composable
 fun SixMonthProjectionCard(
     projections: List<MonthlyProjectionSummary>,
     hideValues: Boolean = false,
-    initiallyExpanded: Boolean = true,
-    collapsible: Boolean = false
+    initiallyExpanded: Boolean = false,
+    collapsible: Boolean = true
 ) {
     var expanded by remember { mutableStateOf(initiallyExpanded) }
     var selectedMonthSummary by remember { mutableStateOf<MonthlyProjectionSummary?>(null) }
@@ -64,17 +273,19 @@ fun SixMonthProjectionCard(
         projections.sumOf { it.totalCommittedBrl }
     }
 
-    Card(
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
         )
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -86,29 +297,25 @@ fun SixMonthProjectionCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "📈 Projeção dos Próximos 6 Meses",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Text(
-                        text = "Parcelas de cartão + contas fixas/recorrentes + empréstimos a pagar",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = "📈 Projeção dos Próximos 6 Meses",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color(0xFF6366F1).copy(alpha = 0.14f)
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xFF6366F1).copy(alpha = 0.12f)
                     ) {
                         Text(
                             text = formatProjectionCurrency(sixMonthGrandTotal, hideValues),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF6366F1)
@@ -118,7 +325,8 @@ fun SixMonthProjectionCard(
                         Icon(
                             imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                             contentDescription = "Expandir projeção",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -134,7 +342,7 @@ fun SixMonthProjectionCard(
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable { selectedMonthSummary = month },
                             shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
                         ) {
                             Column(
                                 modifier = Modifier
@@ -174,7 +382,7 @@ fun SixMonthProjectionCard(
                                     progress = { if (month.totalCommittedBrl <= 0.0) 0f else ratio },
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(6.dp)
+                                        .height(5.dp)
                                         .clip(RoundedCornerShape(3.dp)),
                                     color = Color(0xFF6366F1),
                                     trackColor = MaterialTheme.colorScheme.surfaceVariant
@@ -186,7 +394,7 @@ fun SixMonthProjectionCard(
                                 ) {
                                     if (month.creditInstallmentsBrl > 0.0) {
                                         Text(
-                                            text = "💳 Cartão: ${formatProjectionCurrency(month.creditInstallmentsBrl, hideValues)}",
+                                            text = "💳 ${formatProjectionCurrency(month.creditInstallmentsBrl, hideValues)}",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontSize = 10.sp,
                                             color = Color(0xFFF59E0B)
@@ -194,7 +402,7 @@ fun SixMonthProjectionCard(
                                     }
                                     if (month.recurringBillsBrl > 0.0) {
                                         Text(
-                                            text = "🔁 Fixas: ${formatProjectionCurrency(month.recurringBillsBrl, hideValues)}",
+                                            text = "🔁 ${formatProjectionCurrency(month.recurringBillsBrl, hideValues)}",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontSize = 10.sp,
                                             color = Color(0xFF0EA5E9)
@@ -202,7 +410,7 @@ fun SixMonthProjectionCard(
                                     }
                                     if (month.loanInstallmentsBrl > 0.0) {
                                         Text(
-                                            text = "🤝 Emprést.: ${formatProjectionCurrency(month.loanInstallmentsBrl, hideValues)}",
+                                            text = "🤝 ${formatProjectionCurrency(month.loanInstallmentsBrl, hideValues)}",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontSize = 10.sp,
                                             color = Color(0xFFEC4899)
@@ -212,11 +420,6 @@ fun SixMonthProjectionCard(
                             }
                         }
                     }
-                    Text(
-                        text = "💡 Toque em qualquer mês para ver os lançamentos que compõem a previsão.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
         }

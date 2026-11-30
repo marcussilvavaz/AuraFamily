@@ -599,8 +599,9 @@ fun TasksCalendarScreen(
                 )
             }
 
-            // 2. BARRA COMPACTA DE AÇÕES RÁPIDAS & ESTADO DO DIA (Discreta para não sujar a tela)
+            // 2. BARRA COMPACTA DE AÇÕES RÁPIDAS & FILTROS (1 fileira horizontal; chips de membro/escopo ocultos no Modo Solo)
             item {
+                val isMultiMemberAgenda = officialFamilyMembers.size > 1
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -635,7 +636,9 @@ fun TasksCalendarScreen(
                                         text = "Acordei",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = accentColor
+                                        color = accentColor,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
@@ -653,6 +656,8 @@ fun TasksCalendarScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = IncomeEmerald,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                 )
                             }
@@ -674,76 +679,83 @@ fun TasksCalendarScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isHardDayActive) ExpenseCoral else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
                     }
 
-                    // Chips rápidos de escopo: Tudo | Individual | Familiar
-                    listOf(
-                        Triple("ALL", "Tudo", "agenda_scope_all"),
-                        Triple(PrivacyScope.PERSONAL, "Individual", "agenda_scope_personal"),
-                        Triple(PrivacyScope.FAMILY, "Família", "agenda_scope_family")
-                    ).forEach { (key, label, tag) ->
-                        val selected = scopeFilter == key
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = if (selected) accentColor.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable {
-                                    scopeFilter = key
-                                    if (key == PrivacyScope.PERSONAL) {
-                                        selectedMemberFilter = "ALL"
+                    // Chips rápidos de escopo e membros (ocultos automaticamente no Modo Solo)
+                    if (isMultiMemberAgenda) {
+                        listOf(
+                            Triple("ALL", "Tudo", "agenda_scope_all"),
+                            Triple(PrivacyScope.PERSONAL, "Individual", "agenda_scope_personal"),
+                            Triple(PrivacyScope.FAMILY, "Família", "agenda_scope_family")
+                        ).forEach { (key, label, tag) ->
+                            val selected = scopeFilter == key
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (selected) accentColor.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable {
+                                        scopeFilter = key
+                                        if (key == PrivacyScope.PERSONAL) {
+                                            selectedMemberFilter = "ALL"
+                                        }
                                     }
-                                }
-                                .testTag(tag)
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-
-                    // Chips sincronizados com a lista oficial de membros da família (ex.: Marcus, Nathalia)
-                    officialFamilyMembers.forEach { member ->
-                        val isMemberSelected = selectedMemberFilter.equals(member.displayName, ignoreCase = true)
-                        val memberColor = Color(member.colorHex.toInt())
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = if (isMemberSelected) {
-                                memberColor.copy(alpha = 0.24f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                            },
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable {
-                                    selectedMemberFilter = if (isMemberSelected) "ALL" else member.displayName
-                                }
-                                .testTag("agenda_member_filter_${member.displayName}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .testTag(tag)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(memberColor)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
                                 Text(
-                                    text = member.displayName,
+                                    text = label,
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (isMemberSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isMemberSelected) memberColor else MaterialTheme.colorScheme.onSurfaceVariant
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
                                 )
+                            }
+                        }
+
+                        officialFamilyMembers.forEach { member ->
+                            val isMemberSelected = selectedMemberFilter.equals(member.displayName, ignoreCase = true)
+                            val memberColor = Color(member.colorHex.toInt())
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (isMemberSelected) {
+                                    memberColor.copy(alpha = 0.24f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                },
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable {
+                                        selectedMemberFilter = if (isMemberSelected) "ALL" else member.displayName
+                                    }
+                                    .testTag("agenda_member_filter_${member.displayName}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(memberColor)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = member.displayName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (isMemberSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isMemberSelected) memberColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
                     }
@@ -775,7 +787,9 @@ fun TasksCalendarScreen(
                                 text = if (categoryFilter == "ALL") "Filtros & Visão" else "Cat: $categoryFilter",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = accentColor
+                                color = accentColor,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }

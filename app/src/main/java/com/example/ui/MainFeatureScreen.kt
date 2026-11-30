@@ -1478,11 +1478,14 @@ fun MainFeatureScreen(
 
                                                 1 -> FinancesScreen(
                                                     selectedYearMonth = selectedYearMonth,
+                                                    household = household,
                                                     bankAccounts = household.bankAccounts,
                                                     transactions = transactions,
                                                     subscriptions = subscriptions,
+                                                    savingsGoals = savingsGoals,
                                                     loans = loans,
                                                     currencyRates = currencyRates,
+                                                    onShiftMonth = { viewModel.shiftMonth(it) },
                                                     onRefreshRates = { viewModel.refreshExchangeRates() },
                                                     onUpdateManualRate = { code, rate -> viewModel.updateManualRate(code, rate) },
                                                     onOpenNewTransactionDialog = {
@@ -1561,6 +1564,18 @@ fun MainFeatureScreen(
                                                     savingsGoals = savingsGoals,
                                                     loans = loans,
                                                     currencyRates = currencyRates,
+                                                    onShiftMonth = { viewModel.shiftMonth(it) },
+                                                    onOpenNewTransactionDialog = {
+                                                        editingTransaction = null
+                                                        isRepeatingTransaction = false
+                                                        presetTransactionAccountId = null
+                                                        showAddTransactionDialog = true
+                                                    },
+                                                    hasInvestments = investments.isNotEmpty() || investmentDividends.isNotEmpty(),
+                                                    onStartInvestmentsPortfolio = {
+                                                        customizationRepo.updateInvestmentsModule(true)
+                                                        financeSubSection = 3
+                                                    },
                                                     onSaveBudgetPlan = { name, income, needs, wants, savings ->
                                                         viewModel.saveHouseholdBudgetPlan(name, income, needs, wants, savings)
                                                     },

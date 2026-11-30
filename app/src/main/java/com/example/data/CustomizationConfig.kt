@@ -338,6 +338,9 @@ data class AppCustomizationConfig(
 
     fun isHubCardExpanded(cardKey: String, defaultExpanded: Boolean = false): Boolean =
         if (defaultExpanded && hubExpandedCards.isEmpty()) true else cardKey in hubExpandedCards
+
+    fun getEffectiveGeminiApiKey(): String =
+        CustomizationRepository.resolveEffectiveGeminiApiKey(geminiApiKey)
 }
 
 object CustomizationCatalog {
@@ -958,7 +961,7 @@ class CustomizationRepository(context: Context) {
                 ?: "21:30 (Antes de dormir)",
             chronicPainFatigueEnabled = readMemberBool(KEY_PAIN_FATIGUE_ENABLED, false),
             investmentsEnabled = readMemberBool(KEY_INVESTMENTS_ENABLED, false),
-            geminiApiKey = (prefs.getString(KEY_GEMINI_API_KEY, "") ?: "").trim(),
+            geminiApiKey = sanitizeGeminiApiKey(prefs.getString(KEY_GEMINI_API_KEY, "") ?: ""),
             priceSearchCity = (prefs.getString(KEY_PRICE_SEARCH_CITY, "Rio de Janeiro - RJ") ?: "Rio de Janeiro - RJ")
                 .trim().ifBlank { "Rio de Janeiro - RJ" },
             alwaysUseFreePriceEstimate = prefs.getBoolean(KEY_SHOPPING_ALWAYS_USE_FREE_ESTIMATE, false),
@@ -1587,9 +1590,13 @@ class CustomizationRepository(context: Context) {
 
     fun updateGeminiApiKey(apiKey: String) {
         val current = _configFlow.value
-        val cleanKey = apiKey.trim()
+        val cleanKey = sanitizeGeminiApiKey(apiKey)
         if (current.geminiApiKey == cleanKey) return
         saveAndEmit(current.copy(geminiApiKey = cleanKey))
+    }
+
+    fun getEffectiveGeminiApiKey(): String {
+        return resolveEffectiveGeminiApiKey(_configFlow.value.geminiApiKey)
     }
 
     fun updateWaterGoalModule(enabled: Boolean) {
@@ -2314,6 +2321,35 @@ class CustomizationRepository(context: Context) {
                 "MENINA", "FEMININO", "F" -> "MENINA"
                 else -> "SURPRESA"
             }
+        }
+
+        fun sanitizeGeminiApiKey(raw: String?): String {
+            val key = raw?.trim().orEmpty()
+            if (key.isBlank()) return ""
+            if (key.equals("MY_GEMINI_API_KEY", ignoreCase = true) ||
+                key.equals("YOUR_API_KEY", ignoreCase = true) ||
+                key.equals("YOUR_GEMINI_API_KEY", ignoreCase = true) ||
+                key.startsWith("PLACEHOLDER", ignoreCase = true) ||
+                key.length < 15
+            ) {
+                return ""
+            }
+            return key
+        }
+
+        fun resolveEffectiveGeminiApiKey(configuredProfileKey: String?): String {
+            val fromProfile = sanitizeGeminiApiKey(configuredProfileKey)
+            if (fromProfile.isNotBlank()) return fromProfile
+
+            val fromBuildConfig = runCatching {
+                val clazz = Class.forName("com.example.BuildConfig")
+                val field = clazz.declaredFields.firstOrNull {
+                    it.name.equals("GEMINI_API_KEY", ignoreCase = true)
+                }
+                field?.isAccessible = true
+                sanitizeGeminiApiKey(field?.get(null) as? String)
+            }.getOrDefault("")
+            return fromBuildConfig
         }
     }
 }

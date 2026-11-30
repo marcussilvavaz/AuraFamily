@@ -254,14 +254,9 @@ fun MedicalDocumentsCenterCard(
                         .padding(end = 8.dp)
                 ) {
                     Text(
-                        text = "📋 Documentos & Exames Médicos",
+                        text = "📋 Documentos & Exames",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold
-                    )
-                    Text(
-                        text = "Exames, Ultrassons, Pedidos e Receitas com leitura IA sob demanda",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Button(
@@ -290,31 +285,33 @@ fun MedicalDocumentsCenterCard(
                 }
             }
 
-            // Member Filter Chips
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                memberFilterOptions.forEach { memberOpt ->
-                    val selected = selectedMemberFilter.equals(memberOpt, ignoreCase = true)
-                    FilterChip(
-                        selected = selected,
-                        onClick = { selectedMemberFilter = memberOpt },
-                        label = {
-                            Text(
-                                text = memberOpt,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    )
+            // Member Filter Chips (oculto em Modo Solo)
+            if (memberFilterOptions.size > 2) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    memberFilterOptions.forEach { memberOpt ->
+                        val selected = selectedMemberFilter.equals(memberOpt, ignoreCase = true)
+                        FilterChip(
+                            selected = selected,
+                            onClick = { selectedMemberFilter = memberOpt },
+                            label = {
+                                Text(
+                                    text = memberOpt,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                    }
                 }
             }
 

@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Medication
 import androidx.compose.material.icons.filled.MonitorHeart
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
@@ -57,6 +58,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -269,6 +272,9 @@ fun HealthModuleScreen(
     var bpToDelete by remember { mutableStateOf<BloodPressureRecord?>(null) }
 
     var showEditDppDialog by remember { mutableStateOf(false) }
+    var showHealthOverflowMenu by remember { mutableStateOf(false) }
+    var showMedicalPdfDialog by remember { mutableStateOf(false) }
+    var showReplenishSuppliesDialog by remember { mutableStateOf(false) }
 
     val defaultHealthSubTab = if (!customizationConfig.pregnancyEnabled && !customizationConfig.diabetesEnabled && pendingGlucoseSlotFromNotification.isNullOrBlank()) 1 else 0
     var selectedHealthSubTab by rememberSaveable(
@@ -440,55 +446,121 @@ fun HealthModuleScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // BARRA DE 3 SUB-ABAS DA SAÚDE: 0 = "Rotina" | 1 = "Documentos" | 2 = "Consultas & Dúvidas"
+        // BARRA DE 3 SUB-ABAS DA SAÚDE + MENU DISCRETO '⋯' NO TOPO
         item {
             val pendingQuestionsCount = remember(healthState.doctorQuestions) {
                 healthState.doctorQuestions.count { !it.answeredInConsultation }
             }
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("health_subtabs_bar")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .weight(1f)
+                        .testTag("health_subtabs_bar")
                 ) {
-                    val subTabs = listOf(
-                        Triple(0, "Rotina", "health_subtab_routine"),
-                        Triple(1, "Documentos (${medicalDocuments.size})", "health_subtab_documents"),
-                        Triple(
-                            2,
-                            if (pendingQuestionsCount > 0) "Consultas & Vacinas ($pendingQuestionsCount)" else "Consultas & Vacinas",
-                            "health_subtab_consultations"
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val subTabs = listOf(
+                            Triple(0, "Rotina", "health_subtab_routine"),
+                            Triple(1, "Docs (${medicalDocuments.size})", "health_subtab_documents"),
+                            Triple(
+                                2,
+                                if (pendingQuestionsCount > 0) "Vacinas ($pendingQuestionsCount)" else "Vacinas",
+                                "health_subtab_consultations"
+                            )
                         )
-                    )
-                    subTabs.forEach { (tabIdx, tabTitle, tag) ->
-                        val isSelected = selectedHealthSubTab == tabIdx
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isSelected) healthAccent else Color.Transparent,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { selectedHealthSubTab = tabIdx }
-                                .testTag(tag)
-                        ) {
-                            Text(
-                                text = tabTitle,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
+                        subTabs.forEach { (tabIdx, tabTitle, tag) ->
+                            val isSelected = selectedHealthSubTab == tabIdx
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) healthAccent else Color.Transparent,
                                 modifier = Modifier
-                                    .padding(vertical = 10.dp, horizontal = 6.dp),
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { selectedHealthSubTab = tabIdx }
+                                    .testTag(tag)
+                            ) {
+                                Text(
+                                    text = tabTitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Menu discreto '⋯' para PDF Médico, Doses/Alarmes, Repor Insumos e Histórico
+                Box {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    ) {
+                        IconButton(
+                            onClick = { showHealthOverflowMenu = true },
+                            modifier = Modifier
+                                .size(42.dp)
+                                .testTag("health_overflow_menu_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "Mais opções de Saúde",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = showHealthOverflowMenu,
+                        onDismissRequest = { showHealthOverflowMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("📄 Gerar / Compartilhar PDF Médico", fontWeight = FontWeight.SemiBold) },
+                            onClick = {
+                                showHealthOverflowMenu = false
+                                showMedicalPdfDialog = true
+                            },
+                            modifier = Modifier.testTag("health_menu_medical_pdf")
+                        )
+                        if (customizationConfig.diabetesEnabled) {
+                            DropdownMenuItem(
+                                text = { Text("⏰ Doses & Alarmes de Insulina") },
+                                onClick = {
+                                    showHealthOverflowMenu = false
+                                    showInsulinSchedulesDialog = true
+                                },
+                                modifier = Modifier.testTag("open_insulin_schedules_btn")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("🛒 Repor Insumos (Compras)") },
+                                onClick = {
+                                    showHealthOverflowMenu = false
+                                    showReplenishSuppliesDialog = true
+                                },
+                                modifier = Modifier.testTag("health_menu_replenish_supplies")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("📜 Histórico Glicemia & Insulina") },
+                                onClick = {
+                                    showHealthOverflowMenu = false
+                                    showUnifiedHistoryModal = true
+                                },
+                                modifier = Modifier.testTag("open_unified_history_btn")
                             )
                         }
                     }
@@ -692,73 +764,61 @@ fun HealthModuleScreen(
                     if (isTodaySelected) "Hoje • $formatted" else formatted
                 }
 
-                Card(
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("clinical_measurements_card"),
                     shape = RoundedCornerShape(cardRadius),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 1.dp
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Título limpo (sem botão duplicado de Histórico no canto superior direito)
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Text(
-                                text = "🩸 Monitoramento de Glicemia (mg/dL)",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                text = "6 períodos oficiais • Insulina & Rodízio • Cronômetro 1h",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                    // Seletor rápido de membro ("Marcus" | "Nathalia")
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "Membro da Família:",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                            text = "🩸 Glicemia & Insulina",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold
                         )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            familyMembers.forEach { member ->
-                                val isSelected = activeMember.userId == member.userId ||
-                                    activeMember.displayName.equals(member.displayName, ignoreCase = true)
-                                val memberColor = Color(member.colorHex.toInt())
-                                FilterChip(
-                                    selected = isSelected,
-                                    onClick = { selectedMemberId = member.userId },
-                                    leadingIcon = {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(10.dp)
-                                                .clip(CircleShape)
-                                                .background(memberColor)
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = "${member.avatarEmoji} ${member.displayName}",
-                                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium
-                                        )
-                                    },
-                                    shape = RoundedCornerShape(50),
-                                    modifier = Modifier.testTag("health_member_chip_${member.userId}")
-                                )
+
+                        // Seletor de membro (oculto em Modo Solo)
+                        if (familyMembers.size > 1) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                familyMembers.forEach { member ->
+                                    val isSelected = activeMember.userId == member.userId ||
+                                        activeMember.displayName.equals(member.displayName, ignoreCase = true)
+                                    val memberColor = Color(member.colorHex.toInt())
+                                    FilterChip(
+                                        selected = isSelected,
+                                        onClick = { selectedMemberId = member.userId },
+                                        leadingIcon = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(10.dp)
+                                                    .clip(CircleShape)
+                                                    .background(memberColor)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = member.displayName,
+                                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(50),
+                                        modifier = Modifier.testTag("health_member_chip_${member.userId}")
+                                    )
+                                }
                             }
                         }
-                    }
 
                     // Navegação de data (< Hoje >) + Contador "X de 6 períodos medidos na data selecionada"
                     Surface(
@@ -963,7 +1023,7 @@ fun HealthModuleScreen(
                         }
                     }
 
-                    // Botões de ação rápida: "+ Medir", "+ Insulina" e "Histórico"
+                    // Botões principais enxutos: "+ Medir" e "+ Insulina" (Histórico, Alarmes e Insumos no menu '⋯')
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1002,119 +1062,21 @@ fun HealthModuleScreen(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("+ Insulina", fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
                         }
-
-                        OutlinedButton(
-                            onClick = { showUnifiedHistoryModal = true },
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("open_unified_history_btn")
-                        ) {
-                            Icon(imageVector = Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Histórico", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                        }
                     }
 
-                    // Resumo de Insulina + Configuração de Horários Fixos + Repor Insumos em 1 toque
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f),
+                    // Faixa limpa da última insulina (sem sub-bloco pesado de insumos; insumos e alarmes no menu '⋯')
+                    Text(
+                        text = "💉 $latestInsulinBanner",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showInsulinSchedulesDialog = true }
+                            .padding(vertical = 2.dp)
                             .testTag("insulin_summary_banner")
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "💉 $latestInsulinBanner",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                TextButton(
-                                    onClick = { showInsulinSchedulesDialog = true },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    modifier = Modifier.testTag("open_insulin_schedules_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Alarm,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "Doses & Alarmes",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                }
-                            }
-
-                            // Atalho "Repor insumos" -> envia em 1 toque para o checklist de Compras do Mural da Família
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.ShoppingCart,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = "Repor insumos (envia em 1 toque para Compras no Mural):",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    SupplyReplenishCatalog.items.forEach { supplyItem ->
-                                        Surface(
-                                            shape = RoundedCornerShape(50),
-                                            color = MaterialTheme.colorScheme.surface,
-                                            modifier = Modifier
-                                                .border(
-                                                    width = 1.dp,
-                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                                                    shape = RoundedCornerShape(50)
-                                                )
-                                                .clip(RoundedCornerShape(50))
-                                                .clickable {
-                                                    onAddSupplyToMural(supplyItem)
-                                                    triggerFeedback("🛒 \"$supplyItem\" enviado para a lista de Compras do Mural da Família!")
-                                                }
-                                                .testTag("replenish_supply_chip_$supplyItem")
-                                        ) {
-                                            Text(
-                                                text = "+ $supplyItem",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    )
 
                     // Registros do dia selecionado (Glicemia + Insulina) com edição/exclusão rápidas
                     if (recordsOnSelectedDate.isNotEmpty() || filteredInsulin.any { it.dateIso == selectedDateIso }) {
@@ -1260,13 +1222,13 @@ fun HealthModuleScreen(
 
         // 4. INEGOCIÁVEIS PERSONALIZÁVEIS (TRACKERS DIÁRIOS: ÁGUA, VITAMINAS, ETC.)
         item {
-            Card(
+            Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("daily_trackers_section_card"),
                 shape = RoundedCornerShape(cardRadius),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 1.dp
             ) {
                 Column(
                     modifier = Modifier
@@ -1281,34 +1243,35 @@ fun HealthModuleScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "💧 Inegociáveis do Dia (Trackers Diários)",
+                                text = "💧 Inegociáveis do Dia",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                             val doneCount = healthState.completedTrackersCount(selectedDateIso, scopeFilter)
                             Text(
-                                text = "Data: ${DateCalendarUtils.formatEpochDayPt(activeDateEpochDay)} • $doneCount/${filteredTrackers.size} metas batidas",
+                                text = "${DateCalendarUtils.formatEpochDayPt(activeDateEpochDay)} • $doneCount/${filteredTrackers.size} metas",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
-                        Button(
+                        FilledTonalButton(
                             onClick = { showAddTrackerDialog = true },
                             shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             modifier = Modifier.testTag("add_custom_tracker_btn")
                         ) {
                             Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Novo Tracker", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            Text("Novo", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    if (familyMembers.size > 1) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                         FilterChip(
                             selected = scopeFilter == "ALL",
                             onClick = { scopeFilter = "ALL" },
@@ -1344,6 +1307,7 @@ fun HealthModuleScreen(
                             shape = RoundedCornerShape(50),
                             modifier = Modifier.testTag("health_scope_family")
                         )
+                        }
                     }
 
                     filteredTrackers.forEach { habit ->
@@ -1369,143 +1333,6 @@ fun HealthModuleScreen(
             }
         }
 
-        // 5. RELATÓRIO MÉDICO CONSOLIDADO EM PDF (CONFIRMAÇÃO LIMPA + BOTÃO "ABRIR / COMPARTILHAR PDF")
-        item {
-            AuraExpandableSectionCard(
-                title = "📄 Relatório Médico Consolidado em PDF",
-                subtitle = "Glicemia (6 períodos + contexto), Insulina (doses e locais), Pressão e Gestação",
-                icon = Icons.Default.PictureAsPdf,
-                accentColor = ExpenseCoral,
-                badgeText = "PDF Limpo",
-                initiallyExpanded = true,
-                testTag = "medical_pdf_report_card"
-            ) {
-                Text(
-                    text = "Paciente selecionado: ${activeMember.displayName} • Escolha o período:",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(
-                        7 to "Últimos 7 dias",
-                        30 to "Últimos 30 dias",
-                        365 to "Todo o Histórico"
-                    ).forEach { (days, label) ->
-                        FilterChip(
-                            selected = pdfPeriodDays == days,
-                            onClick = { pdfPeriodDays = days },
-                            label = { Text(label, fontWeight = FontWeight.Bold) },
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier.testTag("pdf_period_chip_$days")
-                        )
-                    }
-                }
-
-                Button(
-                    onClick = {
-                        val localResult = MedicalReportPdfGenerator.exportToLocalAppFile(
-                            context = context,
-                            profileName = activeMember.displayName,
-                            periodDays = pdfPeriodDays,
-                            customizationConfig = customizationConfig,
-                            healthState = memberFilteredHealthState,
-                            medicalDocuments = medicalDocuments
-                        )
-                        if (localResult.success) {
-                            healthRepo.recordGeneratedPdfInfo(localResult.filePath, localResult.summaryText)
-                            MedicalReportPdfGenerator.openOrSharePdf(
-                                context = context,
-                                pdfFilePath = localResult.filePath,
-                                profileName = activeMember.displayName
-                            )
-                        } else {
-                            onShowBannerMessage(localResult.summaryText)
-                        }
-                    },
-                    shape = RoundedCornerShape(50),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("generate_medical_pdf_now_btn")
-                ) {
-                    Icon(imageVector = Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Gerar / Compartilhar PDF Médico", fontWeight = FontWeight.ExtraBold)
-                }
-
-                if (healthState.lastGeneratedPdfSummary.isNotBlank()) {
-                    val hasValidLocalFile = remember(healthState.lastGeneratedPdfPath) {
-                        val path = healthState.lastGeneratedPdfPath
-                        path.isNotBlank() && !path.startsWith("content://") && java.io.File(path).exists()
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = IncomeEmerald.copy(alpha = 0.12f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, IncomeEmerald.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "✓ Relatório Médico Consolidado Pronto",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = IncomeEmerald
-                            )
-                            Text(
-                                text = healthState.lastGeneratedPdfSummary,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Button(
-                                onClick = {
-                                    val pathToShare = if (hasValidLocalFile) {
-                                        healthState.lastGeneratedPdfPath
-                                    } else {
-                                        val regenerated = MedicalReportPdfGenerator.exportToLocalAppFile(
-                                            context = context,
-                                            profileName = activeMember.displayName,
-                                            periodDays = pdfPeriodDays,
-                                            customizationConfig = customizationConfig,
-                                            healthState = memberFilteredHealthState,
-                                            medicalDocuments = medicalDocuments
-                                        )
-                                        if (regenerated.success) {
-                                            healthRepo.recordGeneratedPdfInfo(regenerated.filePath, regenerated.summaryText)
-                                        }
-                                        regenerated.filePath
-                                    }
-                                    if (pathToShare.isNotBlank()) {
-                                        MedicalReportPdfGenerator.openOrSharePdf(
-                                            context = context,
-                                            pdfFilePath = pathToShare,
-                                            profileName = activeMember.displayName
-                                        )
-                                    }
-                                },
-                                shape = RoundedCornerShape(50),
-                                colors = ButtonDefaults.buttonColors(containerColor = IncomeEmerald),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("open_or_share_clean_pdf_btn")
-                            ) {
-                                Icon(imageVector = Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Abrir / Compartilhar PDF", fontWeight = FontWeight.ExtraBold)
-                            }
-                        }
-                    }
-                }
-            }
-        }
         } else if (selectedHealthSubTab == 1) {
             // SUB-ABA 1: CENTRAL DE DOCUMENTOS MÉDICOS (SEM CARD EXTERNO ANINHADO DUPLICADO)
             item {
@@ -1605,8 +1432,147 @@ fun HealthModuleScreen(
     }
 
     // =========================================================================
-    // MODAIS DE CRIAÇÃO, EDIÇÃO, INSULINA, HISTÓRICO E DPP
+    // MODAIS DE CRIAÇÃO, EDIÇÃO, PDF MÉDICO, INSUMOS, INSULINA, HISTÓRICO E DPP
     // =========================================================================
+
+    if (showMedicalPdfDialog) {
+        AlertDialog(
+            onDismissRequest = { showMedicalPdfDialog = false },
+            title = {
+                Text("📄 PDF Médico • ${activeMember.displayName}", fontWeight = FontWeight.ExtraBold)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Consolida Glicemia, Insulina, Pressão, Gestação e Documentos em um PDF pronto para WhatsApp.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            7 to "7 dias",
+                            30 to "30 dias",
+                            365 to "Tudo"
+                        ).forEach { (days, label) ->
+                            FilterChip(
+                                selected = pdfPeriodDays == days,
+                                onClick = { pdfPeriodDays = days },
+                                label = { Text(label, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) },
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.testTag("pdf_period_chip_$days")
+                            )
+                        }
+                    }
+                    if (healthState.lastGeneratedPdfSummary.isNotBlank()) {
+                        Text(
+                            text = "Último: ${healthState.lastGeneratedPdfSummary}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = IncomeEmerald
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val fileName = "omni_relatorio_${activeMember.displayName.lowercase(Locale.ROOT).replace(" ", "_")}_${DateCalendarUtils.todayIsoDate()}.pdf"
+                            showMedicalPdfDialog = false
+                            createPdfDocumentLauncher.launch(fileName)
+                        },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Salvar PDF em Pasta", fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val localResult = MedicalReportPdfGenerator.exportToLocalAppFile(
+                            context = context,
+                            profileName = activeMember.displayName,
+                            periodDays = pdfPeriodDays,
+                            customizationConfig = customizationConfig,
+                            healthState = memberFilteredHealthState,
+                            medicalDocuments = medicalDocuments
+                        )
+                        if (localResult.success) {
+                            healthRepo.recordGeneratedPdfInfo(localResult.filePath, localResult.summaryText)
+                            showMedicalPdfDialog = false
+                            MedicalReportPdfGenerator.openOrSharePdf(
+                                context = context,
+                                pdfFilePath = localResult.filePath,
+                                profileName = activeMember.displayName
+                            )
+                        } else {
+                            onShowBannerMessage(localResult.summaryText)
+                        }
+                    },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.testTag("generate_medical_pdf_now_btn")
+                ) {
+                    Icon(imageVector = Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Gerar e Compartilhar", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMedicalPdfDialog = false }) {
+                    Text("Fechar")
+                }
+            }
+        )
+    }
+
+    if (showReplenishSuppliesDialog) {
+        AlertDialog(
+            onDismissRequest = { showReplenishSuppliesDialog = false },
+            title = {
+                Text("🛒 Repor Insumos", fontWeight = FontWeight.ExtraBold)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Toque para enviar o item direto para a Lista de Compras:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SupplyReplenishCatalog.items.forEach { supplyItem ->
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable {
+                                        onAddSupplyToMural(supplyItem)
+                                        triggerFeedback("🛒 \"$supplyItem\" adicionado à Lista de Compras!")
+                                    }
+                                    .testTag("replenish_supply_chip_$supplyItem")
+                            ) {
+                                Text(
+                                    text = "+ $supplyItem",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showReplenishSuppliesDialog = false }) {
+                    Text("Concluir", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
 
     if (showAddTrackerDialog || trackerToEdit != null) {
         val editing = trackerToEdit
@@ -4259,13 +4225,13 @@ private fun DoctorQuestionsAndConsultationsSection(
         filteredQuestions.filter { it.answeredInConsultation }
     }
 
-    Card(
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("doctor_questions_section_card"),
         shape = RoundedCornerShape(cardRadius),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp
     ) {
         Column(
             modifier = Modifier
@@ -4273,41 +4239,38 @@ private fun DoctorQuestionsAndConsultationsSection(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "💬 Dúvidas e Sintomas para o Médico",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Text(
-                    text = "Anote sintomas, reações ou perguntas antes da consulta e marque como 'Tirada na consulta' durante o atendimento.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Text(
+                text = "💬 Dúvidas para a Consulta",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold
+            )
 
-            // Filtro por membro
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                val filterNames = remember(familyMembers) {
-                    (listOf("Todos") + familyMembers.map { it.displayName.trim() }).distinct()
-                }
-                filterNames.forEach { filterOpt ->
-                    val selected = memberFilter.equals(filterOpt, ignoreCase = true)
-                    FilterChip(
-                        selected = selected,
-                        onClick = { memberFilter = filterOpt },
-                        label = {
-                            Text(
-                                text = filterOpt,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
-                            )
-                        },
-                        shape = RoundedCornerShape(50)
-                    )
+            // Filtro por membro (oculto em Modo Solo)
+            if (familyMembers.size > 1) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val filterNames = remember(familyMembers) {
+                        (listOf("Todos") + familyMembers.map { it.displayName.trim() }).distinct()
+                    }
+                    filterNames.forEach { filterOpt ->
+                        val selected = memberFilter.equals(filterOpt, ignoreCase = true)
+                        FilterChip(
+                            selected = selected,
+                            onClick = { memberFilter = filterOpt },
+                            label = {
+                                Text(
+                                    text = filterOpt,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            shape = RoundedCornerShape(50)
+                        )
+                    }
                 }
             }
 

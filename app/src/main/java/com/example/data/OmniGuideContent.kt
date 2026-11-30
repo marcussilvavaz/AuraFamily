@@ -92,25 +92,25 @@ enum class OmniFirstVisitTipId(
     HUB(
         key = "hub",
         title = "💡 Bem-vindo ao seu Hub!",
-        message = "Recolha os cards que não está usando (o app salva seu jeito), ative o Modo Dia Corrido se precisar de foco e use '+' ou o Microfone no topo.",
+        message = "Use a fileira de pílulas no topo para ir direto a Compras, Recados ou Água, acompanhe Finanças e Agenda de Hoje de relance e ative 'Dia Corrido' quando quiser foco total.",
         targetGuideCategory = OmniGuideCategory.HUB
     ),
     FINANCES(
         key = "finances",
         title = "💳 Dica rápida de Finanças",
-        message = "Toque em qualquer banco para abrir a página exclusiva dele. Use 'Renda Base' só no Plano 60/20/20 e o Leitor IA para Pix, boletos e extratos.",
+        message = "Toque em qualquer banco em 'Contas' para abrir a página dele, toque em um lançamento do extrato para revelar ações e use '⋯' no topo para exportar ou ler Pix/Extrato.",
         targetGuideCategory = OmniGuideCategory.FINANCES
     ),
     HEALTH_DOCS(
         key = "health_docs",
         title = "🩺 Saúde & Documentos IA",
-        message = "Cada pessoa ativa seus próprios módulos de saúde. Escaneie pedidos médicos de várias folhas/PDF, acompanhe Vacinas do Bebê e gere PDF para WhatsApp.",
+        message = "Cada pessoa ativa seus próprios módulos de saúde. Use o menu '⋯' no topo para gerar PDF Médico ou gerenciar alarmes de insulina, e escaneie exames em Documentos.",
         targetGuideCategory = OmniGuideCategory.HEALTH
     ),
     MURAL_SHOPPING(
         key = "mural_shopping",
         title = "🛒 Compras & Recados da Família",
-        message = "Itens de Compras ficam separados por corredor com Memória de Preços e Cupom Fiscal; Recados ficam organizados por prioridade e prazo.",
+        message = "Adicione compras pela barra '+' no topo, toque em qualquer item para revelar cotação e ações, e use '⋯' para Histórico de Preços e Cidade. Recados ficam na aba ao lado.",
         targetGuideCategory = OmniGuideCategory.MURAL_SHOPPING
     ),
     VOICE_COMMAND(
@@ -225,7 +225,7 @@ object OmniGuideCatalog {
             "1. Toque no botão 'Abrir Google AI Studio' abaixo e entre com sua conta Google.",
             "2. Toque em 'Create API Key' (Criar chave de API) e selecione um projeto gratuito.",
             "3. Copie o código gerado (começa com 'AIza...') e volte para o Omni.",
-            "4. Toque em 'Ir para Chave API no Perfil', cole a chave e salve para sincronizar com a família."
+            "4. Abra Perfil → Chave API Gemini (IA) em 1 toque, cole a chave e salve para sincronizar com a família."
         ),
         quickTip = "A IA nunca roda em segundo plano nem gera cobranças inesperadas: ela só atua quando você toca em botões de leitura ou análise.",
         keywords = listOf("ia", "gemini", "chave", "api", "gratuita", "ai studio", "aistudio", "leitor", "extrato", "cupom"),
@@ -240,15 +240,15 @@ object OmniGuideCatalog {
             id = "guide_hub_basics",
             category = OmniGuideCategory.HUB,
             emoji = "🏠",
-            title = "Primeiros Passos & Hub Inteligente",
-            summary = "Organiza seu resumo do dia com cards recolhíveis que lembram seu estado, atalhos do topo e foco imediato.",
+            title = "Primeiros Passos & Hub Relâmpago",
+            summary = "Mostra o essencial de hoje em segundos: pílulas de status no topo, resumo financeiro em destaque, Agenda de Hoje com Google Maps e módulos de saúde ativos.",
             steps = listOf(
-                "Toque no título de qualquer card do Hub para expandir ou recolher; o Omni salva exatamente como você deixou.",
-                "Use o botão 'Dia Corrido / Foco' no topo do Hub para esconder distrações e focar só no essencial de hoje.",
-                "No cabeçalho superior, o botão '+' cria qualquer item na hora e o Microfone abre o Comando de Voz em 1 toque."
+                "Toque nas pílulas no topo do Hub para ir direto a Compras, Recados ou registrar copos de Água em 1 toque.",
+                "Acompanhe seu Saldo, Livre do mês e gastos em destaque, e marque tarefas na Agenda de Hoje (com chip de Mapa quando houver endereço).",
+                "Use 'Dia Corrido' para foco imediato, o botão '+' para criar qualquer item e o Microfone para Comando de Voz."
             ),
-            quickTip = "Você pode escolher quais cards aparecem no Hub e mudar a ordem deles em Perfil → 4. Montar Meu Hub.",
-            keywords = listOf("hub", "inicio", "cards", "recolher", "recolhivel", "dia corrido", "foco", "criar", "mais", "microfone"),
+            quickTip = "Escolha quais módulos e widgets aparecem no seu Hub em Perfil → Módulos & Meu Hub.",
+            keywords = listOf("hub", "inicio", "pilulas", "dia corrido", "foco", "criar", "mais", "microfone", "mapa"),
             destination = OmniGuideDestination.HUB
         ),
 
@@ -290,15 +290,15 @@ object OmniGuideCatalog {
             id = "guide_finances_banks",
             category = OmniGuideCategory.FINANCES,
             emoji = "🏦",
-            title = "Bancos, Saldo Negativo, Renda Base 60/20/20 & Faturas",
-            summary = "Gerencie contas bancárias, cartões parcelados, transferências, saldo negativo e orçamento 60/20/20 sem misturar totais.",
+            title = "Resumo Limpo, Bancos, Faturas & Plano 60/20/20",
+            summary = "Barra superior compacta com mês, filtro e menu '⋯'; bancos e cartões dedicados; Plano 60/20/20 centralizado em Metas & Fixas.",
             steps = listOf(
-                "Toque no cartão de qualquer banco na barra superior de Finanças para abrir a página dedicada só daquela conta.",
-                "No editor de saldo, use o botão '-' / '+/-' caso uma conta ou carteira esteja negativa.",
-                "Defina a Renda Base exclusiva do Plano 60/20/20 (ela orienta suas barras de metas sem inflar o Saldo Real em Contas)."
+                "No topo de Finanças, navegue entre meses e use o menu '⋯' para Exportar Mês (PDF/CSV) ou abrir o Leitor IA de Pix/Extrato.",
+                "Na aba 'Contas', toque em qualquer banco para abrir a página exclusiva dele; use '-' / '+/-' no saldo se a conta estiver negativa.",
+                "No Extrato, toque em qualquer lançamento para revelar categoria, grupo 60/20/20 e botões de ação (Pagar, Repetir, Editar, Excluir)."
             ),
-            quickTip = "Use a aba 'Transferência' no '+' ou o botão 'Pagar Fatura' no cartão para abater a fatura da conta sem duplicar despesas.",
-            keywords = listOf("financas", "banco", "conta", "cartao", "fatura", "credito", "parcela", "negativo", "renda base", "60/20/20", "transferencia"),
+            quickTip = "A Renda Base fica em 'Metas & Fixas' exclusivamente para o Plano 60/20/20, sem inflar seu Saldo Total em Contas.",
+            keywords = listOf("financas", "banco", "conta", "cartao", "fatura", "credito", "parcela", "negativo", "renda base", "60/20/20", "transferencia", "extrato"),
             destination = OmniGuideDestination.FINANCES_SUMMARY
         ),
         OmniGuideTopic(
@@ -306,11 +306,11 @@ object OmniGuideCatalog {
             category = OmniGuideCategory.FINANCES,
             emoji = "🧾",
             title = "Leitor de Pix/Boleto/Extrato PDF & Empréstimos",
-            summary = "Importe comprovantes, boletos ou extratos bancários com IA e controle empréstimos calculados por parcela.",
+            summary = "Importe comprovantes, boletos ou extratos bancários com IA pelo menu '⋯' e controle empréstimos sob demanda em Metas & Fixas.",
             steps = listOf(
-                "Na página de um banco ou no botão '+' de Finanças, use o Leitor de Pix/Extrato PDF para extrair lançamentos com IA.",
-                "Em 'Metas & Fixas' → 'Empréstimos', escolha 'Parcelado' e informe número de parcelas + valor de cada parcela.",
-                "O app calcula o valor total a pagar automaticamente e registra cada amortização vinculada à conta escolhida."
+                "Toque no menu '⋯' no topo de Finanças (ou dentro da página de um banco) para importar Pix, boletos ou extratos PDF com IA.",
+                "Em 'Metas & Fixas', toque em '+ Adicionar Empréstimo' no rodapé para criar financiamentos por parcelas ou valor livre.",
+                "Toque em um empréstimo cadastrado para revelar os botões de Amortizar, Editar ou Excluir com vínculo automático na conta."
             ),
             quickTip = "Se informar também o valor recebido no empréstimo, o Omni calcula os juros totais e a taxa aproximada.",
             keywords = listOf("pix", "boleto", "extrato", "pdf", "emprestimo", "financiamento", "parcela", "juros", "metas", "fixas"),
@@ -339,14 +339,14 @@ object OmniGuideCatalog {
             category = OmniGuideCategory.HEALTH,
             emoji = "🩺",
             title = "Saúde por Pessoa, Trackers & PDF Médico",
-            summary = "Cada integrante ativa apenas seus módulos e gera relatórios médicos consolidados prontos para enviar ao médico.",
+            summary = "Cada integrante ativa apenas seus módulos e acessa PDF Médico, alarmes de insulina e histórico pelo menu '⋯' no topo.",
             steps = listOf(
-                "No topo de Saúde, selecione o integrante da família para ver ou registrar dados isolados daquela pessoa.",
+                "Em famílias com mais de uma pessoa, selecione o integrante no topo de Saúde para ver dados isolados daquela pessoa.",
                 "Crie seus trackers diários em 'Inegociáveis do Dia' (água, vitaminas, caminhada, etc.).",
-                "Use 'Gerar / Compartilhar PDF Médico' para enviar o resumo de 7, 30 dias ou histórico completo direto no WhatsApp."
+                "Toque no menu '⋯' no topo de Saúde para Gerar / Compartilhar PDF Médico, ajustar Doses de Insulina ou repor insumos."
             ),
             quickTip = "As configurações de saúde (Gestação, Glicemia, Pressão, Dia Difícil) são independentes no celular de cada pessoa.",
-            keywords = listOf("saude", "pdf", "medico", "whatsapp", "relatorio", "tracker", "inegociaveis", "pessoa"),
+            keywords = listOf("saude", "pdf", "medico", "whatsapp", "relatorio", "tracker", "inegociaveis", "pessoa", "menu"),
             destination = OmniGuideDestination.HEALTH_ROUTINE
         ),
         OmniGuideTopic(
@@ -451,14 +451,14 @@ object OmniGuideCatalog {
             id = "guide_mural_shopping",
             category = OmniGuideCategory.MURAL_SHOPPING,
             emoji = "🛒",
-            title = "Lista de Compras por Corredor, Preços & Cupom Fiscal",
-            summary = "Separa compras do supermercado por corredor com Memória de Preços, busca gratuita no Google Shopping e leitor de nota fiscal.",
+            title = "Lista de Compras Limpa, Preços, Cupom & Recados",
+            summary = "Checklist por corredor no topo da tela, adição rápida em janela modal, cotação IA, cupom fiscal e recados organizados.",
             steps = listOf(
-                "Adicione itens na aba 'Lista de Compras' escolhendo corredor e quantidade; os recados ficam isolados na aba 'Recados'.",
-                "Toque em 'Estimar Preços' para consultar referências gratuitas na sua cidade ou usar sua Memória de Preços paga.",
-                "Ao voltar do mercado, use 'Ler Cupom Fiscal (IA)' para importar os preços pagos, marcar itens e lançar o total em Finanças."
+                "Toque em '+ Adicionar item à lista...' para cadastrar produto, quantidade e corredor (ou '+ Novo Recado' na aba Recados).",
+                "Toque em qualquer item da lista para revelar pesquisa gratuita, Memória de Preços, editar ou excluir.",
+                "Use 'Cotar IA' e 'Cupom' no topo para estimar ou importar notas fiscais, e o menu '⋯' para Histórico de Preços, Cidade e Limpar Comprados."
             ),
-            quickTip = "Em 'Recados', organize bilhetes da família por prioridade (Urgente, Importante, Normal), fixar no topo ou agendar alarme.",
+            quickTip = "Em 'Recados', organize bilhetes da família por prioridade (Urgente, Importante, Normal), fixe no topo ou agende alarme.",
             keywords = listOf("mural", "compras", "mercado", "corredor", "preco", "cupom", "nota fiscal", "google shopping", "recados", "prioridade"),
             destination = OmniGuideDestination.MURAL_SHOPPING
         ),
@@ -468,15 +468,15 @@ object OmniGuideCatalog {
             id = "guide_private_diary",
             category = OmniGuideCategory.DIARY,
             emoji = "📔",
-            title = "Diário Privado com PIN/Biometria & Carta de Apoio IA",
-            summary = "Seu espaço 100% individual (nunca vai para a família) com humor por hora, sintomas e Carta de Apoio gerada pela IA.",
+            title = "Diário Privado (Caderno Editorial), Voz & Cartas IA",
+            summary = "Seu caderno pessoal 100% privado (nunca vai para a família) com editor em tela cheia, ditado por voz, calendário mensal e Cartas de Apoio IA.",
             steps = listOf(
-                "Toque em '🔓 Biometria' no topo do Diário para ativar bloqueio por impressão digital e PIN de reserva.",
-                "Registre seu humor do turno, sintomas rápidos e pensamentos do dia sem compartilhar com ninguém.",
-                "Peça sua 'Carta de Apoio IA' personalizada com base no que você escreveu nos últimos dias."
+                "Toque na folha 'Hoje • Escreva sobre o seu dia...' (ou no microfone) para abrir o editor em página cheia com humor, tags e ditado por voz.",
+                "Na barra silenciosa do topo, toque no Mês/Ano para abrir o calendário de dias escritos, na lupa para buscar, no envelope ✉️ para Cartas de Apoio IA ou no cadeado 🔒 para PIN/Biometria.",
+                "Toque em qualquer entrada do seu caderno para abrir o modo leitura limpo, editar ou gerar uma Carta de Apoio sobre aquele dia."
             ),
-            quickTip = "Enquanto o bloqueio estiver ativo, você pode trancar manualmente a qualquer momento no botão '🔒 Trancar'.",
-            keywords = listOf("diario", "privado", "pin", "biometria", "carta", "apoio", "humor", "sintomas", "ia"),
+            quickTip = "Com o bloqueio ativo, toque no cadeado 🔒 no topo a qualquer momento para trancar o diário instantaneamente.",
+            keywords = listOf("diario", "privado", "caderno", "pin", "biometria", "carta", "apoio", "humor", "sintomas", "voz", "calendario", "ia"),
             destination = OmniGuideDestination.DIARY
         ),
 
@@ -485,15 +485,15 @@ object OmniGuideCatalog {
             id = "guide_colors_widgets_backup",
             category = OmniGuideCategory.SYSTEM,
             emoji = "🎨",
-            title = "Estúdio de Cores, 4 Widgets, Backup JSON & Atualizações",
-            summary = "Personalize temas Claro/Escuro/AMOLED independentes, use os 4 widgets na tela inicial e proteja tudo com backup JSON.",
+            title = "Perfil Ajustes, Estúdio de Cores, Widgets & Backup",
+            summary = "Configurações organizadas em grupos estilo Ajustes: Estúdio de Cores Claro/Escuro/AMOLED, Chave API em 1 toque, 4 widgets e Backup JSON.",
             steps = listOf(
-                "Em Perfil → 1. Estúdio de Cores, personalize fundo, cartões, fonte e cor de cada aba separadamente para Claro, Escuro e AMOLED.",
+                "Em Perfil → Estúdio de Cores & Tema, personalize fundo, cartões, fonte e cor de cada aba separadamente para Claro, Escuro e AMOLED.",
                 "Adicione até 4 widgets do Omni na tela inicial do Android (Resumo Completo, Lista de Compras, Saldo & Finanças e Glicemia/Saúde).",
-                "Em Perfil → 7. Backup (.json), exporte ou restaure um arquivo único offline e acompanhe atualizações diretas no topo do Perfil."
+                "Em Perfil → Backup JSON & Dados, exporte ou restaure tudo offline; toque na barra de Nuvem & Versão no topo do Perfil para conferir atualizações."
             ),
             quickTip = "Cada membro da família mantém seu próprio Estúdio de Cores e tema salvo sem interferir no celular do outro.",
-            keywords = listOf("cores", "estudio", "tema", "amoled", "widget", "widgets", "backup", "json", "atualizacao", "ota", "personalizacao"),
+            keywords = listOf("cores", "estudio", "tema", "amoled", "widget", "widgets", "backup", "json", "atualizacao", "ota", "personalizacao", "ajustes"),
             actionLabel = "Abrir Estúdio de Cores →",
             destination = OmniGuideDestination.PROFILE_COLOR_STUDIO
         )

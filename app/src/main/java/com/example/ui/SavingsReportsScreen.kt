@@ -101,7 +101,11 @@ fun SavingsReportsScreen(
     onSaveLoan: (LoanRecord) -> Unit = {},
     onDeleteLoan: (String) -> Unit = {},
     onRegisterLoanPayment: (LoanRecord, Double, Long, String, String, String) -> Unit = { _, _, _, _, _, _ -> },
-    onAddCustomCategory: (String) -> Unit = {}
+    onAddCustomCategory: (String) -> Unit = {},
+    onShiftMonth: (Int) -> Unit = {},
+    onOpenNewTransactionDialog: (() -> Unit)? = null,
+    hasInvestments: Boolean = false,
+    onStartInvestmentsPortfolio: (() -> Unit)? = null
 ) {
     val cardRadius = LocalOrganicCardRadius.current
     val hideValues = LocalFinancePrivacyHideValues.current
@@ -182,411 +186,49 @@ fun SavingsReportsScreen(
     val wantsSpent = remember(monthExpenses) { monthExpenses.filter { it.budgetBucket == "WANTS" }.sumOf { it.amountBrl } }
     val savingsSpent = remember(monthExpenses) { monthExpenses.filter { it.budgetBucket == "SAVINGS" }.sumOf { it.amountBrl } }
 
+    var showMonthlyExportDialog by remember { mutableStateOf(false) }
+    val isSoloHousehold = remember(household.members, household.memberUids) {
+        household.members.size <= 1 && household.memberUids.size <= 1
+    }
+
+    if (showMonthlyExportDialog) {
+        val parsedYm = try {
+            java.time.YearMonth.parse(selectedYearMonth)
+        } catch (_: Exception) {
+            java.time.YearMonth.now()
+        }
+        MonthlyExportDialog(
+            yearMonth = parsedYm,
+            household = household,
+            transactions = transactions,
+            subscriptions = filteredSubscriptions,
+            savingsGoals = savingsGoals,
+            loans = filteredLoans,
+            onDismiss = { showMonthlyExportDialog = false }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .testTag("savings_reports_list"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Cabeçalho + Filtro de Escopo Simétrico (Tudo | Familiar | Individual)
+        // 1. Topo Ultra-Compacto (‹ Nov 2026 › | Tudo ▾ + ⋯)
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Contas Fixas, Empréstimos & Metas",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(
-                        "ALL" to "Tudo",
-                        PrivacyScope.FAMILY to "👨‍👩‍👧‍👦 Familiar",
-                        PrivacyScope.PERSONAL to "🔒 Individual"
-                    ).forEach { (key, label) ->
-                        FilterChip(
-                            selected = scopeFilter == key,
-                            onClick = { scopeFilter = key },
-                            label = {
-                                Text(
-                                    label,
-                                    fontWeight = if (scopeFilter == key) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            shape = RoundedCornerShape(50)
-                        )
-                    }
-                }
-            }
+            FinanceUltraCompactTopBar(
+                selectedYearMonth = selectedYearMonth,
+                onShiftMonth = onShiftMonth,
+                selectedScope = scopeFilter,
+                onSelectScope = { scopeFilter = it },
+                isSoloHousehold = isSoloHousehold,
+                onOpenExportMonth = { showMonthlyExportDialog = true },
+                onOpenAiImport = onOpenNewTransactionDialog
+            )
         }
 
-        // 2. SEÇÃO: EMPRÉSTIMOS & FINANCIAMENTOS (A Pagar e A Receber)
-        item {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("loans_section_card"),
-                shape = RoundedCornerShape(cardRadius),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "🤝 Empréstimos & Financiamentos",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                text = "Separados do Saldo em Contas até o pagamento ou recebimento efetivo",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        FilledTonalButton(
-                            onClick = {
-                                editingLoan = null
-                                showLoanEditorDialog = true
-                            },
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("add_new_loan_btn")
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Novo Empréstimo", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    // Cards de Resumo Separados: Total Restante a Pagar | Total Restante a Receber
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = ExpenseCoral.copy(alpha = 0.11f),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { loanSubTab = "A_PAGAR" }
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Text(
-                                    text = "Total Restante a Pagar",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = formatNonBreakingBrl(totalRemainingPayableBrl, hideValues),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = ExpenseCoral
-                                )
-                            }
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = IncomeEmerald.copy(alpha = 0.11f),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { loanSubTab = "A_RECEBER" }
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Text(
-                                    text = "Total Restante a Receber",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = formatNonBreakingBrl(totalRemainingReceivableBrl, hideValues),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = IncomeEmerald
-                                )
-                            }
-                        }
-                    }
-
-                    // Sub-abas: A Pagar (Peguei) | A Receber (Emprestei)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilterChip(
-                            selected = loanSubTab == "A_PAGAR",
-                            onClick = { loanSubTab = "A_PAGAR" },
-                            label = {
-                                val count = filteredLoans.count { it.type == "A_PAGAR" && !it.isSettled }
-                                Text(
-                                    "📉 A Pagar • Peguei ($count)",
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("loan_subtab_payable")
-                        )
-                        FilterChip(
-                            selected = loanSubTab == "A_RECEBER",
-                            onClick = { loanSubTab = "A_RECEBER" },
-                            label = {
-                                val count = filteredLoans.count { it.type == "A_RECEBER" && !it.isSettled }
-                                Text(
-                                    "📈 A Receber • Emprestei ($count)",
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("loan_subtab_receivable")
-                        )
-                    }
-
-                    if (activeLoansForTab.isEmpty()) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = if (loanSubTab == "A_PAGAR") {
-                                    "Nenhum empréstimo ou financiamento 'A Pagar' ativo no momento."
-                                } else {
-                                    "Nenhum empréstimo 'A Receber' ativo no momento."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(14.dp)
-                            )
-                        }
-                    } else {
-                        activeLoansForTab.forEach { loan ->
-                            LoanRecordCard(
-                                loan = loan,
-                                hideValues = hideValues,
-                                onPayOrReceive = { payingLoan = loan },
-                                onEdit = {
-                                    editingLoan = loan
-                                    showLoanEditorDialog = true
-                                },
-                                onDelete = { deletingLoan = loan }
-                            )
-                        }
-                    }
-
-                    // Histórico recolhível de QUITADOS
-                    if (settledLoansForTab.isNotEmpty()) {
-                        TextButton(
-                            onClick = { showSettledLoansHistory = !showSettledLoansHistory },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(
-                                imageVector = if (showSettledLoansHistory) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = null
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (showSettledLoansHistory) {
-                                    "Ocultar Histórico de Quitados (${settledLoansForTab.size})"
-                                } else {
-                                    "Ver Histórico de Quitados (${settledLoansForTab.size})"
-                                },
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        AnimatedVisibility(visible = showSettledLoansHistory) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                settledLoansForTab.forEach { loan ->
-                                    LoanRecordCard(
-                                        loan = loan,
-                                        hideValues = hideValues,
-                                        onPayOrReceive = { payingLoan = loan },
-                                        onEdit = {
-                                            editingLoan = loan
-                                            showLoanEditorDialog = true
-                                        },
-                                        onDelete = { deletingLoan = loan }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 3. SEÇÃO: CONTAS FIXAS A VENCER (Custos Mensais & Assinaturas)
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(cardRadius),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "📅 Contas Fixas a Vencer (${filteredSubscriptions.size})",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                text = "Aluguel, luz, internet, condomínio e assinaturas sincronizadas com a Agenda",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (filteredSubscriptions.any { it.active && it.lastPostedYearMonth != selectedYearMonth }) {
-                                OutlinedButton(
-                                    onClick = {
-                                        onAutoPostAllSubscriptions()
-                                        triggerFeedback("Contas fixas lançadas no mês!")
-                                    },
-                                    shape = RoundedCornerShape(50),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                                ) {
-                                    Text("Lançar Todas", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                            FilledTonalButton(
-                                onClick = {
-                                    editingSubscription = null
-                                    showSubscriptionDialog = true
-                                },
-                                shape = RoundedCornerShape(50),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("add_fixed_bill_btn")
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Nova Fixa", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (filteredSubscriptions.isNotEmpty()) {
-            items(filteredSubscriptions, key = { "sub_${it.id}" }) { sub ->
-                SubscriptionBillCard(
-                    subscription = sub,
-                    selectedYearMonth = selectedYearMonth,
-                    onPostForMonth = {
-                        onPostSubscriptionNow(sub)
-                        triggerFeedback("${sub.title} lançada no mês!")
-                    },
-                    onEdit = {
-                        editingSubscription = sub
-                        showSubscriptionDialog = true
-                    },
-                    onDelete = { deletingSubscription = sub }
-                )
-            }
-        }
-
-        // 4. SEÇÃO: METAS PERSONALIZADAS DA FAMÍLIA
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "🎯 Metas Financeiras da Família (${savingsGoals.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Text(
-                        text = "Reserva de emergência, viagens, reformas e sonhos",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                FilledTonalButton(
-                    onClick = {
-                        editingGoal = null
-                        showAddGoalDialog = true
-                    },
-                    shape = RoundedCornerShape(50),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.testTag("open_add_goal_btn")
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Nova Meta", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        if (savingsGoals.isEmpty()) {
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(cardRadius),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Text(
-                        text = "Nenhuma meta cadastrada ainda. Toque em 'Nova Meta' para começar a poupar com progresso visual.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(18.dp)
-                    )
-                }
-            }
-        } else {
-            items(savingsGoals, key = { "goal_${it.id}" }) { goal ->
-                SavingsGoalItemCard(
-                    goal = goal,
-                    hideValues = hideValues,
-                    onContribute = { contributingGoal = goal },
-                    onEdit = {
-                        editingGoal = goal
-                        showAddGoalDialog = true
-                    },
-                    onDelete = { deletingGoal = goal }
-                )
-            }
-        }
-
-        // 5. SEÇÃO: PLANO 60/20/20 (Renda Base EXCLUSIVA como referência de planejamento)
+        // 2. SEÇÃO: PLANO 60/20/20 (Exclusivamente em Metas & Fixas • Renda Base isolada)
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -606,21 +248,24 @@ fun SavingsReportsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "📊 Parâmetros do Plano ${household.needsPercentage}/${household.wantsPercentage}/${household.savingsPercentage}",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
+                                text = "📊 Plano ${household.needsPercentage}/${household.wantsPercentage}/${household.savingsPercentage}",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold
                             )
                             Text(
                                 text = if (baseIncomeBrl > 0.0) {
-                                    "Renda Base de referência: ${formatNonBreakingBrl(baseIncomeBrl, hideValues)} (exclusiva para planejamento)"
+                                    "Renda Base: ${formatNonBreakingBrl(baseIncomeBrl, hideValues)}"
                                 } else {
-                                    "Toque em Configurar para definir a Renda Base de referência do Plano 60/20/20"
+                                    "Defina sua Renda Base de planejamento"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        TextButton(onClick = { showBudgetConfigDialog = true }) {
+                        TextButton(
+                            onClick = { showBudgetConfigDialog = true },
+                            modifier = Modifier.testTag("edit_budget_plan_button")
+                        ) {
                             Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Configurar")
@@ -651,6 +296,335 @@ fun SavingsReportsScreen(
                         color = SavingsGold,
                         hideValues = hideValues
                     )
+                }
+            }
+        }
+
+        // 3. SEÇÃO: CONTAS FIXAS A VENCER
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "📅 Contas Fixas (${filteredSubscriptions.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (filteredSubscriptions.any { it.active && it.lastPostedYearMonth != selectedYearMonth }) {
+                            OutlinedButton(
+                                onClick = {
+                                    onAutoPostAllSubscriptions()
+                                    triggerFeedback("Contas fixas lançadas no mês!")
+                                },
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text("Lançar Todas", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                editingSubscription = null
+                                showSubscriptionDialog = true
+                            },
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("add_fixed_bill_btn")
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Nova Fixa", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (filteredSubscriptions.isNotEmpty()) {
+            items(filteredSubscriptions, key = { "sub_${it.id}" }) { sub ->
+                SubscriptionBillCard(
+                    subscription = sub,
+                    selectedYearMonth = selectedYearMonth,
+                    onPostForMonth = {
+                        onPostSubscriptionNow(sub)
+                        triggerFeedback("${sub.title} lançada no mês!")
+                    },
+                    onEdit = {
+                        editingSubscription = sub
+                        showSubscriptionDialog = true
+                    },
+                    onDelete = { deletingSubscription = sub }
+                )
+            }
+        }
+
+        // 4. SEÇÃO: METAS FINANCEIRAS
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "🎯 Metas (${savingsGoals.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            editingGoal = null
+                            showAddGoalDialog = true
+                        },
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("open_add_goal_btn")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Nova Meta", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        if (savingsGoals.isNotEmpty()) {
+            items(savingsGoals, key = { "goal_${it.id}" }) { goal ->
+                SavingsGoalItemCard(
+                    goal = goal,
+                    hideValues = hideValues,
+                    onContribute = { contributingGoal = goal },
+                    onEdit = {
+                        editingGoal = goal
+                        showAddGoalDialog = true
+                    },
+                    onDelete = { deletingGoal = goal }
+                )
+            }
+        }
+
+        // 5. SEÇÃO: EMPRÉSTIMOS (Se vazio, NÃO exibe bloco grande — apenas botão discreto no final)
+        if (filteredLoans.isNotEmpty()) {
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("loans_section_card"),
+                    shape = RoundedCornerShape(cardRadius),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "🤝 Empréstimos (${filteredLoans.count { !it.isSettled }})",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            FilledTonalButton(
+                                onClick = {
+                                    editingLoan = null
+                                    showLoanEditorDialog = true
+                                },
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("add_new_loan_btn")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Empréstimo", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        // Barra compacta "A Pagar | A Receber" no topo
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val payableCount = filteredLoans.count { it.type == "A_PAGAR" && !it.isSettled }
+                            val receivableCount = filteredLoans.count { it.type == "A_RECEBER" && !it.isSettled }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (loanSubTab == "A_PAGAR") ExpenseCoral.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { loanSubTab = "A_PAGAR" }
+                                    .testTag("loan_subtab_payable")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "A Pagar ($payableCount)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (loanSubTab == "A_PAGAR") ExpenseCoral else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = formatNonBreakingBrl(totalRemainingPayableBrl, hideValues),
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = ExpenseCoral
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (loanSubTab == "A_RECEBER") IncomeEmerald.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { loanSubTab = "A_RECEBER" }
+                                    .testTag("loan_subtab_receivable")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "A Receber ($receivableCount)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (loanSubTab == "A_RECEBER") IncomeEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = formatNonBreakingBrl(totalRemainingReceivableBrl, hideValues),
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = IncomeEmerald
+                                    )
+                                }
+                            }
+                        }
+
+                        activeLoansForTab.forEach { loan ->
+                            LoanRecordCard(
+                                loan = loan,
+                                hideValues = hideValues,
+                                onPayOrReceive = { payingLoan = loan },
+                                onEdit = {
+                                    editingLoan = loan
+                                    showLoanEditorDialog = true
+                                },
+                                onDelete = { deletingLoan = loan }
+                            )
+                        }
+
+                        if (settledLoansForTab.isNotEmpty()) {
+                            TextButton(
+                                onClick = { showSettledLoansHistory = !showSettledLoansHistory },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    imageVector = if (showSettledLoansHistory) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = null
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (showSettledLoansHistory) {
+                                        "Ocultar Quitados (${settledLoansForTab.size})"
+                                    } else {
+                                        "Ver Quitados (${settledLoansForTab.size})"
+                                    },
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            AnimatedVisibility(visible = showSettledLoansHistory) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    settledLoansForTab.forEach { loan ->
+                                        LoanRecordCard(
+                                            loan = loan,
+                                            hideValues = hideValues,
+                                            onPayOrReceive = { payingLoan = loan },
+                                            onEdit = {
+                                                editingLoan = loan
+                                                showLoanEditorDialog = true
+                                            },
+                                            onDelete = { deletingLoan = loan }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. ATALHOS ENXUTOS NO FINAL DA TELA (Quando Empréstimos ou Investimentos estão vazios)
+        if (filteredLoans.isEmpty() || (!hasInvestments && onStartInvestmentsPortfolio != null)) {
+            item {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (filteredLoans.isEmpty()) {
+                            OutlinedButton(
+                                onClick = {
+                                    editingLoan = null
+                                    showLoanEditorDialog = true
+                                },
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier.testTag("add_new_loan_btn")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Adicionar Empréstimo",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        if (!hasInvestments && onStartInvestmentsPortfolio != null) {
+                            OutlinedButton(
+                                onClick = onStartInvestmentsPortfolio,
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier.testTag("start_investments_portfolio_btn")
+                            ) {
+                                Icon(Icons.Default.TrendingUp, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "+ Começar Carteira de Investimentos",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -860,23 +834,27 @@ private fun LoanRecordCard(
         fontFamily = JetBrainsMonoFontFamily,
         fontFeatureSettings = "tnum"
     )
+    var expanded by remember { mutableStateOf(false) }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = accent.copy(alpha = 0.08f),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .border(1.dp, accent.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
+            .clickable { expanded = !expanded }
             .testTag("loan_card_${loan.id}")
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            // Card enxuto: Nome + Valor Restante + X/Y parcelas + barra fina + botão Pagar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
@@ -885,36 +863,88 @@ private fun LoanRecordCard(
                     ) {
                         Text(
                             text = loan.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.ExtraBold
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         if (loan.isSettled) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = IncomeEmerald.copy(alpha = 0.18f)
-                            ) {
-                                Text(
-                                    text = "QUITADO ✓",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = IncomeEmerald,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
+                            Text(
+                                text = "✓ Quitado",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = IncomeEmerald
+                            )
                         }
                     }
-                    val counterpartyPart = loan.counterpartyName.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
                     val instLine = if (instCount > 0) {
                         "${loan.paidInstallments}/$instCount parcelas • ${formatNonBreakingBrl(loan.rawInstallmentAmountBrl, hideValues)}/mês"
                     } else {
-                        "Valor livre / avulso"
+                        "Pago: ${formatNonBreakingBrl(loan.paidAmountBrl, hideValues)} / ${formatNonBreakingBrl(loan.effectiveTotalBrl, hideValues)}"
                     }
                     Text(
                         text = instLine,
                         style = tabularStyle,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = formatNonBreakingBrl(loan.remainingAmountBrl, hideValues),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (loan.isSettled) IncomeEmerald else accent
+                    )
+                    if (!loan.isSettled) {
+                        FilledTonalButton(
+                            onClick = onPayOrReceive,
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier
+                                .height(30.dp)
+                                .testTag("loan_action_btn_${loan.id}")
+                        ) {
+                            Text(
+                                text = if (isReceivable) "Receber" else "Pagar",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(50)),
+                color = if (loan.isSettled) IncomeEmerald else accent,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant
+            )
+
+            // Revelação progressiva ao tocar no card: Valor Solicitado, Juros totais, Vencimento/Conta, Editar e Excluir
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                    val counterpartyPart = loan.counterpartyName.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
                     Text(
                         text = "Vence dia ${loan.dueDayOfMonth}$counterpartyPart • ${if (loan.privacyScope == PrivacyScope.PERSONAL) "🔒 Individual" else "👨‍👩‍👧‍👦 Familiar"}",
                         style = MaterialTheme.typography.labelSmall,
@@ -925,82 +955,47 @@ private fun LoanRecordCard(
                             " • Juros totais: ${formatNonBreakingBrl(loan.totalInterestCostBrl, hideValues)}"
                         } else ""
                         Text(
-                            text = "Solicitado: ${formatNonBreakingBrl(loan.effectiveRequestedAmountBrl, hideValues)}$interestSuffix",
+                            text = "Valor Solicitado: ${formatNonBreakingBrl(loan.effectiveRequestedAmountBrl, hideValues)}$interestSuffix",
                             style = tabularStyle,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                }
-
-                Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = if (isReceivable) "A receber:" else "Restante:",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = formatNonBreakingBrl(loan.remainingAmountBrl, hideValues),
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (loan.isSettled) IncomeEmerald else accent
-                    )
-                    Text(
-                        text = "Pago: ${formatNonBreakingBrl(loan.paidAmountBrl, hideValues)} / ${formatNonBreakingBrl(loan.effectiveTotalBrl, hideValues)}",
+                        text = "Progresso: ${(progress * 100).roundToInt()}% (${formatNonBreakingBrl(loan.paidAmountBrl, hideValues)} de ${formatNonBreakingBrl(loan.effectiveTotalBrl, hideValues)})",
                         style = tabularStyle,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                }
-            }
-
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(7.dp)
-                    .clip(RoundedCornerShape(50)),
-                color = if (loan.isSettled) IncomeEmerald else accent,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "${(progress * 100).roundToInt()}% concluído",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (!loan.isSettled) {
-                        FilledTonalButton(
-                            onClick = onPayOrReceive,
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            modifier = Modifier.testTag("loan_action_btn_${loan.id}")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = onEdit,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                         ) {
+                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Editar", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        }
+                        TextButton(
+                            onClick = onDelete,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.DeleteOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = if (isReceivable) "Registrar Recebimento" else "Pagar Parcela / Amortizar",
+                                "Excluir",
                                 style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.error
                             )
                         }
-                    }
-                    IconButton(onClick = onEdit, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Edit, contentDescription = "Editar empréstimo", modifier = Modifier.size(16.dp))
-                    }
-                    IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-                        Icon(
-                            Icons.Default.DeleteOutline,
-                            contentDescription = "Excluir empréstimo",
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(16.dp)
-                        )
                     }
                 }
             }

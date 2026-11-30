@@ -468,20 +468,9 @@ object GeminiMedicalExtractor {
     const val GEMINI_FALLBACK_MODEL = GeminiResilientClient.GEMINI_FALLBACK_MODEL
 
     fun resolveConfiguredGeminiApiKey(context: Context): String {
-        val fromProfile = runCatching {
-            CustomizationRepository(context).configFlow.value.geminiApiKey.trim()
+        return runCatching {
+            CustomizationRepository(context).getEffectiveGeminiApiKey()
         }.getOrDefault("")
-        if (fromProfile.isNotBlank()) return fromProfile
-
-        val fromBuildConfig = runCatching {
-            val clazz = Class.forName("com.example.BuildConfig")
-            val field = clazz.declaredFields.firstOrNull {
-                it.name.equals("GEMINI_API_KEY", ignoreCase = true)
-            }
-            field?.isAccessible = true
-            (field?.get(null) as? String)?.trim().orEmpty()
-        }.getOrDefault("")
-        return fromBuildConfig
     }
 
     suspend fun analyzeDocumentPages(
@@ -509,7 +498,7 @@ object GeminiMedicalExtractor {
         preferredCategoryHint: String? = null
     ): Result<HealthDocumentRecord> = withContext(Dispatchers.IO) {
         runCatching {
-            val cleanKey = apiKey.trim()
+            val cleanKey = CustomizationRepository.sanitizeGeminiApiKey(apiKey)
             if (cleanKey.isBlank()) {
                 throw IllegalStateException(
                     "Chave da API Gemini não configurada. Adicione sua chave em Perfil -> Chave API Gemini ou preencha os dados manualmente."

@@ -64,8 +64,9 @@ data class AppReleaseMetadata(
         const val GITHUB_DEFAULT_APK_DOWNLOAD_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/latest/download/$OMNI_APK_ASSET_NAME"
 
         const val RELEASE_NOTES_SIMPLE =
-            "• Atualização OTA 100% via GitHub Releases (v1.13.2): Verificação exclusiva na API oficial do GitHub com comparação semântica real (major.minor.patch) e validação do asset Omni.apk\n" +
-            "• Auditoria & Estabilidade: Ciclo de vida de listeners em tempo real revisado, correção de rotação EXIF/memória em PDFs e fotos de perfil, e backup JSON completo."
+            "• Hub Relâmpago (v1.14.1): Fileira única de pílulas no topo (Compras, Recados e Água), frase do dia leve, Finanças em destaque sem repetição e Agenda de Hoje limpa com atalho de Mapa.\n" +
+            "• Perfil estilo Ajustes: Cabeçalho compacto com Nuvem & Versão clicável, 3 grupos organizados com subtelas dedicadas e Chave API Gemini (IA) em 1 toque.\n" +
+            "• Saúde & Agenda mais leves: Menu '⋯' no topo de Saúde para PDF Médico, Doses de Insulina e Insumos; filtros redundantes ocultos automaticamente no Modo Solo."
 
         const val DEFAULT_RELEASE_NOTES = RELEASE_NOTES_SIMPLE
     }

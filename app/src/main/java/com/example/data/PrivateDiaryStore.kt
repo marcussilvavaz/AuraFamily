@@ -60,6 +60,31 @@ data class MoodOption(
     val empathyDescriptor: String
 )
 
+object DiaryTitleCodec {
+    fun encode(title: String, body: String): String {
+        val cleanTitle = title.trim().replace("\n", " ")
+        val cleanBody = body.trim()
+        return when {
+            cleanTitle.isBlank() -> cleanBody
+            cleanBody.isBlank() -> "# $cleanTitle"
+            else -> "# $cleanTitle\n$cleanBody"
+        }
+    }
+
+    fun decode(freeText: String): Pair<String, String> {
+        val trimmed = freeText.trim()
+        if (!trimmed.startsWith("# ")) return "" to trimmed
+        val newlineIdx = trimmed.indexOf('\n')
+        return if (newlineIdx == -1) {
+            trimmed.removePrefix("# ").trim() to ""
+        } else {
+            val title = trimmed.substring(2, newlineIdx).trim()
+            val body = trimmed.substring(newlineIdx + 1).trimStart('\n', '\r')
+            title to body
+        }
+    }
+}
+
 data class PrivateDiaryEntry(
     val id: String = UUID.randomUUID().toString(),
     val userId: String = LocalOfflineStore.LOCAL_USER_ID,
@@ -77,6 +102,12 @@ data class PrivateDiaryEntry(
 
     val shift: DayShift
         get() = DayShift.fromHour(hour)
+
+    val displayTitle: String
+        get() = DiaryTitleCodec.decode(freeText).first
+
+    val displayBody: String
+        get() = DiaryTitleCodec.decode(freeText).second
 }
 
 data class SupportLetterRecord(
@@ -126,6 +157,15 @@ object PrivateDiaryCatalog {
         MoodOption("TIRED", "Cansado(a)", "🌙", 0xFFE17055, "sentindo cansaço e precisando desacelerar"),
         MoodOption("ANXIOUS", "Ansioso(a)", "🌊", 0xFFD63031, "atravessando ondas de ansiedade e inquietação"),
         MoodOption("OVERWHELMED", "Sensível / Difícil", "🌧️", 0xFF8E44AD, "em um momento delicado que pede acolhimento extra")
+    )
+
+    val quickJournalTags: List<String> = listOf(
+        "#desabafo",
+        "#dia",
+        "#ideia",
+        "#trabalho",
+        "#família",
+        "#gratidão"
     )
 
     val defaultSymptomTags: List<String> = listOf(
@@ -751,10 +791,7 @@ class PrivateDiaryRepository(
     }
 
     private fun isValidRealKey(key: String): Boolean {
-        return key.isNotBlank() &&
-            key != "MY_GEMINI_API_KEY" &&
-            key != "YOUR_API_KEY" &&
-            !key.startsWith("PLACEHOLDER")
+        return CustomizationRepository.sanitizeGeminiApiKey(key).isNotBlank()
     }
 
     private fun isGeminiApiKeyConfigured(localOverride: String): Boolean {

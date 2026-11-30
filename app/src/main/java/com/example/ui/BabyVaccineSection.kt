@@ -143,10 +143,10 @@ fun BabyVaccineCalendarCard(
         )
     }
 
-    Card(
+    Surface(
         shape = RoundedCornerShape(cardRadius),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.25f)),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("baby_vaccine_calendar_card")

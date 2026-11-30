@@ -1715,7 +1715,8 @@ fun ModularProfileEditorContent(
     onSyncBabyIdentityToCloud: (babyName: String, babyGender: String) -> Unit = { _, _ -> },
     onSyncMemberHealthSettingsToCloud: (Map<String, Boolean>) -> Unit = {},
     onSyncGeminiApiKeyToCloud: (String) -> Unit = {},
-    onReplayGuidedOnboarding: (() -> Unit)? = null
+    onReplayGuidedOnboarding: (() -> Unit)? = null,
+    showGeminiApiKeyBlock: Boolean = true
 ) {
     var dppInput by remember(config.pregnancyDppDate) { mutableStateOf(config.pregnancyDppDate) }
     var babyNameInput by remember(config.babyName) { mutableStateOf(config.babyName) }
@@ -2214,12 +2215,13 @@ fun ModularProfileEditorContent(
         // =====================================================================
         // 3. INTELIGÊNCIA ARTIFICIAL (GEMINI) — CHAVE API GEMINI SOB DEMANDA
         // =====================================================================
-        ModularBlockCard(
-            title = "Inteligência Artificial (Gemini)",
-            subtitle = "Chave API Gemini usada exclusivamente sob demanda em exames/ultrassons e na Carta de Apoio (${com.example.data.GeminiMedicalExtractor.GEMINI_MODEL})",
-            icon = Icons.Default.Key,
-            accentColor = MaterialTheme.colorScheme.primary
-        ) {
+        if (showGeminiApiKeyBlock) {
+            ModularBlockCard(
+                title = "Inteligência Artificial (Gemini)",
+                subtitle = "Chave API Gemini usada exclusivamente sob demanda em exames/ultrassons e na Carta de Apoio (${com.example.data.GeminiMedicalExtractor.GEMINI_MODEL})",
+                icon = Icons.Default.Key,
+                accentColor = MaterialTheme.colorScheme.primary
+            ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = "A IA nunca roda em segundo plano. A chave fica salva com segurança na sua conta/família para leitura sob demanda de exames, ultrassons, pedidos, receitas e cartas de apoio.",
@@ -2286,6 +2288,7 @@ fun ModularProfileEditorContent(
                     }
                 }
             }
+        }
         }
 
         if (onReplayGuidedOnboarding != null) {

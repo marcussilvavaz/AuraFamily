@@ -30,10 +30,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
@@ -46,6 +50,9 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -57,6 +64,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -97,6 +105,13 @@ private fun formatQuoteTimestamp(epochMs: Long): String {
     }.getOrDefault("")
 }
 
+private fun firstNameOrInitial(raw: String): String {
+    val clean = raw.trim()
+    if (clean.isBlank()) return ""
+    val first = clean.substringBefore(" ")
+    return if (first.length <= 12) first else "${first.take(11)}…"
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ShoppingSummaryAndToolbarCard(
@@ -113,11 +128,12 @@ fun ShoppingSummaryAndToolbarCard(
     onQuoteAllClick: () -> Unit,
     onScanReceiptCamera: () -> Unit,
     onPickReceiptGallery: () -> Unit,
-    onOpenPriceHistory: () -> Unit
+    onOpenPriceHistory: () -> Unit,
+    onClearCompletedClick: (() -> Unit)? = null
 ) {
-    val cardRadius = LocalOrganicCardRadius.current
     val organicButtonShape = com.example.ui.theme.omniOrganicButtonShape()
     var showReceiptSourceChooser by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
 
     if (showReceiptSourceChooser) {
         AlertDialog(
@@ -126,7 +142,7 @@ fun ShoppingSummaryAndToolbarCard(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Escolha como enviar a foto do cupom fiscal. A imagem é processada em memória e nunca ocupa espaço no Firebase Storage.",
+                        text = "Envie a foto do cupom fiscal para extrair itens, preços e histórico.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -168,223 +184,173 @@ fun ShoppingSummaryAndToolbarCard(
         )
     }
 
-    Card(
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, accentColor.copy(alpha = 0.25f), RoundedCornerShape(cardRadius))
             .testTag("shopping_summary_toolbar_card"),
-        shape = RoundedCornerShape(cardRadius),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Totals Row
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = accentColor.copy(alpha = 0.12f),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                        Text(
-                            text = "Total Estimado da Lista",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = formatCurrencyBrl(pendingEstimatedTotalBrl),
-                            style = MaterialTheme.typography.titleMedium.merge(
-                                TextStyle(fontFeatureSettings = "tnum")
-                            ),
-                            fontWeight = FontWeight.ExtraBold,
-                            color = accentColor
-                        )
-                        Text(
-                            text = "$pendingItemsCount pendente(s)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                Column {
+                    Text(
+                        text = "Estimado ($pendingItemsCount)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = formatCurrencyBrl(pendingEstimatedTotalBrl),
+                        style = MaterialTheme.typography.titleSmall.merge(TextStyle(fontFeatureSettings = "tnum")),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = accentColor,
+                        maxLines = 1
+                    )
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = IncomeEmerald.copy(alpha = 0.12f),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                        Text(
-                            text = "Total no Carrinho",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = formatCurrencyBrl(checkedEstimatedTotalBrl),
-                            style = MaterialTheme.typography.titleMedium.merge(
-                                TextStyle(fontFeatureSettings = "tnum")
-                            ),
-                            fontWeight = FontWeight.ExtraBold,
-                            color = IncomeEmerald
-                        )
-                        Text(
-                            text = "$checkedItemsCount marcado(s)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                VerticalDivider(
+                    modifier = Modifier.height(26.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                )
+
+                Column {
+                    Text(
+                        text = "Carrinho ($checkedItemsCount)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = formatCurrencyBrl(checkedEstimatedTotalBrl),
+                        style = MaterialTheme.typography.titleSmall.merge(TextStyle(fontFeatureSettings = "tnum")),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = IncomeEmerald,
+                        maxLines = 1
+                    )
                 }
             }
 
-            // City / Neighborhood Editor Pill + Price History Button
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(50))
-                        .clickable { onEditCityClick() }
-                        .testTag("btn_edit_price_search_city")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.LocationOn,
-                            contentDescription = "Região de pesquisa de preços",
-                            tint = accentColor,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = priceSearchCity.ifBlank { "Rio de Janeiro - RJ" },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = "Alterar cidade",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(13.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable { onOpenPriceHistory() }
-                        .testTag("btn_open_price_history")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.History,
-                            contentDescription = "Memória de preços",
-                            tint = accentColor,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = "Histórico ($priceHistoryCount)",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
-
-            // AI Batch Quote + Fiscal Receipt OCR Buttons
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(
+                FilledTonalButton(
                     onClick = onQuoteAllClick,
                     enabled = !isQuotingAll && pendingItemsCount > 0,
-                    shape = organicButtonShape,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
                     modifier = Modifier
-                        .weight(1f)
+                        .height(34.dp)
                         .testTag("btn_quote_all_shopping")
                 ) {
                     if (isQuotingAll) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                     } else {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp))
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
                     Text(
-                        text = if (isQuotingAll) "Cotando..." else "Cotar Lista Toda (IA)",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = if (isQuotingAll) "..." else "Cotar IA",
+                        style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false
                     )
                 }
 
                 OutlinedButton(
                     onClick = { showReceiptSourceChooser = true },
                     enabled = !isReadingReceipt,
-                    shape = organicButtonShape,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
                     modifier = Modifier
-                        .weight(1f)
+                        .height(34.dp)
                         .testTag("btn_scan_fiscal_receipt")
                 ) {
                     if (isReadingReceipt) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp
-                        )
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                     } else {
-                        Icon(
-                            imageVector = Icons.Default.ReceiptLong,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(14.dp))
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
                     Text(
-                        text = if (isReadingReceipt) "Lendo..." else "Ler Cupom Fiscal",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = if (isReadingReceipt) "..." else "Cupom",
+                        style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false
                     )
+                }
+
+                Box {
+                    IconButton(
+                        onClick = { showOverflowMenu = true },
+                        modifier = Modifier
+                            .size(34.dp)
+                            .testTag("btn_shopping_overflow_menu")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "Mais opções da lista",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showOverflowMenu,
+                        onDismissRequest = { showOverflowMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Histórico de Preços ($priceHistoryCount)") },
+                            leadingIcon = { Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                showOverflowMenu = false
+                                onOpenPriceHistory()
+                            },
+                            modifier = Modifier.testTag("btn_open_price_history")
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text("Cidade de Pesquisa")
+                                    Text(
+                                        text = priceSearchCity.ifBlank { "Rio de Janeiro - RJ" },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            },
+                            leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                showOverflowMenu = false
+                                onEditCityClick()
+                            },
+                            modifier = Modifier.testTag("btn_edit_price_search_city")
+                        )
+                        if (checkedItemsCount > 0 && onClearCompletedClick != null) {
+                            DropdownMenuItem(
+                                text = { Text("Limpar Comprados ($checkedItemsCount)") },
+                                leadingIcon = { Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onClearCompletedClick()
+                                },
+                                modifier = Modifier.testTag("btn_clear_completed_mural")
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -406,170 +372,222 @@ fun ShoppingItemRowEnhanced(
     onDeleteItem: () -> Unit
 ) {
     val uriHandler = LocalUriHandler.current
+    var expanded by remember(item.id) { mutableStateOf(false) }
+
     val creatorColor = remember(item.addedByColorHex) {
         if (item.addedByColorHex != 0L) Color(item.addedByColorHex.toInt()) else accentColor
     }
-    val checkerColor = remember(item.checkedByColorHex) {
-        if (item.checkedByColorHex != 0L) Color(item.checkedByColorHex.toInt()) else IncomeEmerald
-    }
     val displayCat = ShoppingCategoryCatalog.normalizeCategory(item.category)
     val catEmoji = ShoppingCategoryCatalog.emojiFor(displayCat)
+    val creatorShort = remember(item.addedBy) { firstNameOrInitial(item.addedBy) }
+    val checkerShort = remember(item.checkedBy) { firstNameOrInitial(item.checkedBy) }
 
     val refPrice = item.effectiveReferenceUnitPriceBrl
+    val isPaidShown = item.paidUnitPriceBrl > 0.0
+    val displayPrice = if (isPaidShown) item.paidUnitPriceBrl else item.quotedPriceBrl
     val isBelowHistoricalMin = historySummary != null &&
         refPrice > 0.0 &&
         refPrice < historySummary.minPriceBrl - 0.01
 
-    Surface(
-        shape = RoundedCornerShape(cardRadius),
-        color = if (item.done) {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isBelowHistoricalMin) {
-                IncomeEmerald.copy(alpha = 0.6f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-            }
-        ),
+    Column(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable { expanded = !expanded }
+            .padding(vertical = 7.dp)
             .testTag("mural_shopping_item_${item.id}")
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        // Clean 2-line checklist row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            IconButton(
+                onClick = onToggleCheckOrPromptPrice,
+                modifier = Modifier
+                    .size(36.dp)
+                    .testTag("btn_toggle_shop_${item.id}")
             ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onToggleCheckOrPromptPrice() }
-                        .padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = if (item.done) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                        contentDescription = if (item.done) "Desmarcar item" else "Marcar como comprado",
-                        tint = if (item.done) IncomeEmerald else accentColor,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = item.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = if (item.done) FontWeight.Medium else FontWeight.Bold,
-                                textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
-                                color = if (item.done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            if (item.quantity.isNotBlank()) {
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = accentColor.copy(alpha = 0.14f)
-                                ) {
-                                    Text(
-                                        text = item.quantity,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = accentColor,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                        }
+                Icon(
+                    imageVector = if (item.done) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                    contentDescription = if (item.done) "Desmarcar item" else "Marcar como comprado",
+                    tint = if (item.done) IncomeEmerald else accentColor,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                // Line 1: Name + thin quantity chip
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (item.done) FontWeight.Medium else FontWeight.SemiBold,
+                        textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
+                        color = if (item.done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (item.quantity.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = accentColor.copy(alpha = 0.12f)
                         ) {
                             Text(
-                                text = "$catEmoji $displayCat",
+                                text = item.quantity,
                                 style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
                                 color = accentColor,
-                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
                             )
-                            Box(
+                        }
+                    }
+                }
+
+                // Line 2: Category • First name • (✓ checked or lowest price indicator)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(creatorColor)
+                    )
+                    val metaParts = buildList {
+                        add("$catEmoji $displayCat")
+                        if (creatorShort.isNotBlank()) add(creatorShort)
+                        if (item.done && checkerShort.isNotBlank()) add("✓ $checkerShort")
+                        if (isBelowHistoricalMin) add("⬇ Menor preço")
+                    }.joinToString(" • ")
+                    Text(
+                        text = metaParts,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isBelowHistoricalMin) IncomeEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = if (isBelowHistoricalMin) FontWeight.Bold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Right: Price (tnum) + subtle chevron
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (isQuotingThisItem) {
+                    CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                } else if (displayPrice > 0.0) {
+                    Text(
+                        text = formatCurrencyBrl(displayPrice),
+                        style = MaterialTheme.typography.labelLarge.merge(TextStyle(fontFeatureSettings = "tnum")),
+                        fontWeight = FontWeight.Bold,
+                        color = if (isPaidShown || isBelowHistoricalMin) IncomeEmerald else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "Recolher detalhes" else "Ver detalhes e ações",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        // Progressive disclosure on TAP
+        AnimatedVisibility(visible = expanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 44.dp, top = 8.dp, bottom = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (displayPrice > 0.0) {
+                    val displayStore = if (isPaidShown) item.paidStoreName else item.quotedStoreName
+                    val displayTime = formatQuoteTimestamp(if (isPaidShown) item.paidAtEpochMs else item.quotedAtEpochMs)
+                    val metaLine = listOfNotNull(
+                        (if (isPaidShown) "Pago: " else "Cotado: ") + formatCurrencyBrl(displayPrice),
+                        displayStore.takeIf { it.isNotBlank() },
+                        displayTime.takeIf { it.isNotBlank() }
+                    ).joinToString(" • ")
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                            .clickable { onPromptPaidPrice() }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = metaLine,
+                            style = MaterialTheme.typography.labelSmall.merge(TextStyle(fontFeatureSettings = "tnum")),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!isPaidShown && item.quotedUrl.startsWith("http")) {
+                            TextButton(
+                                onClick = { runCatching { uriHandler.openUri(item.quotedUrl) } },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                                 modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(creatorColor)
-                            )
-                            Text(
-                                text = item.addedBy,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (item.done && item.checkedBy.isNotBlank()) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(checkerColor)
-                                )
-                                Text(
-                                    text = "✓ ${item.checkedBy}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = IncomeEmerald,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
-                                )
+                                    .height(26.dp)
+                                    .testTag("btn_open_quote_url_${item.id}")
+                            ) {
+                                Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(13.dp))
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text("Oferta", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 }
 
-                // Compact Action Icons: Search AI | Google Shopping | Edit | Delete
+                if (historySummary != null) {
+                    val last = historySummary.lastPurchase
+                    val storeTxt = last.storeName.ifBlank { "Mercado" }
+                    val dateSuffix = if (last.dateBr.isNotBlank()) " (${last.dateBr})" else ""
+                    Text(
+                        text = "Última compra: ${formatCurrencyBrl(last.unitPriceBrl)} em $storeTxt$dateSuffix",
+                        style = MaterialTheme.typography.labelSmall.merge(TextStyle(fontFeatureSettings = "tnum")),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(
+                    OutlinedButton(
                         onClick = onQuoteSingleItem,
                         enabled = !isQuotingThisItem,
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                         modifier = Modifier
-                            .size(36.dp)
+                            .height(32.dp)
                             .testTag("btn_quote_single_${item.id}")
                     ) {
-                        if (isQuotingThisItem) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = "Cotar preço com IA",
-                                tint = accentColor,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                        Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Cotar IA", style = MaterialTheme.typography.labelSmall)
                     }
 
-                    IconButton(
+                    OutlinedButton(
                         onClick = {
                             val url = ShoppingAiAndPriceService.buildGoogleShoppingUrl(
                                 itemTitle = item.title,
@@ -577,154 +595,180 @@ fun ShoppingItemRowEnhanced(
                             )
                             runCatching { uriHandler.openUri(url) }
                         },
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                         modifier = Modifier
-                            .size(36.dp)
+                            .height(32.dp)
                             .testTag("btn_google_shopping_${item.id}")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.ShoppingBag,
-                            contentDescription = "Buscar grátis no Google Shopping",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(17.dp)
-                        )
+                        Icon(Icons.Default.ShoppingBag, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Google", style = MaterialTheme.typography.labelSmall)
                     }
 
-                    IconButton(
+                    OutlinedButton(
                         onClick = onEditItem,
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                         modifier = Modifier
-                            .size(36.dp)
+                            .height(32.dp)
                             .testTag("btn_edit_shop_${item.id}")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = "Editar item",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(17.dp)
-                        )
+                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Editar", style = MaterialTheme.typography.labelSmall)
                     }
 
-                    IconButton(
+                    TextButton(
                         onClick = onDeleteItem,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         modifier = Modifier
-                            .size(36.dp)
+                            .height(32.dp)
                             .testTag("btn_delete_shop_${item.id}")
                     ) {
                         Icon(
                             imageVector = Icons.Default.DeleteOutline,
                             contentDescription = "Remover item",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(17.dp)
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(15.dp)
                         )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text("Excluir", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
                     }
                 }
-            }
-
-            // Quote / Paid Price & Offer Link Strip
-            if (item.paidUnitPriceBrl > 0.0 || item.quotedPriceBrl > 0.0) {
-                val priceColor = if (isBelowHistoricalMin || item.paidUnitPriceBrl > 0.0) {
-                    IncomeEmerald
-                } else {
-                    MaterialTheme.colorScheme.primary
-                }
-                val isPaidShown = item.paidUnitPriceBrl > 0.0
-                val displayPrice = if (isPaidShown) item.paidUnitPriceBrl else item.quotedPriceBrl
-                val displayStore = if (isPaidShown) item.paidStoreName else item.quotedStoreName
-                val displayTime = formatQuoteTimestamp(if (isPaidShown) item.paidAtEpochMs else item.quotedAtEpochMs)
-
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = priceColor.copy(alpha = 0.10f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onPromptPaidPrice() }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = (if (isPaidShown) "Pago: " else "Cotado: ") + formatCurrencyBrl(displayPrice),
-                                    style = MaterialTheme.typography.labelMedium.merge(
-                                        TextStyle(fontFeatureSettings = "tnum")
-                                    ),
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = priceColor
-                                )
-                                if (isBelowHistoricalMin) {
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = IncomeEmerald.copy(alpha = 0.2f)
-                                    ) {
-                                        Text(
-                                            text = "⬇ Menor preço",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = IncomeEmerald,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            val metaLine = listOfNotNull(
-                                displayStore.takeIf { it.isNotBlank() },
-                                displayTime.takeIf { it.isNotBlank() }
-                            ).joinToString(" • ")
-                            if (metaLine.isNotBlank()) {
-                                Text(
-                                    text = metaLine,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        if (!isPaidShown && item.quotedUrl.startsWith("http")) {
-                            TextButton(
-                                onClick = { runCatching { uriHandler.openUri(item.quotedUrl) } },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                modifier = Modifier.testTag("btn_open_quote_url_${item.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.OpenInNew,
-                                    contentDescription = "Abrir link da oferta",
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Oferta", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Household Price Memory Line ("Última compra: R$ X,XX no [Mercado] (data)")
-            if (historySummary != null) {
-                val last = historySummary.lastPurchase
-                val storeTxt = last.storeName.ifBlank { "Mercado" }
-                val dateTxt = last.dateBr.ifBlank { "" }
-                val dateSuffix = if (dateTxt.isNotBlank()) " ($dateTxt)" else ""
-                Text(
-                    text = "💡 Última compra: ${formatCurrencyBrl(last.unitPriceBrl)} no $storeTxt$dateSuffix",
-                    style = MaterialTheme.typography.labelSmall.merge(
-                        TextStyle(fontFeatureSettings = "tnum")
-                    ),
-                    color = if (isBelowHistoricalMin) IncomeEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = if (isBelowHistoricalMin) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
         }
     }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AddShoppingItemDialog(
+    availableCategories: List<String>,
+    initialCategory: String = ShoppingCategoryCatalog.MERCADO,
+    onDismiss: () -> Unit,
+    onAdd: (title: String, quantity: String, category: String) -> Unit
+) {
+    var titleInput by remember { mutableStateOf("") }
+    var qtyInput by remember { mutableStateOf("1 un") }
+    val quantityPresets = remember { listOf("1 un", "2x", "3x", "1 kg", "500g", "1 cx") }
+    val dedupCategories = remember(availableCategories) {
+        val withoutOutros = availableCategories.filterNot { it.equals(ShoppingCategoryCatalog.OUTROS, ignoreCase = true) }
+        withoutOutros + ShoppingCategoryCatalog.OUTROS
+    }
+    var selectedCategory by remember(initialCategory) {
+        mutableStateOf(
+            dedupCategories.firstOrNull { it.equals(initialCategory, ignoreCase = true) }
+                ?: ShoppingCategoryCatalog.MERCADO
+        )
+    }
+    var customCategoryName by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Novo Item na Lista", fontWeight = FontWeight.ExtraBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = titleInput,
+                    onValueChange = { titleInput = it },
+                    label = { Text("O que comprar?") },
+                    placeholder = { Text("Ex.: Arroz 5kg, Leite, Fralda...") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("input_mural_new_item")
+                )
+
+                Text(
+                    text = "Quantidade",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    quantityPresets.forEach { preset ->
+                        FilterChip(
+                            selected = qtyInput == preset,
+                            onClick = { qtyInput = preset },
+                            label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = qtyInput,
+                    onValueChange = { qtyInput = it.take(20) },
+                    label = { Text("Quantidade personalizada") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text(
+                    text = "Categoria / Corredor",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    dedupCategories.forEach { cat ->
+                        FilterChip(
+                            selected = selectedCategory.equals(cat, ignoreCase = true),
+                            onClick = { selectedCategory = cat },
+                            label = {
+                                Text(
+                                    text = "${ShoppingCategoryCatalog.emojiFor(cat)} $cat",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        )
+                    }
+                }
+                AnimatedVisibility(visible = selectedCategory.equals(ShoppingCategoryCatalog.OUTROS, ignoreCase = true)) {
+                    OutlinedTextField(
+                        value = customCategoryName,
+                        onValueChange = { customCategoryName = it.take(36) },
+                        label = { Text("Categoria personalizada (opcional)") },
+                        placeholder = { Text("Deixe em branco para Outros") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val cleanTitle = titleInput.trim()
+                    if (cleanTitle.isNotBlank()) {
+                        val finalCat = if (selectedCategory.equals(ShoppingCategoryCatalog.OUTROS, ignoreCase = true) && customCategoryName.isNotBlank()) {
+                            customCategoryName.trim()
+                        } else {
+                            selectedCategory
+                        }
+                        onAdd(cleanTitle, qtyInput.trim().ifBlank { "1 un" }, finalCat)
+                    }
+                },
+                enabled = titleInput.isNotBlank(),
+                modifier = Modifier.testTag("btn_add_mural_item_confirm")
+            ) {
+                Text("Adicionar", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar")
+            }
+        }
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -737,10 +781,14 @@ fun EditShoppingItemDialog(
 ) {
     var titleInput by remember(item.id) { mutableStateOf(item.title) }
     var qtyInput by remember(item.id) { mutableStateOf(item.quantity.ifBlank { "1 un" }) }
+    val dedupCategories = remember(availableCategories) {
+        val withoutOutros = availableCategories.filterNot { it.equals(ShoppingCategoryCatalog.OUTROS, ignoreCase = true) }
+        withoutOutros + ShoppingCategoryCatalog.OUTROS
+    }
     val normalizedCurrent = ShoppingCategoryCatalog.normalizeCategory(item.category)
-    val isBuiltIn = availableCategories.any { it.equals(normalizedCurrent, ignoreCase = true) }
+    val isBuiltIn = dedupCategories.any { it.equals(normalizedCurrent, ignoreCase = true) }
     var selectedCategory by remember(item.id) {
-        mutableStateOf(if (isBuiltIn) normalizedCurrent else "OUTRA")
+        mutableStateOf(if (isBuiltIn) normalizedCurrent else ShoppingCategoryCatalog.OUTROS)
     }
     var customCategory by remember(item.id) {
         mutableStateOf(if (isBuiltIn) "" else normalizedCurrent)
@@ -770,7 +818,7 @@ fun EditShoppingItemDialog(
                         .testTag("input_edit_shop_qty")
                 )
                 Text(
-                    text = "Corredor / Categoria",
+                    text = "Categoria / Corredor",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -778,7 +826,7 @@ fun EditShoppingItemDialog(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    availableCategories.forEach { cat ->
+                    dedupCategories.forEach { cat ->
                         FilterChip(
                             selected = selectedCategory.equals(cat, ignoreCase = true),
                             onClick = { selectedCategory = cat },
@@ -792,17 +840,13 @@ fun EditShoppingItemDialog(
                             }
                         )
                     }
-                    FilterChip(
-                        selected = selectedCategory == "OUTRA",
-                        onClick = { selectedCategory = "OUTRA" },
-                        label = { Text("✏️ Outra...", style = MaterialTheme.typography.labelSmall) }
-                    )
                 }
-                AnimatedVisibility(visible = selectedCategory == "OUTRA") {
+                AnimatedVisibility(visible = selectedCategory.equals(ShoppingCategoryCatalog.OUTROS, ignoreCase = true)) {
                     OutlinedTextField(
                         value = customCategory,
                         onValueChange = { customCategory = it.take(36) },
-                        label = { Text("Nome da categoria personalizada") },
+                        label = { Text("Categoria personalizada (opcional)") },
+                        placeholder = { Text("Deixe em branco para Outros") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -812,8 +856,8 @@ fun EditShoppingItemDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val finalCat = if (selectedCategory == "OUTRA") {
-                        customCategory.trim().ifBlank { ShoppingCategoryCatalog.OUTROS }
+                    val finalCat = if (selectedCategory.equals(ShoppingCategoryCatalog.OUTROS, ignoreCase = true) && customCategory.isNotBlank()) {
+                        customCategory.trim()
                     } else {
                         selectedCategory
                     }
