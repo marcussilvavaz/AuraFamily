@@ -66,6 +66,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,15 +83,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AppCustomizationConfig
 import com.example.data.BankAccountCatalog
-import com.example.data.CurrencyRatesState
 import com.example.data.DateCalendarUtils
 import com.example.data.DiabetesSlotCatalog
 import com.example.data.FamilyMemberBadge
 import com.example.data.FamilyMuralItem
+import com.example.data.FinanceScopeResolver
 import com.example.data.FinanceTransaction
 import com.example.data.Household
 import com.example.data.LoanRecord
 import com.example.data.MuralImportanceLevel
+import com.example.data.PrivacyScope
 import com.example.data.SavingsGoal
 import com.example.data.SubscriptionBill
 import com.example.data.TaskItem
@@ -140,7 +142,7 @@ fun FamilyHubScreen(
     subscriptions: List<SubscriptionBill>,
     savingsGoals: List<SavingsGoal>,
     loans: List<LoanRecord> = emptyList(),
-    currencyRates: CurrencyRatesState,
+    currentUserId: String = "",
     customizationConfig: AppCustomizationConfig,
     healthState: com.example.data.HealthModuleState = com.example.data.HealthModuleState(),
     healthRepo: com.example.data.HealthRepository? = null,
@@ -215,32 +217,82 @@ fun FamilyHubScreen(
         Color(customizationConfig.healthColorHex.toInt())
     }
 
+    val activeUserId = remember(currentUserId, userProfile) {
+        currentUserId.ifBlank { userProfile?.uid?.ifBlank { userProfile.userId }.orEmpty() }
+    }
+    var hubFinanceScope by remember { mutableStateOf("ALL") } // ALL, FAMILY, PERSONAL
+    val hasMixedFinanceScopes = remember(household.bankAccounts, activeUserId) {
+        val visibleAccs = FinanceScopeResolver.filterVisibleAccounts(household.bankAccounts, activeUserId)
+        visibleAccs.any { it.privacyScope == PrivacyScope.PERSONAL } &&
+            visibleAccs.any { it.privacyScope != PrivacyScope.PERSONAL }
+    }
+    LaunchedEffect(hasMixedFinanceScopes) {
+        if (!hasMixedFinanceScopes && hubFinanceScope != "ALL") {
+            hubFinanceScope = "ALL"
+        }
+    }
+
     // Finance metrics for selected month (no 60/20/20 base income ring in Hub)
-    val monthTransactions = remember(transactions, selectedYearMonth) {
-        transactions.filter { it.yearMonth == selectedYearMonth }
+    val scopedAllTransactions = remember(transactions, household.bankAccounts, activeUserId, hubFinanceScope) {
+        FinanceScopeResolver.filterVisibleTransactions(
+            transactions = transactions,
+            accounts = household.bankAccounts,
+            currentUserId = activeUserId,
+            scopeFilter = hubFinanceScope
+        )
+    }
+    val monthTransactions = remember(scopedAllTransactions, selectedYearMonth) {
+        scopedAllTransactions.filter { it.yearMonth == selectedYearMonth }
     }
     val totalExpensesBrl = remember(monthTransactions) {
         monthTransactions.filter { it.type == "EXPENSE" && it.budgetBucket != "TRANSFER" }.sumOf { it.amountBrl }
     }
-    val computedBankAccounts = remember(household.bankAccounts, transactions) {
-        BankAccountCatalog.calculateCurrentBalances(household.bankAccounts, transactions)
+    val computedBankAccounts = remember(household.bankAccounts, scopedAllTransactions, selectedYearMonth, activeUserId, hubFinanceScope) {
+        val scopedAccounts = FinanceScopeResolver.filterVisibleAccounts(
+            accounts = household.bankAccounts,
+            currentUserId = activeUserId,
+            scopeFilter = hubFinanceScope
+        )
+        BankAccountCatalog.calculateCurrentBalances(scopedAccounts, scopedAllTransactions, selectedYearMonth)
     }
     val totalAccountsBalanceBrl = remember(computedBankAccounts) {
         computedBankAccounts.sumOf { it.currentBalanceBrl }
     }
-    val openCreditCurrentMonthBrl = remember(monthTransactions) {
-        monthTransactions.filter { it.type == "EXPENSE" && it.isCreditCard && !it.isPaid }.sumOf { it.amountBrl }
+    val openCreditCurrentMonthBrl = remember(computedBankAccounts) {
+        computedBankAccounts.filter { !it.isCashOrWallet() }.sumOf { it.openInvoiceBrl }
     }
-    val pendingSubscriptions = remember(subscriptions, selectedYearMonth) {
+    val pendingSubscriptions = remember(subscriptions, selectedYearMonth, hubFinanceScope, activeUserId) {
         subscriptions
-            .filter { it.active && it.lastPostedYearMonth != selectedYearMonth }
+            .filter { sub ->
+                val isPersonal = sub.privacyScope == PrivacyScope.PERSONAL
+                val isOwner = activeUserId.isBlank() || sub.userId.isBlank() ||
+                    sub.userId == activeUserId || sub.responsibleMemberId == activeUserId
+                val matchesScope = when (hubFinanceScope) {
+                    PrivacyScope.FAMILY -> !isPersonal
+                    PrivacyScope.PERSONAL -> isPersonal && isOwner
+                    else -> !isPersonal || isOwner
+                }
+                sub.active && sub.lastPostedYearMonth != selectedYearMonth && matchesScope
+            }
             .sortedBy { it.dueDayOfMonth }
     }
     val pendingSubscriptionsMonthBrl = remember(pendingSubscriptions) {
         pendingSubscriptions.sumOf { it.amountBrl }
     }
-    val pendingLoansPayableMonthBrl = remember(loans, selectedYearMonth) {
-        loans.filter { it.role == "PAYABLE" && !it.isSettled }.sumOf { it.dueAmountForYearMonth(selectedYearMonth) }
+    val pendingLoansPayableMonthBrl = remember(loans, selectedYearMonth, hubFinanceScope, activeUserId) {
+        loans
+            .filter { loan ->
+                val isPersonal = loan.privacyScope == PrivacyScope.PERSONAL
+                val isOwner = activeUserId.isBlank() || loan.createdByUserId.isBlank() ||
+                    loan.createdByUserId == activeUserId
+                val matchesScope = when (hubFinanceScope) {
+                    PrivacyScope.FAMILY -> !isPersonal
+                    PrivacyScope.PERSONAL -> isPersonal && isOwner
+                    else -> !isPersonal || isOwner
+                }
+                (loan.type == "A_PAGAR" || loan.role == "PAYABLE") && !loan.isSettled && matchesScope
+            }
+            .sumOf { it.dueAmountForYearMonth(selectedYearMonth) }
     }
     val realFreeMonthlyBalanceBrl = remember(
         totalAccountsBalanceBrl,
@@ -870,6 +922,43 @@ fun FamilyHubScreen(
                                     maxLines = 1,
                                     softWrap = false
                                 )
+                            }
+                        }
+                    }
+
+                    if (hasMixedFinanceScopes) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf(
+                                "ALL" to "Tudo",
+                                PrivacyScope.FAMILY to "Família",
+                                PrivacyScope.PERSONAL to "Só Meu"
+                            ).forEach { (key, label) ->
+                                val selected = hubFinanceScope == key
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (selected) {
+                                        financeAccentColor.copy(alpha = 0.16f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                    },
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable { hubFinanceScope = key }
+                                        .testTag("hub_finance_scope_$key")
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) financeAccentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
                         }
                     }

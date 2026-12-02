@@ -220,10 +220,22 @@ class QuickGlucoseWidgetDialogActivity : ComponentActivity() {
                         }
 
                         MODE_NEW_EXPENSE -> {
-                            val computedWidgetAccounts = remember(household.bankAccounts, localStore.transactionsFlow.value) {
-                                BankAccountCatalog.calculateCurrentBalances(
+                            val currentUid = FirebaseAuth.getInstance().currentUser?.uid
+                                ?: localStore.userProfileFlow.value.uid.ifBlank { localStore.userProfileFlow.value.userId }
+                            val computedWidgetAccounts = remember(household.bankAccounts, localStore.transactionsFlow.value, currentUid) {
+                                val visibleAccs = com.example.data.FinanceScopeResolver.filterVisibleAccounts(
+                                    household.bankAccounts,
+                                    currentUid
+                                )
+                                val visibleTxs = com.example.data.FinanceScopeResolver.filterVisibleTransactions(
+                                    transactions = localStore.transactionsFlow.value,
                                     accounts = household.bankAccounts,
-                                    transactions = localStore.transactionsFlow.value
+                                    currentUserId = currentUid
+                                )
+                                BankAccountCatalog.calculateCurrentBalances(
+                                    accounts = visibleAccs,
+                                    transactions = visibleTxs,
+                                    currentYearMonth = DateCalendarUtils.currentYearMonth()
                                 )
                             }
                             val hideWidgetBalances = remember {
@@ -244,6 +256,12 @@ class QuickGlucoseWidgetDialogActivity : ComponentActivity() {
                                             "Outros" -> "WANTS"
                                             else -> "NEEDS"
                                         }
+                                        val resolvedScope = com.example.data.FinanceScopeResolver.resolveTransactionScope(
+                                            requestedScope = PrivacyScope.FAMILY,
+                                            accountId = account?.id.orEmpty(),
+                                            destinationAccountId = "",
+                                            accounts = household.bankAccounts
+                                        )
                                         val result = withContext(Dispatchers.IO) {
                                             val res = cloudRepo.addTransaction(
                                                 householdId = houseId,
@@ -258,7 +276,7 @@ class QuickGlucoseWidgetDialogActivity : ComponentActivity() {
                                                 createdByName = loggedMember.displayName,
                                                 createdByColorHex = loggedMember.colorHex,
                                                 createdByEmoji = loggedMember.avatarEmoji,
-                                                privacyScope = PrivacyScope.FAMILY,
+                                                privacyScope = resolvedScope,
                                                 responsibleMemberId = paidByMember.userId,
                                                 responsibleMemberName = paidByMember.displayName,
                                                 responsibleMemberColorHex = paidByMember.colorHex,
@@ -267,7 +285,8 @@ class QuickGlucoseWidgetDialogActivity : ComponentActivity() {
                                                 accountId = account?.id.orEmpty(),
                                                 accountName = account?.name.orEmpty(),
                                                 isCreditCard = false,
-                                                isPaid = !schedulePending
+                                                isPaid = !schedulePending,
+                                                knownAccounts = household.bankAccounts
                                             )
                                             if (res.isSuccess && FirebaseAuth.getInstance().currentUser != null) {
                                                 runCatching {

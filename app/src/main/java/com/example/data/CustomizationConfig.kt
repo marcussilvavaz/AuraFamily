@@ -296,7 +296,7 @@ data class AppCustomizationConfig(
     val aiSupportLetterEnabled: Boolean = true,
     val diaryBiometricLockEnabled: Boolean = false,
     val diaryBackupPin: String = "1234",
-    val currentStreakDays: Int = 5,
+    val currentStreakDays: Int = 0,
     val dailyStatesByDate: Map<String, DailyState> = emptyMap(),
     val morningSummaryEnabled: Boolean = true,
     val morningSummaryHour: Int = 7,
@@ -802,7 +802,22 @@ class CustomizationRepository(context: Context) {
         }
     }
 
+    private fun cleanupLegacyPrefsOnce() {
+        if (prefs.getBoolean(KEY_LEGACY_CLEANUP_V1142_DONE, false)) return
+        prefs.edit()
+            .remove(KEY_CURRENT_STREAK_DAYS)
+            .remove("currency_usd_rate")
+            .remove("currency_eur_rate")
+            .remove("currency_gbp_rate")
+            .remove("monthly_spending_cap_brl")
+            .remove("gamification_points")
+            .remove("gamification_level")
+            .putBoolean(KEY_LEGACY_CLEANUP_V1142_DONE, true)
+            .apply()
+    }
+
     private fun loadFromPrefs(): AppCustomizationConfig {
+        cleanupLegacyPrefsOnce()
         val defaultTaskUri = try {
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)?.toString() ?: ""
         } catch (_: Exception) {
@@ -970,7 +985,7 @@ class CustomizationRepository(context: Context) {
             aiSupportLetterEnabled = prefs.getBoolean(KEY_AI_SUPPORT_LETTER_ENABLED, true),
             diaryBiometricLockEnabled = prefs.getBoolean(KEY_DIARY_BIOMETRIC_LOCK_ENABLED, false),
             diaryBackupPin = prefs.getString(KEY_DIARY_BACKUP_PIN, "1234") ?: "1234",
-            currentStreakDays = prefs.getInt(KEY_CURRENT_STREAK_DAYS, 5),
+            currentStreakDays = 0,
             dailyStatesByDate = dailyStatesMap,
             morningSummaryEnabled = prefs.getBoolean(KEY_MORNING_SUMMARY_ENABLED, true),
             morningSummaryHour = prefs.getInt(KEY_MORNING_SUMMARY_HOUR, 7),
@@ -1110,7 +1125,7 @@ class CustomizationRepository(context: Context) {
             .putBoolean(KEY_AI_SUPPORT_LETTER_ENABLED, updated.aiSupportLetterEnabled)
             .putBoolean(KEY_DIARY_BIOMETRIC_LOCK_ENABLED, updated.diaryBiometricLockEnabled)
             .putString(KEY_DIARY_BACKUP_PIN, updated.diaryBackupPin)
-            .putInt(KEY_CURRENT_STREAK_DAYS, updated.currentStreakDays)
+            .remove(KEY_CURRENT_STREAK_DAYS)
             .putString(KEY_DAILY_STATES_JSON, serializeDailyStates(updated.dailyStatesByDate))
             .putBoolean(KEY_MORNING_SUMMARY_ENABLED, updated.morningSummaryEnabled)
             .putInt(KEY_MORNING_SUMMARY_HOUR, updated.morningSummaryHour)
@@ -2314,6 +2329,7 @@ class CustomizationRepository(context: Context) {
         private const val KEY_SHOPPING_ALWAYS_USE_FREE_ESTIMATE = "shopping_always_use_free_estimate"
         private const val KEY_WATER_GOAL_ENABLED = "water_goal_enabled"
         private const val KEY_INVESTMENTS_ENABLED = "investments_enabled"
+        private const val KEY_LEGACY_CLEANUP_V1142_DONE = "legacy_cleanup_v1142_done"
 
         fun normalizeBabyGender(raw: String): String {
             return when (raw.trim().uppercase()) {

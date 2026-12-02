@@ -290,15 +290,15 @@ object OmniGuideCatalog {
             id = "guide_finances_banks",
             category = OmniGuideCategory.FINANCES,
             emoji = "🏦",
-            title = "Resumo Limpo, Bancos, Faturas & Plano 60/20/20",
-            summary = "Barra superior compacta com mês, filtro e menu '⋯'; bancos e cartões dedicados; Plano 60/20/20 centralizado em Metas & Fixas.",
+            title = "Contas Individuais vs. Familiares, Bancos & Faturas",
+            summary = "Contas marcadas como Individuais mantêm todas as despesas, receitas, faturas e saldos 100% privados e isolados dos totais da Família.",
             steps = listOf(
-                "No topo de Finanças, navegue entre meses e use o menu '⋯' para Exportar Mês (PDF/CSV) ou abrir o Leitor IA de Pix/Extrato.",
-                "Na aba 'Contas', toque em qualquer banco para abrir a página exclusiva dele; use '-' / '+/-' no saldo se a conta estiver negativa.",
-                "No Extrato, toque em qualquer lançamento para revelar categoria, grupo 60/20/20 e botões de ação (Pagar, Repetir, Editar, Excluir)."
+                "Ao criar ou mudar uma conta/cartão para Individual (🔒), todos os lançamentos dela — existentes e futuros — passam automaticamente a Individual.",
+                "Use os filtros Tudo, Familiar e Individual em Finanças e no Hub para ver totais, projeções e exportações perfeitamente isolados por escopo.",
+                "Na aba 'Contas', toque em qualquer banco para abrir a página exclusiva dele; use '-' / '+/-' no saldo se a conta estiver negativa."
             ),
             quickTip = "A Renda Base fica em 'Metas & Fixas' exclusivamente para o Plano 60/20/20, sem inflar seu Saldo Total em Contas.",
-            keywords = listOf("financas", "banco", "conta", "cartao", "fatura", "credito", "parcela", "negativo", "renda base", "60/20/20", "transferencia", "extrato"),
+            keywords = listOf("financas", "banco", "conta", "individual", "familiar", "privado", "cartao", "fatura", "credito", "parcela", "negativo", "renda base", "60/20/20", "transferencia", "extrato"),
             destination = OmniGuideDestination.FINANCES_SUMMARY
         ),
         OmniGuideTopic(

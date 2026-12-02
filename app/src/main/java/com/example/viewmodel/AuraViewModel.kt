@@ -7,12 +7,11 @@ import androidx.lifecycle.viewModelScope
 import com.example.alarm.AlarmScheduler
 import com.example.data.AuraFirestoreRepository
 import com.example.data.BankAccount
-import com.example.data.CurrencyExchangeService
-import com.example.data.CurrencyRatesState
 import com.example.data.DateCalendarUtils
 import com.example.data.DividendDestinationMode
 import com.example.data.DividendStatus
 import com.example.data.FamilyMemberBadge
+import com.example.data.FinanceScopeResolver
 import com.example.data.FinanceTransaction
 import com.example.data.HealthRepository
 import com.example.data.Household
@@ -61,8 +60,7 @@ import java.util.UUID
 class AuraViewModel(
     private val repository: AuraFirestoreRepository,
     private val currentUserId: String,
-    private val initialDisplayName: String?,
-    private val currencyService: CurrencyExchangeService = CurrencyExchangeService()
+    private val initialDisplayName: String?
 ) : ViewModel() {
 
     private val _selectedYearMonth = MutableStateFlow(DateCalendarUtils.currentYearMonth())
@@ -70,9 +68,6 @@ class AuraViewModel(
 
     private val _selectedEpochDay = MutableStateFlow(DateCalendarUtils.todayEpochDay())
     val selectedEpochDay: StateFlow<Long> = _selectedEpochDay.asStateFlow()
-
-    private val _currencyRates = MutableStateFlow(CurrencyRatesState())
-    val currencyRates: StateFlow<CurrencyRatesState> = _currencyRates.asStateFlow()
 
     private val _statusBannerMessage = MutableStateFlow<String?>(null)
     val statusBannerMessage: StateFlow<String?> = _statusBannerMessage.asStateFlow()
@@ -321,24 +316,31 @@ class AuraViewModel(
                 }
             }
         }
-        refreshExchangeRates()
-    }
-
-    fun refreshExchangeRates() {
         viewModelScope.launch {
-            val updated = currencyService.fetchRatesToBrl(_currencyRates.value)
-            _currencyRates.value = updated
-        }
-    }
-
-    fun updateManualRate(currency: String, rateToBrl: Double) {
-        val safeRate = rateToBrl.coerceIn(0.01, 10000.0)
-        val current = _currencyRates.value
-        _currencyRates.value = when (currency) {
-            "USD" -> current.copy(usdToBrl = safeRate, lastUpdatedLabel = "Cotação ajustada manualmente")
-            "EUR" -> current.copy(eurToBrl = safeRate, lastUpdatedLabel = "Cotação ajustada manualmente")
-            "GBP" -> current.copy(gbpToBrl = safeRate, lastUpdatedLabel = "Cotação ajustada manualmente")
-            else -> current
+            var lastMigrationKey = ""
+            combine(householdState, transactionsState) { houseUi, txUi ->
+                val house = (houseUi as? UiState.Success)?.data
+                val txs = (txUi as? UiState.Success)?.data
+                if (house != null && txs != null) house to txs else null
+            }.filterNotNull().collect { (house, txs) ->
+                val toMigrate = FinanceScopeResolver.findTransactionsNeedingPersonalMigration(
+                    transactions = txs,
+                    accounts = house.bankAccounts
+                )
+                if (toMigrate.isNotEmpty()) {
+                    val key = "${house.householdId}:${toMigrate.map { it.id }.sorted().joinToString(",")}"
+                    if (key != lastMigrationKey) {
+                        lastMigrationKey = key
+                        runCatching {
+                            repository.migrateTransactionsForPersonalAccounts(
+                                householdId = house.householdId,
+                                accounts = house.bankAccounts,
+                                cachedTransactions = txs
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -608,11 +610,15 @@ class AuraViewModel(
                 account = account
             )
             _isBusy.value = false
-            result.onSuccess {
+            result.onSuccess { migratedCount ->
                 if (context != null) {
                     AlarmScheduler.scheduleCreditCardClosingAndDueAlarms(context, account)
                 }
-                _statusBannerMessage.value = "Conta \"${account.name}\" salva com sucesso!"
+                _statusBannerMessage.value = if (migratedCount > 0) {
+                    "Conta \"${account.name}\" salva • $migratedCount lançamento(s) migrado(s) para Individual 🔒"
+                } else {
+                    "Conta \"${account.name}\" salva com sucesso!"
+                }
             }.onFailure { err ->
                 _statusBannerMessage.value = err.localizedMessage ?: "Erro ao salvar conta bancária."
             }
@@ -1003,8 +1009,8 @@ class AuraViewModel(
         privacyScope: String = PrivacyScope.FAMILY,
         generateCalendarTask: Boolean = false,
         overrideMemberColorHex: Long? = null,
-        accountId: String = "acc_nubank",
-        accountName: String = "Nubank",
+        accountId: String = "",
+        accountName: String = "",
         destinationAccountId: String = "",
         destinationAccountName: String = "",
         isRecurring: Boolean = false,
@@ -1015,11 +1021,17 @@ class AuraViewModel(
         digitableLine: String = ""
     ) {
         viewModelScope.launch {
-            val rate = _currencyRates.value.rateFor(currency)
-            val scopeMemberName = if (privacyScope == PrivacyScope.PERSONAL) "Só Meu (${currentUserName()})" else currentUserName()
-            val scopeEmoji = if (privacyScope == PrivacyScope.PERSONAL) "🔒" else "🌿"
+            val knownAccounts = currentHousehold()?.bankAccounts.orEmpty()
+            val effectiveScope = FinanceScopeResolver.resolveTransactionScope(
+                requestedScope = privacyScope,
+                accountId = accountId,
+                destinationAccountId = destinationAccountId,
+                accounts = knownAccounts
+            )
+            val scopeMemberName = if (effectiveScope == PrivacyScope.PERSONAL) "Só Meu (${currentUserName()})" else currentUserName()
+            val scopeEmoji = if (effectiveScope == PrivacyScope.PERSONAL) "🔒" else "🌿"
             val memberColor = overrideMemberColorHex ?: currentMemberColorHex()
-            val matchedAcc = currentHousehold()?.bankAccounts?.firstOrNull { it.id == accountId }
+            val matchedAcc = knownAccounts.firstOrNull { it.id == accountId }
             val closingDay = (matchedAcc?.closingDay ?: 25).coerceIn(1, 31)
             val (_, _, purchaseDay) = DateCalendarUtils.fromEpochDay(dateEpochDay)
             val shiftedToNextInvoice = (type == "EXPENSE" && isCreditCard && purchaseDay > closingDay)
@@ -1028,8 +1040,8 @@ class AuraViewModel(
                 householdId = currentHouseholdId(),
                 title = title,
                 amountOriginal = amountOriginal,
-                currency = currency,
-                exchangeRateToBrl = rate,
+                currency = "BRL",
+                exchangeRateToBrl = 1.0,
                 type = type,
                 budgetBucket = budgetBucket,
                 category = category,
@@ -1037,7 +1049,7 @@ class AuraViewModel(
                 createdByName = scopeMemberName,
                 createdByColorHex = memberColor,
                 createdByEmoji = scopeEmoji,
-                privacyScope = privacyScope,
+                privacyScope = effectiveScope,
                 responsibleMemberName = scopeMemberName,
                 responsibleMemberColorHex = memberColor,
                 responsibleMemberEmoji = scopeEmoji,
@@ -1052,14 +1064,15 @@ class AuraViewModel(
                 isPaid = isPaid,
                 accountClosingDay = closingDay,
                 paymentMethod = paymentMethod,
-                digitableLine = digitableLine
+                digitableLine = digitableLine,
+                knownAccounts = knownAccounts
             )
             _isBusy.value = false
             result.onSuccess {
-                val scopeBadge = if (privacyScope == PrivacyScope.PERSONAL) "Individual 🔒" else "Família 👨‍👩‍👧‍👦"
+                val scopeBadge = if (effectiveScope == PrivacyScope.PERSONAL) "Individual 🔒" else "Família 👨‍👩‍👧‍👦"
                 _statusBannerMessage.value = when {
                     type == "TRANSFER" ->
-                        "Transferência de $accountName para $destinationAccountName registrada!"
+                        "Transferência ($scopeBadge) de $accountName para $destinationAccountName registrada!"
                     type == "INCOME" ->
                         "Receita ($scopeBadge) creditada na conta $accountName!"
                     isCreditCard && shiftedToNextInvoice ->
@@ -1085,8 +1098,15 @@ class AuraViewModel(
     ) {
         if (items.isEmpty()) return
         viewModelScope.launch {
-            val scopeMemberName = if (privacyScope == PrivacyScope.PERSONAL) "Só Meu (${currentUserName()})" else currentUserName()
-            val scopeEmoji = if (privacyScope == PrivacyScope.PERSONAL) "🔒" else "🌿"
+            val knownAccounts = currentHousehold()?.bankAccounts.orEmpty().ifEmpty { listOf(account) }
+            val effectiveScope = FinanceScopeResolver.resolveTransactionScope(
+                requestedScope = privacyScope,
+                accountId = account.id,
+                destinationAccountId = "",
+                accounts = knownAccounts
+            )
+            val scopeMemberName = if (effectiveScope == PrivacyScope.PERSONAL) "Só Meu (${currentUserName()})" else currentUserName()
+            val scopeEmoji = if (effectiveScope == PrivacyScope.PERSONAL) "🔒" else "🌿"
             val memberColor = overrideMemberColorHex ?: currentMemberColorHex()
             val closingDay = account.closingDay.coerceIn(1, 31)
             val isCashAcc = account.isCashOrWallet()
@@ -1112,7 +1132,7 @@ class AuraViewModel(
                     createdByName = scopeMemberName,
                     createdByColorHex = memberColor,
                     createdByEmoji = scopeEmoji,
-                    privacyScope = privacyScope,
+                    privacyScope = effectiveScope,
                     responsibleMemberName = scopeMemberName,
                     responsibleMemberColorHex = memberColor,
                     responsibleMemberEmoji = scopeEmoji,
@@ -1127,7 +1147,8 @@ class AuraViewModel(
                     isPaid = !effectiveCredit,
                     accountClosingDay = closingDay,
                     paymentMethod = effectivePm,
-                    digitableLine = ""
+                    digitableLine = "",
+                    knownAccounts = knownAccounts
                 )
                 if (res.isSuccess) importedCount++
             }
@@ -1157,20 +1178,26 @@ class AuraViewModel(
         digitableLine: String = ""
     ) {
         viewModelScope.launch {
-            val rate = _currencyRates.value.rateFor(currency)
+            val knownAccounts = currentHousehold()?.bankAccounts.orEmpty()
+            val effectiveScope = FinanceScopeResolver.resolveTransactionScope(
+                requestedScope = privacyScope,
+                accountId = accountId,
+                destinationAccountId = destinationAccountId,
+                accounts = knownAccounts
+            )
             _isBusy.value = true
             val result = repository.updateTransaction(
                 householdId = currentHouseholdId(),
                 transactionId = transactionId,
                 title = title,
                 amountOriginal = amountOriginal,
-                currency = currency,
-                exchangeRateToBrl = rate,
+                currency = "BRL",
+                exchangeRateToBrl = 1.0,
                 type = type,
                 budgetBucket = budgetBucket,
                 category = category,
                 dateEpochDay = dateEpochDay,
-                privacyScope = privacyScope,
+                privacyScope = effectiveScope,
                 accountId = accountId,
                 accountName = accountName,
                 destinationAccountId = destinationAccountId,
@@ -1179,7 +1206,8 @@ class AuraViewModel(
                 isCreditCard = isCreditCard,
                 isPaid = isPaid,
                 paymentMethod = paymentMethod,
-                digitableLine = digitableLine
+                digitableLine = digitableLine,
+                knownAccounts = knownAccounts
             )
             _isBusy.value = false
             result.onSuccess {
@@ -1337,7 +1365,6 @@ class AuraViewModel(
         overrideMemberColorHex: Long? = null
     ) {
         viewModelScope.launch {
-            val rate = _currencyRates.value.rateFor(currency)
             val scopeMemberName = if (privacyScope == PrivacyScope.PERSONAL) "Só Meu (${currentUserName()})" else currentUserName()
             val scopeEmoji = if (privacyScope == PrivacyScope.PERSONAL) "🔒" else "🌿"
             val memberColor = overrideMemberColorHex ?: currentMemberColorHex()
@@ -1346,8 +1373,8 @@ class AuraViewModel(
                 householdId = currentHouseholdId(),
                 title = title,
                 amountOriginal = amountOriginal,
-                currency = currency,
-                exchangeRateToBrl = rate,
+                currency = "BRL",
+                exchangeRateToBrl = 1.0,
                 category = category,
                 budgetBucket = bucketOrDefault(budgetBucket),
                 dueDayOfMonth = dueDayOfMonth,
@@ -1366,7 +1393,7 @@ class AuraViewModel(
                     context = context,
                     subscriptionId = subId,
                     title = title,
-                    amountFormatted = formatCurrencyOriginal(amountOriginal, currency),
+                    amountFormatted = formatCurrencyOriginal(amountOriginal, "BRL"),
                     dueDayOfMonth = dueDayOfMonth,
                     reminderDaysBefore = reminderDaysBefore
                 )
@@ -1396,15 +1423,14 @@ class AuraViewModel(
         privacyScope: String
     ) {
         viewModelScope.launch {
-            val rate = _currencyRates.value.rateFor(currency)
             _isBusy.value = true
             val result = repository.updateSubscriptionBill(
                 householdId = currentHouseholdId(),
                 subscriptionId = subscriptionId,
                 title = title,
                 amountOriginal = amountOriginal,
-                currency = currency,
-                exchangeRateToBrl = rate,
+                currency = "BRL",
+                exchangeRateToBrl = 1.0,
                 category = category,
                 budgetBucket = bucketOrDefault(budgetBucket),
                 dueDayOfMonth = dueDayOfMonth,
@@ -1919,8 +1945,17 @@ class AuraViewModel(
             }
 
             if (createFinanceExpense && receipt.totalAmountBrl > 0.0) {
+                val knownAccounts = currentHousehold()?.bankAccounts.orEmpty()
+                val visibleAccounts = FinanceScopeResolver.filterVisibleAccounts(knownAccounts, currentUserId)
                 val resolvedAccount = targetAccount
-                    ?: currentHousehold()?.bankAccounts?.firstOrNull()
+                    ?: visibleAccounts.firstOrNull { it.privacyScope != PrivacyScope.PERSONAL }
+                    ?: visibleAccounts.firstOrNull()
+                val resolvedScope = FinanceScopeResolver.resolveTransactionScope(
+                    requestedScope = PrivacyScope.FAMILY,
+                    accountId = resolvedAccount?.id.orEmpty(),
+                    destinationAccountId = "",
+                    accounts = knownAccounts
+                )
                 val isCard = (resolvedAccount?.creditLimitBrl ?: 0.0) > 0.0
                 val userEmoji = (userProfileState.value as? UiState.Success)?.data?.avatarEmoji?.ifBlank { "🌿" } ?: "🌿"
                 val txRes = repository.addTransaction(
@@ -1936,7 +1971,7 @@ class AuraViewModel(
                     createdByName = currentUserName(),
                     createdByColorHex = currentMemberColorHex(),
                     createdByEmoji = userEmoji,
-                    privacyScope = PrivacyScope.FAMILY,
+                    privacyScope = resolvedScope,
                     responsibleMemberId = currentUserId,
                     responsibleMemberName = currentUserName(),
                     responsibleMemberColorHex = currentMemberColorHex(),
@@ -1945,7 +1980,8 @@ class AuraViewModel(
                     accountName = resolvedAccount?.name ?: "Conta Padrão",
                     isCreditCard = isCard,
                     installmentCount = 1,
-                    isPaid = !isCard
+                    isPaid = !isCard,
+                    knownAccounts = knownAccounts
                 )
                 financeAdded = txRes.isSuccess
             }
@@ -2255,8 +2291,16 @@ class AuraViewModel(
     ) {
         viewModelScope.launch {
             _isBusy.value = true
+            val knownAccounts = currentHousehold()?.bankAccounts.orEmpty()
+            val resolvedLoanScope = FinanceScopeResolver.resolveTransactionScope(
+                requestedScope = loan.privacyScope,
+                accountId = loan.defaultAccountId,
+                destinationAccountId = "",
+                accounts = knownAccounts
+            )
             val withUser = loan.copy(
                 householdId = currentHouseholdId(),
+                privacyScope = resolvedLoanScope,
                 createdByUserId = loan.createdByUserId.ifBlank { currentUserId },
                 createdByName = loan.createdByName.ifBlank { currentUserName() }
             )
@@ -2384,7 +2428,8 @@ class AuraViewModel(
                         accountName = linkedAccountName.ifBlank { "Conta" },
                         isCreditCard = false,
                         installmentCount = 1,
-                        isPaid = true
+                        isPaid = true,
+                        knownAccounts = house.bankAccounts
                     )
                 }
                 _statusBannerMessage.value = "Saldo da corretora atualizado: ${formatCurrencyBrl(nextVal)}"
@@ -2453,7 +2498,8 @@ class AuraViewModel(
                             accountName = linkedAccountName.ifBlank { "Conta" },
                             isCreditCard = false,
                             installmentCount = 1,
-                            isPaid = true
+                            isPaid = true,
+                            knownAccounts = house?.bankAccounts.orEmpty()
                         )
                     }
                 }
@@ -2516,7 +2562,8 @@ class AuraViewModel(
                         accountName = linkedAccountName.ifBlank { "Conta" },
                         isCreditCard = false,
                         installmentCount = 1,
-                        isPaid = true
+                        isPaid = true,
+                        knownAccounts = house?.bankAccounts.orEmpty()
                     )
                 }
                 _statusBannerMessage.value = "Aporte em ${saved.ticker} registrado! Novo PM: ${formatCurrencyBrl(saved.averagePriceBrl)}"
@@ -2575,7 +2622,8 @@ class AuraViewModel(
                         accountName = linkedAccountName.ifBlank { "Conta" },
                         isCreditCard = false,
                         installmentCount = 1,
-                        isPaid = true
+                        isPaid = true,
+                        knownAccounts = house?.bankAccounts.orEmpty()
                     )
                 }
                 val lucroPrefix = if (profitDelta >= 0) "Lucro" else "Prejuízo"
@@ -2670,7 +2718,8 @@ class AuraViewModel(
                     accountName = dividend.linkedAccountName.ifBlank { "Conta" },
                     isCreditCard = false,
                     installmentCount = 1,
-                    isPaid = true
+                    isPaid = true,
+                    knownAccounts = house?.bankAccounts.orEmpty()
                 )
                 txRes.onSuccess { newTxId -> linkedTxId = newTxId }
             }

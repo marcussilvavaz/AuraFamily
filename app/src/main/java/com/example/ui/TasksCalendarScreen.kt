@@ -818,7 +818,7 @@ fun TasksCalendarScreen(
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = "Modo Dia Difícil ativo: ocultamos $hiddenNonEssentialCount tarefa(s) não essencial(is) e congelamos sua sequência (${customizationConfig.currentStreakDays}d ❄️).",
+                                text = "Modo Dia Difícil ativo: ocultamos $hiddenNonEssentialCount tarefa(s) não essencial(is) para manter o foco no indispensável.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -854,22 +854,6 @@ fun TasksCalendarScreen(
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = SavingsGold.copy(alpha = 0.2f),
-                                    modifier = Modifier.testTag("daily_streak_badge")
-                                ) {
-                                    Text(
-                                        text = if (isHardDayActive || dailyState.streakFrozen) {
-                                            "Sequência: ${customizationConfig.currentStreakDays}d ❄️"
-                                        } else {
-                                            "Sequência: ${customizationConfig.currentStreakDays}d 🔥"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                    )
-                                }
                             }
 
                             // Separar Contas e Tarefas

@@ -41,11 +41,9 @@ fun DashboardScreen(
     subscriptions: List<SubscriptionBill>,
     savingsGoals: List<SavingsGoal>,
     loans: List<LoanRecord> = emptyList(),
-    currencyRates: CurrencyRatesState,
     currentUserId: String = "",
     onToggleHideValues: () -> Unit = {},
     onShiftMonth: (Int) -> Unit,
-    onRefreshRates: () -> Unit,
     onOpenNewTransactionDialog: () -> Unit = {},
     onAutoPostRecurringBills: () -> Unit = {},
     onOpenFinanceSubSection: (Int) -> Unit = {},
@@ -73,29 +71,31 @@ fun DashboardScreen(
     var selectedStatementTypeFilter by remember { mutableStateOf("ALL") } // ALL, INCOME, PIX, DEBIT, CASH, CREDIT, TRANSFER
     var selectedStatementAccountFilter by remember { mutableStateOf("ALL") }
 
-    val filteredAllTransactions = remember(transactions, selectedFinanceScopeFilter, currentUserId) {
-        transactions.filter { tx ->
-            when (selectedFinanceScopeFilter) {
-                PrivacyScope.FAMILY -> tx.privacyScope != PrivacyScope.PERSONAL
-                PrivacyScope.PERSONAL -> tx.privacyScope == PrivacyScope.PERSONAL &&
-                    (tx.userId == currentUserId || tx.responsibleMemberId == currentUserId || currentUserId.isBlank())
-                else -> true
-            }
-        }
+    val filteredAllTransactions = remember(transactions, household.bankAccounts, selectedFinanceScopeFilter, currentUserId) {
+        FinanceScopeResolver.filterVisibleTransactions(
+            transactions = transactions,
+            accounts = household.bankAccounts,
+            currentUserId = currentUserId,
+            scopeFilter = selectedFinanceScopeFilter
+        )
     }
 
     val monthTx = remember(filteredAllTransactions, selectedYearMonth) {
         filteredAllTransactions.filter { it.yearMonth == selectedYearMonth }
     }
 
-    val bankAccountsWithBalance = remember(household.bankAccounts, filteredAllTransactions, selectedYearMonth, selectedFinanceScopeFilter) {
-        val scopedAccounts = household.bankAccounts.filter { acc ->
-            when (selectedFinanceScopeFilter) {
-                PrivacyScope.FAMILY -> acc.privacyScope != PrivacyScope.PERSONAL
-                PrivacyScope.PERSONAL -> acc.privacyScope == PrivacyScope.PERSONAL
-                else -> true
-            }
-        }.ifEmpty { household.bankAccounts }
+    val allVisibleAccountsWithBalance = remember(household.bankAccounts, transactions, selectedYearMonth, currentUserId) {
+        val visibleAccs = FinanceScopeResolver.filterVisibleAccounts(household.bankAccounts, currentUserId)
+        val visibleTxs = FinanceScopeResolver.filterVisibleTransactions(transactions, household.bankAccounts, currentUserId)
+        BankAccountCatalog.calculateCurrentBalances(visibleAccs, visibleTxs, selectedYearMonth)
+    }
+
+    val bankAccountsWithBalance = remember(household.bankAccounts, filteredAllTransactions, selectedYearMonth, selectedFinanceScopeFilter, currentUserId) {
+        val scopedAccounts = FinanceScopeResolver.filterVisibleAccounts(
+            accounts = household.bankAccounts,
+            currentUserId = currentUserId,
+            scopeFilter = selectedFinanceScopeFilter
+        )
         BankAccountCatalog.calculateCurrentBalances(scopedAccounts, filteredAllTransactions, selectedYearMonth)
     }
 
@@ -145,40 +145,52 @@ fun DashboardScreen(
             .sumOf { it.amountBrl }
     }
 
-    val sixMonthProjections = remember(selectedYearMonth, filteredAllTransactions, subscriptions, loans) {
+    val scopedSubscriptions = remember(subscriptions, selectedFinanceScopeFilter, currentUserId) {
+        subscriptions.filter { sub ->
+            val isPersonal = sub.privacyScope == PrivacyScope.PERSONAL
+            val isOwner = currentUserId.isBlank() || sub.userId.isBlank() ||
+                sub.userId == currentUserId || sub.responsibleMemberId == currentUserId
+            when (selectedFinanceScopeFilter) {
+                PrivacyScope.FAMILY -> !isPersonal
+                PrivacyScope.PERSONAL -> isPersonal && isOwner
+                else -> !isPersonal || isOwner
+            }
+        }
+    }
+
+    val scopedLoans = remember(loans, selectedFinanceScopeFilter, currentUserId) {
+        loans.filter { loan ->
+            val isPersonal = loan.privacyScope == PrivacyScope.PERSONAL
+            val isOwner = currentUserId.isBlank() || loan.createdByUserId.isBlank() ||
+                loan.createdByUserId == currentUserId
+            when (selectedFinanceScopeFilter) {
+                PrivacyScope.FAMILY -> !isPersonal
+                PrivacyScope.PERSONAL -> isPersonal && isOwner
+                else -> !isPersonal || isOwner
+            }
+        }
+    }
+
+    val sixMonthProjections = remember(selectedYearMonth, filteredAllTransactions, scopedSubscriptions, scopedLoans) {
         BankAccountCatalog.buildSixMonthProjection(
             baseYearMonth = selectedYearMonth,
             transactions = filteredAllTransactions,
-            subscriptions = subscriptions,
-            loans = loans
+            subscriptions = scopedSubscriptions,
+            loans = scopedLoans
         )
     }
 
     // Contas Fixas Pendentes do Mês
-    val pendingSubscriptionsBrl = remember(subscriptions, selectedYearMonth, selectedFinanceScopeFilter) {
-        subscriptions
-            .filter { sub ->
-                sub.active && sub.lastPostedYearMonth != selectedYearMonth &&
-                    when (selectedFinanceScopeFilter) {
-                        PrivacyScope.FAMILY -> sub.privacyScope != PrivacyScope.PERSONAL
-                        PrivacyScope.PERSONAL -> sub.privacyScope == PrivacyScope.PERSONAL
-                        else -> true
-                    }
-            }
+    val pendingSubscriptionsBrl = remember(scopedSubscriptions, selectedYearMonth) {
+        scopedSubscriptions
+            .filter { sub -> sub.active && sub.lastPostedYearMonth != selectedYearMonth }
             .sumOf { it.amountBrl }
     }
 
     // Parcelas de Empréstimos "A Pagar" pendentes no mês selecionado
-    val pendingLoansMonthBrl = remember(loans, selectedYearMonth, selectedFinanceScopeFilter) {
-        loans
-            .filter { loan ->
-                loan.type == "A_PAGAR" && !loan.isSettled &&
-                    when (selectedFinanceScopeFilter) {
-                        PrivacyScope.FAMILY -> loan.privacyScope != PrivacyScope.PERSONAL
-                        PrivacyScope.PERSONAL -> loan.privacyScope == PrivacyScope.PERSONAL
-                        else -> true
-                    }
-            }
+    val pendingLoansMonthBrl = remember(scopedLoans, selectedYearMonth) {
+        scopedLoans
+            .filter { loan -> loan.type == "A_PAGAR" && !loan.isSettled }
             .sumOf { it.dueAmountForYearMonth(selectedYearMonth) }
     }
 
@@ -246,9 +258,9 @@ fun DashboardScreen(
             yearMonth = parsedYm,
             household = household,
             transactions = filteredAllTransactions,
-            subscriptions = subscriptions,
+            subscriptions = scopedSubscriptions,
             savingsGoals = savingsGoals,
-            loans = loans,
+            loans = scopedLoans,
             onDismiss = { showMonthlyExportDialog = false }
         )
     }
@@ -289,7 +301,7 @@ fun DashboardScreen(
         PayCreditInvoiceDialog(
             selectedYearMonth = selectedYearMonth,
             cardAccount = cardAcc,
-            allAccounts = bankAccountsWithBalance,
+            allAccounts = allVisibleAccountsWithBalance,
             openCurrentMonthBrl = cardAcc.openInvoiceBrl,
             totalOpenAllMonthsBrl = totalOpenAllMonths,
             onDismiss = { payingInvoiceCardAccount = null },

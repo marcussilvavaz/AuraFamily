@@ -304,7 +304,11 @@ fun BankDetailScreen(
     BackHandler { onBack() }
 
     val isCashWallet = account.isCashOrWallet()
-    var selectedScopeFilter by remember { mutableStateOf("ALL") } // ALL, FAMILY, PERSONAL
+    val isPersonalAccount = account.privacyScope == PrivacyScope.PERSONAL
+    var selectedScopeFilter by remember(account.id, isPersonalAccount) {
+        mutableStateOf(if (isPersonalAccount) PrivacyScope.PERSONAL else "ALL")
+    } // ALL, FAMILY, PERSONAL
+    val effectiveScopeFilter = if (isPersonalAccount) PrivacyScope.PERSONAL else selectedScopeFilter
     var txCategoryFilter by remember { mutableStateOf("ALL") } // ALL, PIX, DEBIT, CASH, CREDIT, TRANSFER, INCOME
 
     var showEditBalanceDialog by remember { mutableStateOf(false) }
@@ -314,18 +318,20 @@ fun BankDetailScreen(
     var showAiImportBar by remember { mutableStateOf(false) }
     var pendingBatchStatementResult by remember { mutableStateOf<FinanceAiExtractionResult?>(null) }
 
-    val scopedTransactions = remember(allTransactions, selectedScopeFilter, currentUserId) {
-        allTransactions.filter { tx ->
-            when (selectedScopeFilter) {
-                PrivacyScope.FAMILY -> tx.privacyScope != PrivacyScope.PERSONAL
-                PrivacyScope.PERSONAL -> tx.privacyScope == PrivacyScope.PERSONAL &&
-                    (tx.userId == currentUserId || tx.responsibleMemberId == currentUserId || currentUserId.isBlank())
-                else -> true
-            }
-        }
+    val visibleAllAccounts = remember(allAccounts, currentUserId) {
+        FinanceScopeResolver.filterVisibleAccounts(allAccounts, currentUserId)
     }
 
-    val liveAccount = remember(account, allAccounts, scopedTransactions, selectedYearMonth) {
+    val scopedTransactions = remember(allTransactions, allAccounts, effectiveScopeFilter, currentUserId) {
+        FinanceScopeResolver.filterVisibleTransactions(
+            transactions = allTransactions,
+            accounts = allAccounts,
+            currentUserId = currentUserId,
+            scopeFilter = effectiveScopeFilter
+        )
+    }
+
+    val liveAccount = remember(account, scopedTransactions, selectedYearMonth) {
         BankAccountCatalog.calculateCurrentBalances(
             accounts = listOf(account),
             transactions = scopedTransactions,
@@ -527,7 +533,7 @@ fun BankDetailScreen(
         PayCreditInvoiceDialog(
             selectedYearMonth = selectedYearMonth,
             cardAccount = liveAccount,
-            allAccounts = allAccounts,
+            allAccounts = visibleAllAccounts,
             openCurrentMonthBrl = liveAccount.openInvoiceBrl,
             totalOpenAllMonthsBrl = totalOpenAllMonthsBrl,
             onDismiss = { showPayInvoiceDialog = false },
@@ -624,17 +630,33 @@ fun BankDetailScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(
-                                "ALL" to "Tudo",
-                                PrivacyScope.FAMILY to "Familiar",
-                                PrivacyScope.PERSONAL to "Individual"
-                            ).forEach { (key, label) ->
-                                FilterChip(
-                                    selected = selectedScopeFilter == key,
-                                    onClick = { selectedScopeFilter = key },
-                                    label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                        if (isPersonalAccount) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                                modifier = Modifier.testTag("bank_detail_personal_badge")
+                            ) {
+                                Text(
+                                    text = "🔒 Conta Individual",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                 )
+                            }
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(
+                                    "ALL" to "Tudo",
+                                    PrivacyScope.FAMILY to "Familiar",
+                                    PrivacyScope.PERSONAL to "Individual"
+                                ).forEach { (key, label) ->
+                                    FilterChip(
+                                        selected = selectedScopeFilter == key,
+                                        onClick = { selectedScopeFilter = key },
+                                        label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
                             }
                         }
                         FilledTonalButton(

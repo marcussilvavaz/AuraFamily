@@ -859,6 +859,7 @@ object OmniBackupAndMigrationManager {
                     put("limitAlertThresholdPercent", acc.limitAlertThresholdPercent)
                     put("closingDueAlarmEnabled", acc.closingDueAlarmEnabled)
                     put("privacyScope", acc.privacyScope)
+                    put("ownerUserId", acc.ownerUserId)
                 }
             )
         }
@@ -2154,7 +2155,7 @@ object OmniBackupAndMigrationManager {
                         responsibleMemberName = obj.optString("responsibleMemberName", "Família"),
                         responsibleMemberColorHex = obj.optLong("responsibleMemberColorHex", 0xFF0E7C5B),
                         responsibleMemberEmoji = obj.optString("responsibleMemberEmoji", "🌿"),
-                        accountId = obj.optString("accountId", obj.optString("bankAccountId", "acc_nubank")),
+                        accountId = obj.optString("accountId", obj.optString("bankAccountId", "")),
                         accountName = obj.optString("accountName", obj.optString("bankAccountName", "Nubank")),
                         destinationAccountId = obj.optString("destinationAccountId", ""),
                         destinationAccountName = obj.optString("destinationAccountName", ""),
@@ -2192,7 +2193,8 @@ object OmniBackupAndMigrationManager {
                         dueDay = obj.optInt("dueDay", 0).coerceIn(0, 31),
                         limitAlertThresholdPercent = obj.optInt("limitAlertThresholdPercent", 80).coerceIn(0, 100),
                         closingDueAlarmEnabled = obj.optBoolean("closingDueAlarmEnabled", true),
-                        privacyScope = obj.optString("privacyScope", PrivacyScope.FAMILY)
+                        privacyScope = obj.optString("privacyScope", PrivacyScope.FAMILY),
+                        ownerUserId = obj.optString("ownerUserId", "")
                     )
                 )
             }

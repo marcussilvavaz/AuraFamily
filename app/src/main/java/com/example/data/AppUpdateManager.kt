@@ -64,9 +64,9 @@ data class AppReleaseMetadata(
         const val GITHUB_DEFAULT_APK_DOWNLOAD_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/latest/download/$OMNI_APK_ASSET_NAME"
 
         const val RELEASE_NOTES_SIMPLE =
-            "• Hub Relâmpago (v1.14.1): Fileira única de pílulas no topo (Compras, Recados e Água), frase do dia leve, Finanças em destaque sem repetição e Agenda de Hoje limpa com atalho de Mapa.\n" +
-            "• Perfil estilo Ajustes: Cabeçalho compacto com Nuvem & Versão clicável, 3 grupos organizados com subtelas dedicadas e Chave API Gemini (IA) em 1 toque.\n" +
-            "• Saúde & Agenda mais leves: Menu '⋯' no topo de Saúde para PDF Médico, Doses de Insulina e Insumos; filtros redundantes ocultos automaticamente no Modo Solo."
+            "• Contas Individuais 100% Isoladas (v1.14.2): Despesas, receitas, transferências e faturas de contas Individuais herdam automaticamente o escopo Individual, com migração automática de lançamentos antigos e recálculo isolado em Finanças, Hub e Widgets.\n" +
+            "• Precisão Financeira: Correção no cálculo de faturas do mês selecionado em Contas/Hub/Widgets, filtros de projeção de 6 meses e exportação mensal respeitando o escopo ativo.\n" +
+            "• Faxina de Sistema: Remoção definitiva de resquícios de câmbio, sequências antigas e chaves locais obsoletas mantendo 100% de compatibilidade com a nuvem e backups."
 
         const val DEFAULT_RELEASE_NOTES = RELEASE_NOTES_SIMPLE
     }

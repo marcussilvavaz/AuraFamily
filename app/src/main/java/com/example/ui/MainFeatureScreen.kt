@@ -348,7 +348,6 @@ fun MainFeatureScreen(
     val isRestoringFromCloud by viewModel.isRestoringFromCloud.collectAsStateWithLifecycle()
     val selectedYearMonth by viewModel.selectedYearMonth.collectAsStateWithLifecycle()
     val selectedEpochDay by viewModel.selectedEpochDay.collectAsStateWithLifecycle()
-    val currencyRates by viewModel.currencyRates.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBannerMessage.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
@@ -600,6 +599,10 @@ fun MainFeatureScreen(
     val loans = (loansState as? UiState.Success)?.data.orEmpty()
     val investments = (investmentsState as? UiState.Success)?.data.orEmpty()
     val investmentDividends = (investmentDividendsState as? UiState.Success)?.data.orEmpty()
+    val activeUserId = userProfile?.uid?.ifBlank { userProfile.userId }.orEmpty()
+    val visibleBankAccounts = remember(household.bankAccounts, activeUserId) {
+        com.example.data.FinanceScopeResolver.filterVisibleAccounts(household.bankAccounts, activeUserId)
+    }
 
     val migrationRepository = remember(context) {
         com.example.data.AuraFirestoreRepository(context.applicationContext)
@@ -1179,7 +1182,7 @@ fun MainFeatureScreen(
                                 subscriptions = subscriptions,
                                 savingsGoals = savingsGoals,
                                 loans = loans,
-                                currencyRates = currencyRates,
+                                currentUserId = activeUserId,
                                 customizationConfig = customizationConfig,
                                 healthState = healthState,
                                 healthRepo = healthRepo,
@@ -1323,16 +1326,16 @@ fun MainFeatureScreen(
 
                             // 2: FINANÇAS DA FAMÍLIA (3 Abas + Página Exclusiva do Banco)
                             2 -> {
-                                val selectedBankForDetail = remember(selectedBankForDetailId, household.bankAccounts) {
-                                    household.bankAccounts.firstOrNull { it.id == selectedBankForDetailId }
+                                val selectedBankForDetail = remember(selectedBankForDetailId, visibleBankAccounts) {
+                                    visibleBankAccounts.firstOrNull { it.id == selectedBankForDetailId }
                                 }
                                 if (selectedBankForDetail != null) {
                                     BankDetailScreen(
                                         account = selectedBankForDetail,
-                                        allAccounts = household.bankAccounts,
+                                        allAccounts = visibleBankAccounts,
                                         allTransactions = transactions,
                                         selectedYearMonth = selectedYearMonth,
-                                        currentUserId = userProfile?.uid.orEmpty(),
+                                        currentUserId = activeUserId,
                                         hideValues = customizationConfig.financePrivacyHideValues,
                                         onToggleHideValues = {
                                             customizationRepo.toggleFinancePrivacyHideValues()
@@ -1431,9 +1434,8 @@ fun MainFeatureScreen(
                                                     subscriptions = subscriptions,
                                                     savingsGoals = savingsGoals,
                                                     loans = loans,
-                                                    currencyRates = currencyRates,
+                                                    currentUserId = activeUserId,
                                                     onShiftMonth = { viewModel.shiftMonth(it) },
-                                                    onRefreshRates = { viewModel.refreshExchangeRates() },
                                                     onToggleHideValues = {
                                                         customizationRepo.toggleFinancePrivacyHideValues()
                                                     },
@@ -1484,10 +1486,8 @@ fun MainFeatureScreen(
                                                     subscriptions = subscriptions,
                                                     savingsGoals = savingsGoals,
                                                     loans = loans,
-                                                    currencyRates = currencyRates,
+                                                    currentUserId = activeUserId,
                                                     onShiftMonth = { viewModel.shiftMonth(it) },
-                                                    onRefreshRates = { viewModel.refreshExchangeRates() },
-                                                    onUpdateManualRate = { code, rate -> viewModel.updateManualRate(code, rate) },
                                                     onOpenNewTransactionDialog = {
                                                         editingTransaction = null
                                                         isRepeatingTransaction = false
@@ -1563,7 +1563,7 @@ fun MainFeatureScreen(
                                                     subscriptions = subscriptions,
                                                     savingsGoals = savingsGoals,
                                                     loans = loans,
-                                                    currencyRates = currencyRates,
+                                                    currentUserId = activeUserId,
                                                     onShiftMonth = { viewModel.shiftMonth(it) },
                                                     onOpenNewTransactionDialog = {
                                                         editingTransaction = null
@@ -1954,7 +1954,7 @@ fun MainFeatureScreen(
                                 priceSearchCity = loadedHousehold?.priceSearchCity?.takeIf { it.isNotBlank() }
                                     ?: customizationConfig.priceSearchCity.ifBlank { "Rio de Janeiro - RJ" },
                                 priceHistory = (priceHistoryState as? UiState.Success)?.data.orEmpty(),
-                                bankAccounts = household.bankAccounts,
+                                bankAccounts = visibleBankAccounts,
                                 onUpdatePriceSearchCity = { city ->
                                     viewModel.updatePriceSearchCity(context, city)
                                 },
@@ -2025,7 +2025,7 @@ fun MainFeatureScreen(
         GlobalVoiceCommandBottomSheet(
             referenceEpochDay = selectedEpochDay,
             startListeningImmediately = startVoiceListeningImmediately,
-            bankAccounts = household.bankAccounts,
+            bankAccounts = visibleBankAccounts,
             onDismiss = { showVoiceCommandSheet = false },
             onSaveExpense = { title, amountBrl, category, privacyScope, accountId, accountName ->
                 viewModel.createTransaction(
@@ -2344,9 +2344,8 @@ fun MainFeatureScreen(
             initialTransaction = currentEditingTx,
             isRepeatingTemplate = repeatingNow,
             presetAccountId = presetTransactionAccountId,
-            bankAccounts = household.bankAccounts,
+            bankAccounts = visibleBankAccounts,
             existingTransactions = transactions,
-            currencyRates = currencyRates,
             customCategories = household.customCategories,
             onAddCustomCategory = { newCat -> viewModel.addCustomCategory(newCat) },
             onPayCreditCardInvoice = { cardAcc, payingAcc, amt ->

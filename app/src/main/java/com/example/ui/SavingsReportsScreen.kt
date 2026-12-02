@@ -41,7 +41,7 @@ fun SavingsReportsScreen(
     subscriptions: List<SubscriptionBill> = emptyList(),
     savingsGoals: List<SavingsGoal>,
     loans: List<LoanRecord> = emptyList(),
-    currencyRates: CurrencyRatesState = CurrencyRatesState(),
+    currentUserId: String = "",
     onSaveBudgetPlan: (String, Double, Int, Int, Int) -> Unit,
     onAddSavingsGoal: (
         title: String,
@@ -130,26 +130,47 @@ fun SavingsReportsScreen(
     var payingLoan by remember { mutableStateOf<LoanRecord?>(null) }
     var deletingLoan by remember { mutableStateOf<LoanRecord?>(null) }
 
-    val calculatedAccounts = remember(household.bankAccounts, transactions, selectedYearMonth) {
-        BankAccountCatalog.calculateCurrentBalances(household.bankAccounts, transactions, selectedYearMonth)
+    val visibleAccounts = remember(household.bankAccounts, currentUserId) {
+        FinanceScopeResolver.filterVisibleAccounts(household.bankAccounts, currentUserId)
+    }
+    val visibleAllTransactions = remember(transactions, household.bankAccounts, currentUserId) {
+        FinanceScopeResolver.filterVisibleTransactions(transactions, household.bankAccounts, currentUserId)
+    }
+    val calculatedAccounts = remember(visibleAccounts, visibleAllTransactions, selectedYearMonth) {
+        BankAccountCatalog.calculateCurrentBalances(visibleAccounts, visibleAllTransactions, selectedYearMonth)
     }
 
-    val filteredSubscriptions = remember(subscriptions, scopeFilter) {
+    val scopedAllTransactions = remember(transactions, household.bankAccounts, scopeFilter, currentUserId) {
+        FinanceScopeResolver.filterVisibleTransactions(
+            transactions = transactions,
+            accounts = household.bankAccounts,
+            currentUserId = currentUserId,
+            scopeFilter = scopeFilter
+        )
+    }
+
+    val filteredSubscriptions = remember(subscriptions, scopeFilter, currentUserId) {
         subscriptions.filter { sub ->
+            val isPersonal = sub.privacyScope == PrivacyScope.PERSONAL
+            val isOwner = currentUserId.isBlank() || sub.userId.isBlank() ||
+                sub.userId == currentUserId || sub.responsibleMemberId == currentUserId
             when (scopeFilter) {
-                PrivacyScope.FAMILY -> sub.privacyScope != PrivacyScope.PERSONAL
-                PrivacyScope.PERSONAL -> sub.privacyScope == PrivacyScope.PERSONAL
-                else -> true
+                PrivacyScope.FAMILY -> !isPersonal
+                PrivacyScope.PERSONAL -> isPersonal && isOwner
+                else -> !isPersonal || isOwner
             }
         }
     }
 
-    val filteredLoans = remember(loans, scopeFilter) {
+    val filteredLoans = remember(loans, scopeFilter, currentUserId) {
         loans.filter { loan ->
+            val isPersonal = loan.privacyScope == PrivacyScope.PERSONAL
+            val isOwner = currentUserId.isBlank() || loan.createdByUserId.isBlank() ||
+                loan.createdByUserId == currentUserId
             when (scopeFilter) {
-                PrivacyScope.FAMILY -> loan.privacyScope != PrivacyScope.PERSONAL
-                PrivacyScope.PERSONAL -> loan.privacyScope == PrivacyScope.PERSONAL
-                else -> true
+                PrivacyScope.FAMILY -> !isPersonal
+                PrivacyScope.PERSONAL -> isPersonal && isOwner
+                else -> !isPersonal || isOwner
             }
         }
     }
@@ -170,16 +191,11 @@ fun SavingsReportsScreen(
 
     // Renda Base EXCLUSIVA para o Plano 60/20/20
     val baseIncomeBrl = household.monthlyIncomeBrl.coerceAtLeast(0.0)
-    val monthExpenses = remember(transactions, selectedYearMonth, scopeFilter) {
-        transactions.filter { tx ->
+    val monthExpenses = remember(scopedAllTransactions, selectedYearMonth) {
+        scopedAllTransactions.filter { tx ->
             tx.yearMonth == selectedYearMonth &&
                 tx.type == "EXPENSE" &&
-                tx.budgetBucket != "TRANSFER" &&
-                when (scopeFilter) {
-                    PrivacyScope.FAMILY -> tx.privacyScope != PrivacyScope.PERSONAL
-                    PrivacyScope.PERSONAL -> tx.privacyScope == PrivacyScope.PERSONAL
-                    else -> true
-                }
+                tx.budgetBucket != "TRANSFER"
         }
     }
     val needsSpent = remember(monthExpenses) { monthExpenses.filter { it.budgetBucket == "NEEDS" }.sumOf { it.amountBrl } }
@@ -200,7 +216,7 @@ fun SavingsReportsScreen(
         MonthlyExportDialog(
             yearMonth = parsedYm,
             household = household,
-            transactions = transactions,
+            transactions = scopedAllTransactions,
             subscriptions = filteredSubscriptions,
             savingsGoals = savingsGoals,
             loans = filteredLoans,
@@ -649,7 +665,6 @@ fun SavingsReportsScreen(
         val existingSub = editingSubscription
         AddSubscriptionDialog(
             initialSubscription = existingSub,
-            currencyRates = currencyRates,
             onDismiss = {
                 showSubscriptionDialog = false
                 editingSubscription = null
@@ -1294,19 +1309,54 @@ private fun LoanEditorDialog(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = privacyScope == PrivacyScope.FAMILY,
-                        onClick = { privacyScope = PrivacyScope.FAMILY },
-                        label = { Text("👨‍👩‍👧‍👦 Familiar") },
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilterChip(
-                        selected = privacyScope == PrivacyScope.PERSONAL,
-                        onClick = { privacyScope = PrivacyScope.PERSONAL },
-                        label = { Text("🔒 Individual") },
-                        modifier = Modifier.weight(1f)
-                    )
+                val lockedLoanAccountName = remember(defaultAccountId, bankAccounts) {
+                    FinanceScopeResolver.lockedPersonalAccountName(defaultAccountId, "", bankAccounts)
+                }
+                LaunchedEffect(lockedLoanAccountName) {
+                    if (lockedLoanAccountName != null) {
+                        privacyScope = PrivacyScope.PERSONAL
+                    }
+                }
+                if (lockedLoanAccountName != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = "Escopo bloqueado em Individual",
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Individual • Herdado da conta $lockedLoanAccountName",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = privacyScope == PrivacyScope.FAMILY,
+                            onClick = { privacyScope = PrivacyScope.FAMILY },
+                            label = { Text("👨‍👩‍👧‍👦 Familiar") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = privacyScope == PrivacyScope.PERSONAL,
+                            onClick = { privacyScope = PrivacyScope.PERSONAL },
+                            label = { Text("🔒 Individual") },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
 
                 Row(
@@ -1376,7 +1426,12 @@ private fun LoanEditorDialog(
                             dueDayOfMonth = dueDay,
                             defaultAccountId = selectedAcc?.id.orEmpty(),
                             defaultAccountName = selectedAcc?.name.orEmpty(),
-                            privacyScope = privacyScope,
+                            privacyScope = FinanceScopeResolver.resolveTransactionScope(
+                                requestedScope = privacyScope,
+                                accountId = selectedAcc?.id.orEmpty(),
+                                destinationAccountId = "",
+                                accounts = bankAccounts
+                            ),
                             reminderEnabled = reminderEnabled,
                             notes = notes.trim(),
                             lastPaidYearMonth = initialLoan?.lastPaidYearMonth.orEmpty(),
@@ -1411,7 +1466,7 @@ private fun RegisterLoanPaymentDialog(
     var notes by remember { mutableStateOf("") }
     val candidates = remember(bankAccounts) {
         bankAccounts.ifEmpty {
-            listOf(BankAccount(id = "acc_nubank", name = "Conta Principal", institution = "Banco", iconEmoji = "🏦"))
+            listOf(BankAccount(id = "", name = "Conta Principal", institution = "Banco", iconEmoji = "🏦"))
         }
     }
     var selectedAccount by remember(candidates, loan.defaultAccountId) {

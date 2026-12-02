@@ -18,6 +18,7 @@ import com.example.data.AuraFirestoreRepository
 import com.example.data.BankAccountCatalog
 import com.example.data.DateCalendarUtils
 import com.example.data.DiabetesSlotCatalog
+import com.example.data.FinanceScopeResolver
 import com.example.data.HealthRepository
 import com.example.data.LocalOfflineStore
 import com.example.data.OmniBackupAndMigrationManager
@@ -694,9 +695,18 @@ class OmniFinanceWidgetProvider : AppWidgetProvider() {
             val store = LocalOfflineStore(context)
             val household = store.householdFlow.value
             val transactions = store.transactionsFlow.value
-            val accounts = BankAccountCatalog.calculateCurrentBalances(
+            val currentUserId = FirebaseAuth.getInstance().currentUser?.uid
+                ?: store.userProfileFlow.value.uid.ifBlank { store.userProfileFlow.value.userId }
+            val visibleAccounts = FinanceScopeResolver.filterVisibleAccounts(household.bankAccounts, currentUserId)
+            val visibleTransactions = FinanceScopeResolver.filterVisibleTransactions(
+                transactions = transactions,
                 accounts = household.bankAccounts,
-                transactions = transactions
+                currentUserId = currentUserId
+            )
+            val accounts = BankAccountCatalog.calculateCurrentBalances(
+                accounts = visibleAccounts,
+                transactions = visibleTransactions,
+                currentYearMonth = DateCalendarUtils.currentYearMonth()
             )
             val totalBalance = accounts.sumOf { it.currentBalanceBrl }
 

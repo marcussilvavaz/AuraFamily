@@ -205,7 +205,8 @@ class AuraFirestoreRepository(
                 "iconEmoji" to acc.iconEmoji.take(16),
                 "limitAlertThresholdPercent" to safeThreshold,
                 "closingDueAlarmEnabled" to (!isCash && safeLimit > 0.0 && acc.closingDueAlarmEnabled),
-                "privacyScope" to acc.privacyScope.take(24)
+                "privacyScope" to acc.privacyScope.take(24),
+                "ownerUserId" to acc.ownerUserId.take(128)
             )
         }
     }
@@ -1680,22 +1681,30 @@ class AuraFirestoreRepository(
         householdId: String,
         currentHousehold: Household?,
         account: BankAccount
-    ): Result<Unit> {
+    ): Result<Int> {
         if (isLocalOfflineMode()) {
-            localStore!!.saveBankAccount(account)
-            return Result.success(Unit)
+            val migrated = localStore!!.saveBankAccount(account)
+            return Result.success(migrated)
         }
         var docPath = "households/$householdId"
         return try {
-            requireUserId()
+            val uid = requireUserId()
             val cleanId = account.id.ifBlank { "acc_" + UUID.randomUUID().toString().take(8) }
+            val baseAccounts = currentHousehold?.bankAccounts.orEmpty().toMutableList()
+            val existingAcc = baseAccounts.firstOrNull { it.id == cleanId }
+            val resolvedOwner = when {
+                account.privacyScope != PrivacyScope.PERSONAL -> ""
+                account.ownerUserId.isNotBlank() -> account.ownerUserId
+                existingAcc?.ownerUserId?.isNotBlank() == true -> existingAcc.ownerUserId
+                else -> uid
+            }
             val cleanAcc = account.copy(
                 id = cleanId,
                 name = account.name.trim().take(80).ifBlank { account.institution.ifBlank { "Conta" } },
                 institution = account.institution.trim().take(60).ifBlank { "Banco" },
-                iconEmoji = account.iconEmoji.trim().take(16).ifBlank { "🏦" }
-            )
-            val baseAccounts = currentHousehold?.bankAccounts.orEmpty().toMutableList()
+                iconEmoji = account.iconEmoji.trim().take(16).ifBlank { "🏦" },
+                ownerUserId = resolvedOwner
+            ).sanitized()
             val idx = baseAccounts.indexOfFirst { it.id == cleanId }
             if (idx >= 0) {
                 baseAccounts[idx] = cleanAcc
@@ -1711,8 +1720,80 @@ class AuraFirestoreRepository(
                 )
             ).await()
             localStore?.saveBankAccount(cleanAcc)
+            val migratedCount = if (cleanAcc.privacyScope == PrivacyScope.PERSONAL) {
+                migrateTransactionsForPersonalAccounts(householdId, baseAccounts).getOrDefault(0)
+            } else {
+                0
+            }
             appContext?.let { com.example.widget.OmniHomeWidgetProvider.requestUpdate(it) }
-            Result.success(Unit)
+            Result.success(migratedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Migra automaticamente para INDIVIDUAL (PERSONAL) quaisquer lançamentos já existentes
+     * vinculados a contas bancárias/cartões Individuais que ainda estejam marcados como Familiares.
+     * Operação idempotente: não reescreve registros já corretos.
+     */
+    suspend fun migrateTransactionsForPersonalAccounts(
+        householdId: String,
+        accounts: List<BankAccount>,
+        cachedTransactions: List<FinanceTransaction>? = null
+    ): Result<Int> {
+        val localMigrated = localStore?.migratePersonalAccountTransactions(accounts) ?: 0
+        if (isLocalOfflineMode() || householdId.isBlank() || auth.currentUser == null) {
+            return Result.success(localMigrated)
+        }
+        val personalById = accounts
+            .filter { it.privacyScope == PrivacyScope.PERSONAL && it.id.isNotBlank() }
+            .associateBy { it.id }
+        if (personalById.isEmpty()) return Result.success(localMigrated)
+
+        var docPath = "households/$householdId/transactions"
+        return try {
+            val uid = requireUserId()
+            val sourceTxs = cachedTransactions ?: run {
+                val snap = db.collection("households").document(householdId).collection("transactions").get().await()
+                snap.documents.mapNotNull { doc ->
+                    doc.toObject(FinanceTransaction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?.copy(id = doc.id)
+                }
+            }
+            val candidates = FinanceScopeResolver.findTransactionsNeedingPersonalMigration(sourceTxs, accounts)
+            if (candidates.isEmpty()) return Result.success(localMigrated)
+
+            var migratedCloud = 0
+            val txCol = db.collection("households").document(householdId).collection("transactions")
+            for (tx in candidates) {
+                val linkedAcc = personalById[tx.accountId] ?: personalById[tx.destinationAccountId] ?: continue
+                // Só migra contas que pertencem ao usuário atual ou sem dono legado
+                if (linkedAcc.ownerUserId.isNotBlank() && linkedAcc.ownerUserId != uid) continue
+                val ownerUid = linkedAcc.ownerUserId.ifBlank { tx.userId.ifBlank { uid } }
+                val ref = txCol.document(tx.id)
+                docPath = ref.path
+                ref.update(
+                    mapOf(
+                        "privacyScope" to PrivacyScope.PERSONAL,
+                        "responsibleMemberId" to ownerUid.take(128),
+                        "visibleToMemberIds" to emptyList<String>(),
+                        "splitMode" to SplitMode.NONE,
+                        "splitWithMemberIds" to emptyList<String>(),
+                        "splitSharesMap" to emptyMap<String, Double>(),
+                        "splitShares" to emptyList<Map<String, Any>>(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                migratedCloud++
+            }
+            if (migratedCloud > 0) {
+                appContext?.let { com.example.widget.OmniHomeWidgetProvider.requestUpdate(it) }
+            }
+            Result.success(maxOf(migratedCloud, localMigrated))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -2737,13 +2818,16 @@ class AuraFirestoreRepository(
                         )
                     }
                         .filter { tx ->
-                            isVisibleForMember(
-                                currentUserId = uid,
-                                ownerUserId = tx.userId,
-                                assignedOrResponsibleMemberId = tx.responsibleMemberId,
-                                privacyScope = tx.privacyScope,
-                                visibleToMemberIds = tx.visibleToMemberIds
-                            )
+                            val knownAccounts = localStore?.householdFlow?.value?.bankAccounts.orEmpty()
+                            val accountsById = knownAccounts.associateBy { it.id }
+                            FinanceScopeResolver.isTransactionVisibleToUser(tx, accountsById, uid) &&
+                                isVisibleForMember(
+                                    currentUserId = uid,
+                                    ownerUserId = tx.userId,
+                                    assignedOrResponsibleMemberId = tx.responsibleMemberId,
+                                    privacyScope = FinanceScopeResolver.resolveEffectiveTransactionScope(tx, accountsById),
+                                    visibleToMemberIds = tx.visibleToMemberIds
+                                )
                         }
                         .sortedByDescending { it.dateEpochDay }
                         .also { txs -> localStore?.syncRemoteTransactions(txs) }
@@ -2788,8 +2872,8 @@ class AuraFirestoreRepository(
         splitShares: List<ExpenseSplitShare> = emptyList(),
         linkedTaskId: String = "",
         generateCalendarTask: Boolean = false,
-        accountId: String = "acc_nubank",
-        accountName: String = "Nubank",
+        accountId: String = "",
+        accountName: String = "",
         destinationAccountId: String = "",
         destinationAccountName: String = "",
         isRecurring: Boolean = false,
@@ -2798,10 +2882,21 @@ class AuraFirestoreRepository(
         isPaid: Boolean = !isCreditCard,
         accountClosingDay: Int = 25,
         paymentMethod: String = "",
-        digitableLine: String = ""
+        digitableLine: String = "",
+        knownAccounts: List<BankAccount> = emptyList()
     ): Result<String> {
-        val validScope = sanitizePrivacyScope(privacyScope)
-        val validSplit = sanitizeSplitMode(splitMode)
+        val resolvedAccounts = knownAccounts.ifEmpty { localStore?.householdFlow?.value?.bankAccounts.orEmpty() }
+        val validScope = FinanceScopeResolver.resolveTransactionScope(
+            requestedScope = sanitizePrivacyScope(privacyScope),
+            accountId = accountId,
+            destinationAccountId = destinationAccountId,
+            accounts = resolvedAccounts
+        )
+        val validSplit = if (validScope == PrivacyScope.PERSONAL) SplitMode.NONE else sanitizeSplitMode(splitMode)
+        val effectiveVisibleTo = if (validScope == PrivacyScope.PERSONAL) emptyList() else visibleToMemberIds
+        val effectiveSplitWith = if (validScope == PrivacyScope.PERSONAL) emptyList() else splitWithMemberIds
+        val effectiveSplitMap = if (validScope == PrivacyScope.PERSONAL) emptyMap() else splitSharesMap
+        val effectiveSplitShares = if (validScope == PrivacyScope.PERSONAL) emptyList() else splitShares
 
         if (isLocalOfflineMode()) {
             var resolvedLinkedTaskId = linkedTaskId
@@ -2955,8 +3050,13 @@ class AuraFirestoreRepository(
                     "createdByColorHex" to createdByColorHex,
                     "createdByEmoji" to createdByEmoji.trim().take(16).ifBlank { "🌿" },
                     "privacyScope" to validScope,
-                    "visibleToMemberIds" to visibleToMemberIds.take(20),
-                    "responsibleMemberId" to responsibleMemberId.take(128).ifBlank { uid },
+                    "visibleToMemberIds" to effectiveVisibleTo.take(20),
+                    "responsibleMemberId" to FinanceScopeResolver.resolveOwnerForAccount(
+                        accountId = accountId,
+                        destinationAccountId = destinationAccountId,
+                        accounts = resolvedAccounts,
+                        fallbackUserId = responsibleMemberId.take(128).ifBlank { uid }
+                    ).take(128),
                     "responsibleMemberName" to cleanResponsible,
                     "responsibleMemberColorHex" to responsibleMemberColorHex,
                     "responsibleMemberEmoji" to responsibleMemberEmoji.trim().take(16).ifBlank { "🌿" },
@@ -3053,9 +3153,16 @@ class AuraFirestoreRepository(
         isCreditCard: Boolean = false,
         isPaid: Boolean = !isCreditCard,
         paymentMethod: String = "",
-        digitableLine: String = ""
+        digitableLine: String = "",
+        knownAccounts: List<BankAccount> = emptyList()
     ): Result<Unit> {
-        val validScope = sanitizePrivacyScope(privacyScope)
+        val resolvedAccounts = knownAccounts.ifEmpty { localStore?.householdFlow?.value?.bankAccounts.orEmpty() }
+        val validScope = FinanceScopeResolver.resolveTransactionScope(
+            requestedScope = sanitizePrivacyScope(privacyScope),
+            accountId = accountId,
+            destinationAccountId = destinationAccountId,
+            accounts = resolvedAccounts
+        )
         if (isLocalOfflineMode()) {
             localStore!!.updateTransaction(
                 txId = transactionId,
@@ -3082,7 +3189,7 @@ class AuraFirestoreRepository(
         }
         var docPath = "households/$householdId/transactions/$transactionId"
         return try {
-            requireUserId()
+            val uid = requireUserId()
             val cleanTitle = title.trim().take(140)
             require(cleanTitle.isNotEmpty()) { "Informe a descrição." }
             require(amountOriginal > 0.0) { "O valor deve ser maior que zero." }
@@ -3099,37 +3206,49 @@ class AuraFirestoreRepository(
                 validType == "TRANSFER" -> "TRANSFER"
                 validType == "EXPENSE" && isCreditCard -> "CREDIT"
                 paymentMethod.isNotBlank() -> paymentMethod.trim().uppercase(Locale.ROOT).take(16)
-                accountId == "acc_cash" || accountName.contains("Dinheiro", ignoreCase = true) || accountName.contains("Carteira", ignoreCase = true) -> "CASH"
+                accountId == "acc_cash" || accountId == "acc_dinheiro" || accountName.contains("Dinheiro", ignoreCase = true) || accountName.contains("Carteira", ignoreCase = true) -> "CASH"
                 else -> "PIX"
             }
             val ym = DateCalendarUtils.yearMonthFromEpochDay(dateEpochDay)
             val ref = db.collection("households").document(householdId).collection("transactions").document(transactionId)
             docPath = ref.path
-            ref.update(
-                mapOf(
-                    "title" to cleanTitle,
-                    "amountOriginal" to amountOriginal,
-                    "currency" to validCurrency,
-                    "exchangeRateToBrl" to safeRate,
-                    "amountBrl" to amountBrl,
-                    "type" to validType,
-                    "budgetBucket" to validBucket,
-                    "category" to category.trim().take(50).ifBlank { "Geral" },
-                    "dateEpochDay" to dateEpochDay.coerceIn(0L, 100000L),
-                    "yearMonth" to ym,
-                    "privacyScope" to validScope,
-                    "accountId" to accountId.take(64),
-                    "accountName" to accountName.take(80),
-                    "destinationAccountId" to destinationAccountId.take(64),
-                    "destinationAccountName" to destinationAccountName.take(80),
-                    "isRecurring" to isRecurring,
-                    "paymentMethod" to resolvedMethod,
-                    "digitableLine" to digitableLine.take(120),
-                    "isCreditCard" to (validType == "EXPENSE" && isCreditCard),
-                    "isPaid" to (if (validType == "EXPENSE" && isCreditCard) isPaid else true),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val updatePayload = mutableMapOf<String, Any>(
+                "title" to cleanTitle,
+                "amountOriginal" to amountOriginal,
+                "currency" to validCurrency,
+                "exchangeRateToBrl" to safeRate,
+                "amountBrl" to amountBrl,
+                "type" to validType,
+                "budgetBucket" to validBucket,
+                "category" to category.trim().take(50).ifBlank { "Geral" },
+                "dateEpochDay" to dateEpochDay.coerceIn(0L, 100000L),
+                "yearMonth" to ym,
+                "privacyScope" to validScope,
+                "accountId" to accountId.take(64),
+                "accountName" to accountName.take(80),
+                "destinationAccountId" to destinationAccountId.take(64),
+                "destinationAccountName" to destinationAccountName.take(80),
+                "isRecurring" to isRecurring,
+                "paymentMethod" to resolvedMethod,
+                "digitableLine" to digitableLine.take(120),
+                "isCreditCard" to (validType == "EXPENSE" && isCreditCard),
+                "isPaid" to (if (validType == "EXPENSE" && isCreditCard) isPaid else true),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (validScope == PrivacyScope.PERSONAL) {
+                updatePayload["responsibleMemberId"] = FinanceScopeResolver.resolveOwnerForAccount(
+                    accountId = accountId,
+                    destinationAccountId = destinationAccountId,
+                    accounts = resolvedAccounts,
+                    fallbackUserId = uid
+                ).take(128)
+                updatePayload["visibleToMemberIds"] = emptyList<String>()
+                updatePayload["splitMode"] = SplitMode.NONE
+                updatePayload["splitWithMemberIds"] = emptyList<String>()
+                updatePayload["splitSharesMap"] = emptyMap<String, Double>()
+                updatePayload["splitShares"] = emptyList<Map<String, Any>>()
+            }
+            ref.update(updatePayload).await()
             appContext?.let { com.example.widget.OmniHomeWidgetProvider.requestUpdate(it) }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -3226,15 +3345,23 @@ class AuraFirestoreRepository(
             val txCol = db.collection("households").document(householdId).collection("transactions")
             val today = DateCalendarUtils.todayEpochDay()
 
+            val knownAccounts = localStore?.householdFlow?.value?.bankAccounts.orEmpty()
             for (tx in openOnCard) {
                 if (remaining <= 0.009) break
                 val txVal = tx.amountBrl.coerceAtLeast(0.0)
+                val resolvedPayScope = FinanceScopeResolver.resolveTransactionScope(
+                    requestedScope = tx.privacyScope,
+                    accountId = tx.accountId,
+                    destinationAccountId = payingAccountId,
+                    accounts = knownAccounts
+                )
                 val ref = txCol.document(tx.id)
                 docPath = ref.path
                 if (txVal <= remaining + 0.009) {
                     ref.update(
                         mapOf(
                             "isPaid" to true,
+                            "privacyScope" to resolvedPayScope,
                             "destinationAccountId" to payingAccountId.ifBlank { tx.accountId }.take(64),
                             "destinationAccountName" to payingAccountName.ifBlank { tx.accountName }.take(80),
                             "updatedAt" to FieldValue.serverTimestamp()
@@ -3267,7 +3394,7 @@ class AuraFirestoreRepository(
                         category = "Pagamento de Fatura",
                         dateEpochDay = today,
                         createdByName = createdByName,
-                        privacyScope = tx.privacyScope,
+                        privacyScope = resolvedPayScope,
                         accountId = tx.accountId,
                         accountName = tx.accountName.ifBlank { cardAccountName },
                         destinationAccountId = payingAccountId.ifBlank { tx.accountId },
@@ -3323,6 +3450,7 @@ class AuraFirestoreRepository(
                     category = "Cartão de Crédito",
                     dateEpochDay = DateCalendarUtils.todayEpochDay(),
                     createdByName = createdByName,
+                    privacyScope = cardAccount.privacyScope,
                     accountId = cardAccount.id,
                     accountName = cardAccount.name,
                     isCreditCard = true,
@@ -4398,7 +4526,7 @@ class AuraFirestoreRepository(
                 dateEpochDay = dateEpochDay,
                 createdByName = createdByName,
                 privacyScope = loan.privacyScope,
-                accountId = accountId.ifBlank { loan.defaultAccountId.ifBlank { "acc_nubank" } },
+                accountId = accountId.ifBlank { loan.defaultAccountId },
                 accountName = accountName.ifBlank { loan.defaultAccountName.ifBlank { "Conta" } },
                 isCreditCard = false,
                 installmentCount = 1,

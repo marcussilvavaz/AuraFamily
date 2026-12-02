@@ -269,7 +269,8 @@ class LocalOfflineStore(context: Context) {
                             iconEmoji = obj.optString("iconEmoji", "🏦"),
                             limitAlertThresholdPercent = obj.optInt("limitAlertThresholdPercent", 80),
                             closingDueAlarmEnabled = obj.optBoolean("closingDueAlarmEnabled", true),
-                            privacyScope = obj.optString("privacyScope", PrivacyScope.FAMILY)
+                            privacyScope = obj.optString("privacyScope", PrivacyScope.FAMILY),
+                            ownerUserId = obj.optString("ownerUserId", "")
                         )
                         val sanitized = rawAcc.sanitized()
                         if (sanitized != rawAcc) dirtyCashAccount = true
@@ -303,20 +304,29 @@ class LocalOfflineStore(context: Context) {
                     put("limitAlertThresholdPercent", acc.limitAlertThresholdPercent)
                     put("closingDueAlarmEnabled", acc.closingDueAlarmEnabled)
                     put("privacyScope", acc.privacyScope)
+                    put("ownerUserId", acc.ownerUserId)
                 }
             )
         }
         prefs.edit().putString(KEY_BANK_ACCOUNTS_JSON, arr.toString()).apply()
     }
 
-    fun saveBankAccount(account: BankAccount) {
+    fun saveBankAccount(account: BankAccount): Int {
         val current = loadBankAccounts().toMutableList()
         val cleanId = account.id.ifBlank { "acc_" + UUID.randomUUID().toString().take(8) }
+        val existingAcc = current.firstOrNull { it.id == cleanId }
+        val resolvedOwner = when {
+            account.privacyScope != PrivacyScope.PERSONAL -> ""
+            account.ownerUserId.isNotBlank() -> account.ownerUserId
+            existingAcc?.ownerUserId?.isNotBlank() == true -> existingAcc.ownerUserId
+            else -> loadUserProfile().userId.ifBlank { LOCAL_USER_ID }
+        }
         val cleanAccount = account.copy(
             id = cleanId,
             name = account.name.trim().ifBlank { account.institution.ifBlank { "Conta" } },
             institution = account.institution.trim().ifBlank { "Banco" },
-            iconEmoji = account.iconEmoji.ifBlank { "🏦" }
+            iconEmoji = account.iconEmoji.ifBlank { "🏦" },
+            ownerUserId = resolvedOwner
         ).sanitized()
         val idx = current.indexOfFirst { it.id == cleanId }
         if (idx >= 0) {
@@ -325,8 +335,47 @@ class LocalOfflineStore(context: Context) {
             current.add(cleanAccount)
         }
         saveBankAccounts(current)
+        val migratedCount = if (cleanAccount.privacyScope == PrivacyScope.PERSONAL) {
+            migratePersonalAccountTransactions(current)
+        } else {
+            0
+        }
         _householdFlow.value = loadHousehold()
         com.example.widget.OmniHomeWidgetProvider.requestUpdate(appContext)
+        return migratedCount
+    }
+
+    fun migratePersonalAccountTransactions(accounts: List<BankAccount> = loadBankAccounts()): Int {
+        val personalById = accounts
+            .filter { it.privacyScope == PrivacyScope.PERSONAL && it.id.isNotBlank() }
+            .associateBy { it.id }
+        if (personalById.isEmpty()) return 0
+
+        val currentTxs = _transactionsFlow.value
+        var migrated = 0
+        val updated = currentTxs.map { tx ->
+            val linkedPersonalAcc = personalById[tx.accountId] ?: personalById[tx.destinationAccountId]
+            if (linkedPersonalAcc != null && (tx.privacyScope != PrivacyScope.PERSONAL || tx.splitMode != SplitMode.NONE)) {
+                migrated++
+                val ownerUid = linkedPersonalAcc.ownerUserId.ifBlank { tx.userId.ifBlank { LOCAL_USER_ID } }
+                tx.copy(
+                    userId = ownerUid,
+                    privacyScope = PrivacyScope.PERSONAL,
+                    responsibleMemberId = ownerUid,
+                    splitMode = SplitMode.NONE,
+                    splitWithMemberIds = emptyList(),
+                    splitSharesMap = emptyMap(),
+                    splitShares = emptyList()
+                )
+            } else {
+                tx
+            }
+        }
+        if (migrated > 0) {
+            saveTransactions(updated)
+            _transactionsFlow.value = updated
+        }
+        return migrated
     }
 
     fun deleteBankAccount(accountId: String) {
@@ -1065,7 +1114,7 @@ class LocalOfflineStore(context: Context) {
                             splitShares = deserializeSplitShares(obj.optJSONArray("splitShares")),
                             linkedTaskId = obj.optString("linkedTaskId", ""),
                             generateCalendarTask = obj.optBoolean("generateCalendarTask", false),
-                            accountId = obj.optString("accountId", "acc_nubank"),
+                            accountId = obj.optString("accountId", ""),
                             accountName = obj.optString("accountName", "Nubank"),
                             destinationAccountId = obj.optString("destinationAccountId", ""),
                             destinationAccountName = obj.optString("destinationAccountName", ""),
@@ -1165,8 +1214,8 @@ class LocalOfflineStore(context: Context) {
         splitShares: List<ExpenseSplitShare> = emptyList(),
         linkedTaskId: String = "",
         generateCalendarTask: Boolean = false,
-        accountId: String = "acc_nubank",
-        accountName: String = "Nubank",
+        accountId: String = "",
+        accountName: String = "",
         destinationAccountId: String = "",
         destinationAccountName: String = "",
         isRecurring: Boolean = false,
@@ -1185,10 +1234,28 @@ class LocalOfflineStore(context: Context) {
         val safeInstallments = if (type == "EXPENSE" && isCreditCard) installmentCount.coerceIn(1, 48) else 1
         val parentGroupId = if (safeInstallments > 1) "grp_" + UUID.randomUUID().toString().take(8) else ""
 
+        val allAccounts = loadBankAccounts()
+        val matchedAccount = allAccounts.firstOrNull { it.id == accountId && accountId.isNotBlank() }
+        val effectiveScope = FinanceScopeResolver.resolveTransactionScope(
+            requestedScope = privacyScope,
+            accountId = accountId,
+            destinationAccountId = destinationAccountId,
+            accounts = allAccounts
+        )
+        val effectiveOwner = FinanceScopeResolver.resolveOwnerForAccount(
+            accountId = accountId,
+            destinationAccountId = destinationAccountId,
+            accounts = allAccounts,
+            fallbackUserId = responsibleMemberId.ifBlank { LOCAL_USER_ID }
+        )
+        val effectiveSplitMode = if (effectiveScope == PrivacyScope.PERSONAL) SplitMode.NONE else splitMode
+        val effectiveSplitWith = if (effectiveScope == PrivacyScope.PERSONAL) emptyList() else splitWithMemberIds
+        val effectiveSplitSharesMap = if (effectiveScope == PrivacyScope.PERSONAL) emptyMap() else splitSharesMap
+        val effectiveSplitShares = if (effectiveScope == PrivacyScope.PERSONAL) emptyList() else splitShares
+
         val rawBaseYm = DateCalendarUtils.yearMonthFromEpochDay(dateEpochDay)
         val (_, _, baseDay) = DateCalendarUtils.fromEpochDay(dateEpochDay)
-        val matchedAccount = loadBankAccounts().firstOrNull { it.id == accountId }
-        val closingDay = (matchedAccount?.closingDay ?: 25).coerceIn(1, 31)
+        val closingDay = (matchedAccount?.closingDay?.takeIf { it > 0 } ?: 25).coerceIn(1, 31)
         // Se for compra no crédito lançada após o dia de fechamento do cartão, entra automaticamente na fatura do mês seguinte
         val baseYm = if (type == "EXPENSE" && isCreditCard && baseDay > closingDay) {
             DateCalendarUtils.shiftYearMonth(rawBaseYm, 1)
@@ -1230,7 +1297,7 @@ class LocalOfflineStore(context: Context) {
             generatedList.add(
                 FinanceTransaction(
                     id = id,
-                    userId = LOCAL_USER_ID,
+                    userId = if (effectiveScope == PrivacyScope.PERSONAL) effectiveOwner else LOCAL_USER_ID,
                     householdId = householdId,
                     title = displayTitle,
                     amountOriginal = perInstallmentOriginal,
@@ -1246,16 +1313,16 @@ class LocalOfflineStore(context: Context) {
                     createdByName = createdByName,
                     createdByColorHex = createdByColorHex,
                     createdByEmoji = createdByEmoji,
-                    privacyScope = privacyScope,
-                    visibleToMemberIds = visibleToMemberIds,
-                    responsibleMemberId = responsibleMemberId,
+                    privacyScope = effectiveScope,
+                    visibleToMemberIds = if (effectiveScope == PrivacyScope.PERSONAL) emptyList() else visibleToMemberIds,
+                    responsibleMemberId = effectiveOwner,
                     responsibleMemberName = responsibleMemberName,
                     responsibleMemberColorHex = responsibleMemberColorHex,
                     responsibleMemberEmoji = responsibleMemberEmoji,
-                    splitMode = splitMode,
-                    splitWithMemberIds = splitWithMemberIds,
-                    splitSharesMap = splitSharesMap,
-                    splitShares = splitShares,
+                    splitMode = effectiveSplitMode,
+                    splitWithMemberIds = effectiveSplitWith,
+                    splitSharesMap = effectiveSplitSharesMap,
+                    splitShares = effectiveSplitShares,
                     linkedTaskId = if (idx == 0) linkedTaskId else "",
                     generateCalendarTask = if (idx == 0) generateCalendarTask else false,
                     accountId = accountId,
@@ -1309,6 +1376,13 @@ class LocalOfflineStore(context: Context) {
             else -> budgetBucket.ifBlank { "NEEDS" }
         }
         val ym = DateCalendarUtils.yearMonthFromEpochDay(dateEpochDay)
+        val allAccounts = loadBankAccounts()
+        val effectiveScope = FinanceScopeResolver.resolveTransactionScope(
+            requestedScope = privacyScope,
+            accountId = accountId,
+            destinationAccountId = destinationAccountId,
+            accounts = allAccounts
+        )
         val updated = _transactionsFlow.value.map { tx ->
             if (tx.id == txId) {
                 val resolvedMethod = when {
@@ -1317,6 +1391,12 @@ class LocalOfflineStore(context: Context) {
                     paymentMethod.isNotBlank() -> paymentMethod.uppercase(Locale.ROOT)
                     else -> tx.resolvedPaymentMethod
                 }
+                val effectiveOwner = FinanceScopeResolver.resolveOwnerForAccount(
+                    accountId = accountId,
+                    destinationAccountId = destinationAccountId,
+                    accounts = allAccounts,
+                    fallbackUserId = tx.responsibleMemberId.ifBlank { tx.userId }
+                )
                 tx.copy(
                     title = title.trim().ifBlank { tx.title },
                     amountOriginal = amountOriginal,
@@ -1328,7 +1408,12 @@ class LocalOfflineStore(context: Context) {
                     category = category.ifBlank { "Geral" },
                     dateEpochDay = dateEpochDay,
                     yearMonth = ym,
-                    privacyScope = privacyScope,
+                    privacyScope = effectiveScope,
+                    responsibleMemberId = effectiveOwner,
+                    splitMode = if (effectiveScope == PrivacyScope.PERSONAL) SplitMode.NONE else tx.splitMode,
+                    splitWithMemberIds = if (effectiveScope == PrivacyScope.PERSONAL) emptyList() else tx.splitWithMemberIds,
+                    splitSharesMap = if (effectiveScope == PrivacyScope.PERSONAL) emptyMap() else tx.splitSharesMap,
+                    splitShares = if (effectiveScope == PrivacyScope.PERSONAL) emptyList() else tx.splitShares,
                     accountId = accountId,
                     accountName = accountName,
                     destinationAccountId = destinationAccountId,
@@ -1431,12 +1516,20 @@ class LocalOfflineStore(context: Context) {
         val extraCreated = mutableListOf<FinanceTransaction>()
         val today = DateCalendarUtils.todayEpochDay()
 
+        val allAccounts = loadBankAccounts()
         for (tx in openOnCard) {
             if (remaining <= 0.009) break
             val txVal = tx.amountBrl.coerceAtLeast(0.0)
+            val resolvedPayScope = FinanceScopeResolver.resolveTransactionScope(
+                requestedScope = tx.privacyScope,
+                accountId = tx.accountId,
+                destinationAccountId = payingAccountId,
+                accounts = allAccounts
+            )
             if (txVal <= remaining + 0.009) {
                 modifiedById[tx.id] = tx.copy(
                     isPaid = true,
+                    privacyScope = resolvedPayScope,
                     destinationAccountId = payingAccountId.ifBlank { tx.accountId },
                     destinationAccountName = payingAccountName.ifBlank { tx.accountName }
                 )
@@ -1464,6 +1557,7 @@ class LocalOfflineStore(context: Context) {
                         budgetBucket = "TRANSFER",
                         category = "Pagamento de Fatura",
                         dateEpochDay = today,
+                        privacyScope = resolvedPayScope,
                         isCreditCard = true,
                         isPaid = true,
                         destinationAccountId = payingAccountId.ifBlank { tx.accountId },
@@ -1507,6 +1601,7 @@ class LocalOfflineStore(context: Context) {
                 budgetBucket = "NEEDS",
                 category = "Cartão de Crédito",
                 dateEpochDay = DateCalendarUtils.todayEpochDay(),
+                privacyScope = cardAccount.privacyScope,
                 accountId = cardAccount.id,
                 accountName = cardAccount.name,
                 isCreditCard = true,
@@ -2374,7 +2469,7 @@ class LocalOfflineStore(context: Context) {
             category = "Empréstimos",
             dateEpochDay = dateEpochDay,
             privacyScope = existing.privacyScope,
-            accountId = accountId.ifBlank { existing.defaultAccountId.ifBlank { "acc_nubank" } },
+            accountId = accountId.ifBlank { existing.defaultAccountId },
             accountName = accountName.ifBlank { existing.defaultAccountName.ifBlank { "Conta" } },
             isCreditCard = false,
             installmentCount = 1,

@@ -63,6 +63,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -80,8 +81,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.BankAccount
 import com.example.data.BankAccountCatalog
-import com.example.data.CurrencyRatesState
 import com.example.data.DateCalendarUtils
+import com.example.data.FinanceScopeResolver
 import com.example.data.FinanceTransaction
 import com.example.data.PrivacyScope
 import com.example.data.SubscriptionBill
@@ -111,9 +112,7 @@ fun FinancesScreen(
     transactions: List<FinanceTransaction>,
     subscriptions: List<SubscriptionBill>,
     loans: List<com.example.data.LoanRecord> = emptyList(),
-    currencyRates: CurrencyRatesState,
-    onRefreshRates: () -> Unit,
-    onUpdateManualRate: (String, Double) -> Unit,
+    currentUserId: String = "",
     onOpenNewTransactionDialog: () -> Unit,
     onEditTransaction: (FinanceTransaction) -> Unit = {},
     onRepeatTransaction: (FinanceTransaction) -> Unit = {},
@@ -173,11 +172,15 @@ fun FinancesScreen(
     var payingInvoiceCardAccount by remember { mutableStateOf<BankAccount?>(null) }
     var showFullStatementModal by remember { mutableStateOf(false) }
 
-    var showEditRatesDialog by remember { mutableStateOf(false) }
-
-    // Live recalculated balances across all registered bank accounts
-    val allCalculatedAccounts = remember(bankAccounts, transactions) {
-        BankAccountCatalog.calculateCurrentBalances(bankAccounts, transactions)
+    // Live recalculated balances across visible bank accounts for selectedYearMonth
+    val allVisibleAccounts = remember(bankAccounts, currentUserId) {
+        FinanceScopeResolver.filterVisibleAccounts(bankAccounts, currentUserId)
+    }
+    val allVisibleTransactions = remember(transactions, bankAccounts, currentUserId) {
+        FinanceScopeResolver.filterVisibleTransactions(transactions, bankAccounts, currentUserId)
+    }
+    val allCalculatedAccounts = remember(allVisibleAccounts, allVisibleTransactions, selectedYearMonth) {
+        BankAccountCatalog.calculateCurrentBalances(allVisibleAccounts, allVisibleTransactions, selectedYearMonth)
     }
     val visibleAccounts = remember(allCalculatedAccounts, scopeFilter) {
         when (scopeFilter) {
@@ -190,16 +193,21 @@ fun FinancesScreen(
         visibleAccounts.sumOf { it.currentBalanceBrl }
     }
 
-    val allMonthTransactions = remember(transactions, selectedYearMonth) {
-        transactions.filter { it.yearMonth == selectedYearMonth }
+    val scopedAllTransactions = remember(transactions, bankAccounts, scopeFilter, currentUserId) {
+        FinanceScopeResolver.filterVisibleTransactions(
+            transactions = transactions,
+            accounts = bankAccounts,
+            currentUserId = currentUserId,
+            scopeFilter = scopeFilter
+        )
     }
 
-    val scopeFilteredTransactions = remember(allMonthTransactions, scopeFilter) {
-        when (scopeFilter) {
-            PrivacyScope.FAMILY -> allMonthTransactions.filter { it.privacyScope != PrivacyScope.PERSONAL }
-            PrivacyScope.PERSONAL -> allMonthTransactions.filter { it.privacyScope == PrivacyScope.PERSONAL }
-            else -> allMonthTransactions
-        }
+    val allMonthTransactions = remember(allVisibleTransactions, selectedYearMonth) {
+        allVisibleTransactions.filter { it.yearMonth == selectedYearMonth }
+    }
+
+    val scopeFilteredTransactions = remember(scopedAllTransactions, selectedYearMonth) {
+        scopedAllTransactions.filter { it.yearMonth == selectedYearMonth }
     }
 
     val monthTransactions = remember(scopeFilteredTransactions, typeFilter, selectedAccountFilter) {
@@ -222,12 +230,38 @@ fun FinancesScreen(
         }
     }
 
-    val sixMonthProjections = remember(selectedYearMonth, transactions, subscriptions, loans) {
+    val filteredSubscriptions = remember(subscriptions, scopeFilter, currentUserId) {
+        subscriptions.filter { sub ->
+            val isPersonal = sub.privacyScope == PrivacyScope.PERSONAL
+            val isOwner = currentUserId.isBlank() || sub.userId.isBlank() ||
+                sub.userId == currentUserId || sub.responsibleMemberId == currentUserId
+            when (scopeFilter) {
+                PrivacyScope.FAMILY -> !isPersonal
+                PrivacyScope.PERSONAL -> isPersonal && isOwner
+                else -> !isPersonal || isOwner
+            }
+        }
+    }
+
+    val filteredLoans = remember(loans, scopeFilter, currentUserId) {
+        loans.filter { loan ->
+            val isPersonal = loan.privacyScope == PrivacyScope.PERSONAL
+            val isOwner = currentUserId.isBlank() || loan.createdByUserId.isBlank() ||
+                loan.createdByUserId == currentUserId
+            when (scopeFilter) {
+                PrivacyScope.FAMILY -> !isPersonal
+                PrivacyScope.PERSONAL -> isPersonal && isOwner
+                else -> !isPersonal || isOwner
+            }
+        }
+    }
+
+    val sixMonthProjections = remember(selectedYearMonth, scopedAllTransactions, filteredSubscriptions, filteredLoans) {
         BankAccountCatalog.buildSixMonthProjection(
             baseYearMonth = selectedYearMonth,
-            transactions = transactions,
-            subscriptions = subscriptions,
-            loans = loans
+            transactions = scopedAllTransactions,
+            subscriptions = filteredSubscriptions,
+            loans = filteredLoans
         )
     }
 
@@ -241,27 +275,28 @@ fun FinancesScreen(
         scopeFilteredTransactions.filter { it.type == "EXPENSE" && it.isCreditCard && !it.isPaid }.sumOf { it.amountBrl }
     }
 
-    val filteredSubscriptions = remember(subscriptions, scopeFilter) {
-        when (scopeFilter) {
-            PrivacyScope.FAMILY -> subscriptions.filter { it.privacyScope != PrivacyScope.PERSONAL }
-            PrivacyScope.PERSONAL -> subscriptions.filter { it.privacyScope == PrivacyScope.PERSONAL }
-            else -> subscriptions
-        }
-    }
+    val accountsById = remember(bankAccounts) { bankAccounts.associateBy { it.id } }
 
-    val familyItemsCount = remember(allMonthTransactions, subscriptions, activeSubTab) {
+    val familyItemsCount = remember(allMonthTransactions, subscriptions, accountsById, activeSubTab) {
         if (activeSubTab == 0) {
-            allMonthTransactions.count { it.privacyScope != PrivacyScope.PERSONAL }
+            allMonthTransactions.count {
+                FinanceScopeResolver.resolveEffectiveTransactionScope(it, accountsById) != PrivacyScope.PERSONAL
+            }
         } else {
             subscriptions.count { it.privacyScope != PrivacyScope.PERSONAL }
         }
     }
 
-    val personalItemsCount = remember(allMonthTransactions, subscriptions, activeSubTab) {
+    val personalItemsCount = remember(allMonthTransactions, subscriptions, accountsById, activeSubTab, currentUserId) {
         if (activeSubTab == 0) {
-            allMonthTransactions.count { it.privacyScope == PrivacyScope.PERSONAL }
+            allMonthTransactions.count {
+                FinanceScopeResolver.resolveEffectiveTransactionScope(it, accountsById) == PrivacyScope.PERSONAL
+            }
         } else {
-            subscriptions.count { it.privacyScope == PrivacyScope.PERSONAL }
+            subscriptions.count { sub ->
+                sub.privacyScope == PrivacyScope.PERSONAL &&
+                    (currentUserId.isBlank() || sub.userId.isBlank() || sub.userId == currentUserId || sub.responsibleMemberId == currentUserId)
+            }
         }
     }
 
@@ -283,7 +318,7 @@ fun FinancesScreen(
             transactions = scopeFilteredTransactions,
             subscriptions = filteredSubscriptions,
             savingsGoals = savingsGoals,
-            loans = loans,
+            loans = filteredLoans,
             onDismiss = { showMonthlyExportDialog = false }
         )
     }
@@ -774,7 +809,6 @@ fun FinancesScreen(
         val existingSub = editingSubscription
         AddSubscriptionDialog(
             initialSubscription = existingSub,
-            currencyRates = currencyRates,
             onDismiss = {
                 showAddSubscriptionDialog = false
                 editingSubscription = null
@@ -811,17 +845,6 @@ fun FinancesScreen(
                     triggerFeedback("Custo mensal '$title' atualizado!")
                 }
                 editingSubscription = null
-            }
-        )
-    }
-
-    if (showEditRatesDialog) {
-        EditCurrencyRatesDialog(
-            currencyRates = currencyRates,
-            onDismiss = { showEditRatesDialog = false },
-            onSaveRate = { code, rate ->
-                onUpdateManualRate(code, rate)
-                triggerFeedback("Cotações atualizadas!")
             }
         )
     }
@@ -885,14 +908,14 @@ fun FinancesScreen(
     }
 
     payingInvoiceCardAccount?.let { cardAcc ->
-        val openCurrent = BankAccountCatalog.openInvoiceForMonthBrl(cardAcc.id, selectedYearMonth, transactions)
-        val totalOpenAll = transactions
+        val openCurrent = BankAccountCatalog.openInvoiceForMonthBrl(cardAcc.id, selectedYearMonth, allVisibleTransactions)
+        val totalOpenAll = allVisibleTransactions
             .filter { it.accountId == cardAcc.id && it.type == "EXPENSE" && it.isCreditCard && !it.isPaid }
             .sumOf { it.amountBrl }
         PayCreditInvoiceDialog(
             selectedYearMonth = selectedYearMonth,
             cardAccount = cardAcc,
-            allAccounts = visibleAccounts,
+            allAccounts = allCalculatedAccounts,
             openCurrentMonthBrl = openCurrent,
             totalOpenAllMonthsBrl = totalOpenAll,
             onDismiss = { payingInvoiceCardAccount = null },
@@ -1460,7 +1483,6 @@ fun AddTransactionDialog(
     presetAccountId: String? = null,
     bankAccounts: List<BankAccount> = emptyList(),
     existingTransactions: List<FinanceTransaction> = emptyList(),
-    currencyRates: CurrencyRatesState,
     customCategories: List<String> = emptyList(),
     onAddCustomCategory: (String) -> Unit = {},
     onPayCreditCardInvoice: (cardAccount: BankAccount, payingAccount: BankAccount, amountBrl: Double) -> Unit = { _, _, _ -> },
@@ -1518,9 +1540,7 @@ fun AddTransactionDialog(
             } else ""
         )
     }
-    var currency by remember(initialTransaction) {
-        mutableStateOf(initialTransaction?.currency ?: "BRL")
-    }
+    val currency = "BRL"
     var budgetBucket by remember(initialTransaction) {
         mutableStateOf(initialTransaction?.budgetBucket ?: "NEEDS")
     }
@@ -1594,8 +1614,19 @@ fun AddTransactionDialog(
     val selectedDestinationAccount = remember(selectedDestinationAccountId, effectiveAccounts) {
         effectiveAccounts.firstOrNull { it.id == selectedDestinationAccountId } ?: secondAcc
     }
+    val lockedPersonalAccountName = remember(selectedAccountId, selectedDestinationAccountId, type, effectiveAccounts) {
+        FinanceScopeResolver.lockedPersonalAccountName(
+            accountId = selectedAccountId,
+            destinationAccountId = if (type == "TRANSFER") selectedDestinationAccountId else "",
+            accounts = effectiveAccounts
+        )
+    }
+    LaunchedEffect(lockedPersonalAccountName) {
+        if (lockedPersonalAccountName != null) {
+            privacyScope = PrivacyScope.PERSONAL
+        }
+    }
 
-    val currencies = listOf("BRL", "USD", "EUR", "GBP")
     val defaultExpenseCategories = listOf(
         "Alimentação",
         "Supermercado",
@@ -1629,8 +1660,6 @@ fun AddTransactionDialog(
     var newCustomCategoryText by remember { mutableStateOf("") }
 
     val parsedAmount = amountText.replace(",", ".").toDoubleOrNull() ?: 0.0
-    val rate = currencyRates.rateFor(currency)
-    val convertedBrl = parsedAmount * rate
     val resolvedEpochDay = remember(dateDigits, initialEpochDay) {
         OmniDateMaskUtils.digitsToEpochDayOrNull(dateDigits)
             ?: (if (isRepeatingTemplate) initialEpochDay else (initialTransaction?.dateEpochDay ?: initialEpochDay))
@@ -1728,7 +1757,7 @@ fun AddTransactionDialog(
                                     onClick = {
                                         onSavePendingBoletoToAgenda(
                                             title.trim(),
-                                            convertedBrl,
+                                            parsedAmount,
                                             resolvedEpochDay,
                                             category,
                                             digitableLine.trim()
@@ -1811,33 +1840,64 @@ fun AddTransactionDialog(
                     }
                 }
 
-                // Escopo Individual vs Familiar (for Expense and Income) - sem ícone sobreposto pelo círculo de seleção
-                if (type == "EXPENSE" || type == "INCOME") {
+                // Escopo Individual vs Familiar — bloqueado automaticamente em Individual quando a conta vinculada é Individual
+                if (type == "EXPENSE" || type == "INCOME" || (type == "TRANSFER" && lockedPersonalAccountName != null)) {
                     Text(
                         text = "Escopo do Lançamento",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilterChip(
-                            selected = privacyScope == PrivacyScope.FAMILY,
-                            onClick = { privacyScope = PrivacyScope.FAMILY },
-                            label = { Text("👨‍👩‍👧‍👦 Familiar", fontWeight = FontWeight.SemiBold) },
+                    if (lockedPersonalAccountName != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
                             modifier = Modifier
-                                .weight(1f)
-                                .testTag("tx_scope_family_chip")
-                        )
-                        FilterChip(
-                            selected = privacyScope == PrivacyScope.PERSONAL,
-                            onClick = { privacyScope = PrivacyScope.PERSONAL },
-                            label = { Text("🔒 Individual", fontWeight = FontWeight.SemiBold) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("tx_scope_personal_chip")
-                        )
+                                .fillMaxWidth()
+                                .testTag("tx_scope_locked_personal_badge")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = "Escopo bloqueado em Individual",
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Individual • Herdado automaticamente da conta $lockedPersonalAccountName",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = privacyScope == PrivacyScope.FAMILY,
+                                onClick = { privacyScope = PrivacyScope.FAMILY },
+                                label = { Text("👨‍👩‍👧‍👦 Familiar", fontWeight = FontWeight.SemiBold) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("tx_scope_family_chip")
+                            )
+                            FilterChip(
+                                selected = privacyScope == PrivacyScope.PERSONAL,
+                                onClick = { privacyScope = PrivacyScope.PERSONAL },
+                                label = { Text("🔒 Individual", fontWeight = FontWeight.SemiBold) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("tx_scope_personal_chip")
+                            )
+                        }
                     }
                 }
 
@@ -2180,7 +2240,7 @@ fun AddTransactionDialog(
                                                 .testTag("tx_installments_input")
                                         )
                                         if (parsedAmount > 0.0) {
-                                            val perMonth = convertedBrl / parsedInstallments
+                                            val perMonth = parsedAmount / parsedInstallments
                                             Text(
                                                 text = "${parsedInstallments}x de\n${formatCurrencyBrl(perMonth)}",
                                                 style = MaterialTheme.typography.labelMedium,
@@ -2344,40 +2404,6 @@ fun AddTransactionDialog(
                     }
                 }
 
-                if (type != "TRANSFER" && type != "PAY_INVOICE") {
-                    Text(
-                        text = "Moeda (Conversão Automática para BRL)",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        currencies.forEach { code ->
-                            FilterChip(
-                                selected = currency == code,
-                                onClick = { currency = code },
-                                label = { Text(code) },
-                                modifier = Modifier.testTag("currency_chip_$code")
-                            )
-                        }
-                    }
-
-                    if (currency != "BRL" && parsedAmount > 0) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "Conversão Automática: ${formatCurrencyOriginal(parsedAmount, currency)} = ${formatCurrencyBrl(convertedBrl)} (Taxa: R$ ${String.format(Locale.forLanguageTag("pt-BR"), "%.2f", rate)})",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
-                    }
-                }
             }
         },
         confirmButton = {
@@ -2408,10 +2434,16 @@ fun AddTransactionDialog(
                             "EXPENSE" -> isRecurringExpense
                             else -> false
                         }
+                        val effectiveScope = FinanceScopeResolver.resolveTransactionScope(
+                            requestedScope = privacyScope,
+                            accountId = selectedAccount.id,
+                            destinationAccountId = if (type == "TRANSFER") selectedDestinationAccount.id else "",
+                            accounts = effectiveAccounts
+                        )
                         onSaveTransaction(
                             finalTitle,
                             parsedAmount,
-                            if (type == "TRANSFER") "BRL" else currency,
+                            "BRL",
                             type,
                             when (type) {
                                 "INCOME" -> "INCOME"
@@ -2423,7 +2455,7 @@ fun AddTransactionDialog(
                                 else -> category
                             },
                             resolvedEpochDay,
-                            privacyScope,
+                            effectiveScope,
                             type == "EXPENSE" && generateCalendarTask,
                             selectedAccount.id,
                             selectedAccount.name,
@@ -2701,6 +2733,25 @@ fun BankAccountEditorDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                if (privacyScope == PrivacyScope.PERSONAL) {
+                    val isMigratingExisting = initialAccount != null && initialAccount.privacyScope != PrivacyScope.PERSONAL
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (isMigratingExisting) {
+                                "🔒 Ao salvar como Individual, os lançamentos existentes desta conta serão migrados para Individual e todos os novos também ficarão privados."
+                            } else {
+                                "🔒 Todas as despesas e receitas lançadas nesta conta serão automaticamente Individuais e isoladas dos totais da Família."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
@@ -2722,6 +2773,7 @@ fun BankAccountEditorDialog(
                             iconEmoji = emoji,
                             emoji = emoji,
                             privacyScope = privacyScope,
+                            ownerUserId = initialAccount?.ownerUserId.orEmpty(),
                             creditLimitBrl = credLim,
                             closingDay = closeDay,
                             dueDay = dueDay,
@@ -2911,7 +2963,6 @@ fun FullStatementDialog(
 @Composable
 fun AddSubscriptionDialog(
     initialSubscription: SubscriptionBill? = null,
-    currencyRates: CurrencyRatesState,
     onDismiss: () -> Unit,
     onSave: (
         title: String,
@@ -2933,7 +2984,6 @@ fun AddSubscriptionDialog(
             else ""
         )
     }
-    var currency by remember(initialSubscription) { mutableStateOf(initialSubscription?.currency ?: "BRL") }
     var category by remember(initialSubscription) { mutableStateOf(initialSubscription?.category ?: "Moradia") }
     var budgetBucket by remember(initialSubscription) { mutableStateOf(initialSubscription?.budgetBucket ?: "NEEDS") }
     var dueDayText by remember(initialSubscription) { mutableStateOf((initialSubscription?.dueDayOfMonth ?: 10).toString()) }
@@ -2944,7 +2994,6 @@ fun AddSubscriptionDialog(
 
     val parsedAmount = amountText.replace(",", ".").toDoubleOrNull() ?: 0.0
     val dueDay = (dueDayText.toIntOrNull() ?: 10).coerceIn(1, 31)
-    val convertedBrl = parsedAmount * currencyRates.rateFor(currency)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -3021,7 +3070,7 @@ fun AddSubscriptionDialog(
                     OutlinedTextField(
                         value = amountText,
                         onValueChange = { amountText = it },
-                        label = { Text("Valor ($currency)") },
+                        label = { Text("Valor (R$)") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier
@@ -3071,26 +3120,6 @@ fun AddSubscriptionDialog(
                             modifier = Modifier.testTag("sub_sync_agenda_switch")
                         )
                     }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("BRL", "USD", "EUR", "GBP").forEach { code ->
-                        FilterChip(
-                            selected = currency == code,
-                            onClick = { currency = code },
-                            label = { Text(code) }
-                        )
-                    }
-                }
-
-                if (currency != "BRL" && parsedAmount > 0) {
-                    Text(
-                        text = "Valor convertido: ${formatCurrencyBrl(convertedBrl)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
                 }
 
                 Text(
@@ -3150,7 +3179,7 @@ fun AddSubscriptionDialog(
                         onSave(
                             title,
                             parsedAmount,
-                            currency,
+                            "BRL",
                             category,
                             budgetBucket,
                             dueDay,
@@ -3171,70 +3200,6 @@ fun AddSubscriptionDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("Cancelar")
-            }
-        }
-    )
-}
-
-@Composable
-private fun EditCurrencyRatesDialog(
-    currencyRates: CurrencyRatesState,
-    onDismiss: () -> Unit,
-    onSaveRate: (String, Double) -> Unit
-) {
-    var usdText by remember { mutableStateOf(currencyRates.usdToBrl.toString()) }
-    var eurText by remember { mutableStateOf(currencyRates.eurToBrl.toString()) }
-    var gbpText by remember { mutableStateOf(currencyRates.gbpToBrl.toString()) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = "Ajustar Cotações para Real (BRL)",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = usdText,
-                    onValueChange = { usdText = it },
-                    label = { Text("1 Dólar (USD) em R$") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = eurText,
-                    onValueChange = { eurText = it },
-                    label = { Text("1 Euro (EUR) em R$") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = gbpText,
-                    onValueChange = { gbpText = it },
-                    label = { Text("1 Libra (GBP) em R$") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    usdText.replace(",", ".").toDoubleOrNull()?.let { onSaveRate("USD", it) }
-                    eurText.replace(",", ".").toDoubleOrNull()?.let { onSaveRate("EUR", it) }
-                    gbpText.replace(",", ".").toDoubleOrNull()?.let { onSaveRate("GBP", it) }
-                    onDismiss()
-                }
-            ) {
-                Text("Aplicar Taxas")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Fechar")
             }
         }
     )

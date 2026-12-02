@@ -155,9 +155,18 @@ private class FinanceAccountsRemoteViewsFactory(
         val store = LocalOfflineStore(context)
         val household = store.householdFlow.value
         val transactions = store.transactionsFlow.value
-        accountsWithBalance = BankAccountCatalog.calculateCurrentBalances(
+        val currentUserId = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+            ?: store.userProfileFlow.value.uid.ifBlank { store.userProfileFlow.value.userId }
+        val visibleAccounts = com.example.data.FinanceScopeResolver.filterVisibleAccounts(household.bankAccounts, currentUserId)
+        val visibleTransactions = com.example.data.FinanceScopeResolver.filterVisibleTransactions(
+            transactions = transactions,
             accounts = household.bankAccounts,
-            transactions = transactions
+            currentUserId = currentUserId
+        )
+        accountsWithBalance = BankAccountCatalog.calculateCurrentBalances(
+            accounts = visibleAccounts,
+            transactions = visibleTransactions,
+            currentYearMonth = DateCalendarUtils.currentYearMonth()
         )
     }
 

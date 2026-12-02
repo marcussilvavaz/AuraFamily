@@ -402,12 +402,12 @@ data class UserProfile(
 @Keep
 @IgnoreExtraProperties
 data class BankAccount(
-    val id: String = "acc_nubank",
-    val name: String = "Nubank",
+    val id: String = "",
+    val name: String = "",
     val institution: String = name,
     val institutionColorHex: Long = 0xFF820AD1,
     val colorHex: Long = institutionColorHex,
-    val iconEmoji: String = "🟣",
+    val iconEmoji: String = "🏦",
     val emoji: String = iconEmoji,
     val initialBalanceBrl: Double = 0.0,
     val currentBalanceBrl: Double = initialBalanceBrl,
@@ -419,7 +419,8 @@ data class BankAccount(
     val openInvoiceBrl: Double = 0.0,
     val limitAlertThresholdPercent: Int = 80,
     val closingDueAlarmEnabled: Boolean = true,
-    val privacyScope: String = PrivacyScope.FAMILY
+    val privacyScope: String = PrivacyScope.FAMILY,
+    val ownerUserId: String = ""
 ) {
     val creditLimitUsagePercent: Int
         get() = if (isCashOrWallet() || creditLimitBrl <= 0.0) {
@@ -434,10 +435,17 @@ data class BankAccount(
             limitAlertThresholdPercent in 1..100 &&
             creditLimitUsagePercent >= limitAlertThresholdPercent
 
+    fun isVisibleToUser(currentUserId: String): Boolean {
+        if (privacyScope != PrivacyScope.PERSONAL) return true
+        if (currentUserId.isBlank() || ownerUserId.isBlank()) return true
+        return ownerUserId == currentUserId
+    }
+
     fun isCashOrWallet(): Boolean {
         val lowerName = name.trim().lowercase(Locale.ROOT)
         val lowerInst = institution.trim().lowercase(Locale.ROOT)
         return id == "acc_cash" ||
+            id == "acc_dinheiro" ||
             lowerName.contains("dinheiro") ||
             lowerName.contains("carteira") ||
             lowerInst.contains("dinheiro") ||
@@ -460,6 +468,155 @@ data class BankAccount(
             copy(
                 limitAlertThresholdPercent = if (limitAlertThresholdPercent <= 0) 80 else limitAlertThresholdPercent.coerceIn(50, 100)
             )
+        }
+    }
+}
+
+/**
+ * Fonte única de verdade para a regra de isolamento financeiro:
+ * - Se uma conta bancária ou cartão for INDIVIDUAL (PrivacyScope.PERSONAL),
+ *   100% das despesas, receitas, transferências e faturas ligadas a ela são obrigatoriamente INDIVIDUAL.
+ * - Contas Individuais de um membro ficam ocultas para outros membros da casa.
+ */
+object FinanceScopeResolver {
+    fun isAccountPersonal(account: BankAccount?): Boolean {
+        return account?.privacyScope == PrivacyScope.PERSONAL
+    }
+
+    fun isScopeLockedToPersonal(
+        accountId: String,
+        destinationAccountId: String = "",
+        accounts: List<BankAccount>
+    ): Boolean {
+        val srcPersonal = accountId.isNotBlank() &&
+            accounts.any { it.id == accountId && it.privacyScope == PrivacyScope.PERSONAL }
+        val dstPersonal = destinationAccountId.isNotBlank() &&
+            accounts.any { it.id == destinationAccountId && it.privacyScope == PrivacyScope.PERSONAL }
+        return srcPersonal || dstPersonal
+    }
+
+    fun lockedPersonalAccountName(
+        accountId: String,
+        destinationAccountId: String = "",
+        accounts: List<BankAccount>
+    ): String? {
+        val src = if (accountId.isNotBlank()) {
+            accounts.firstOrNull { it.id == accountId && it.privacyScope == PrivacyScope.PERSONAL }
+        } else null
+        if (src != null) return src.name.ifBlank { src.institution }
+        val dst = if (destinationAccountId.isNotBlank()) {
+            accounts.firstOrNull { it.id == destinationAccountId && it.privacyScope == PrivacyScope.PERSONAL }
+        } else null
+        return dst?.let { it.name.ifBlank { it.institution } }
+    }
+
+    fun resolveTransactionScope(
+        requestedScope: String,
+        accountId: String,
+        destinationAccountId: String = "",
+        accounts: List<BankAccount>
+    ): String {
+        if (isScopeLockedToPersonal(accountId, destinationAccountId, accounts)) {
+            return PrivacyScope.PERSONAL
+        }
+        return when (requestedScope) {
+            PrivacyScope.PERSONAL,
+            PrivacyScope.FAMILY,
+            PrivacyScope.COUPLE,
+            PrivacyScope.ASSIGNED_ONLY -> requestedScope
+            else -> PrivacyScope.FAMILY
+        }
+    }
+
+    fun resolveOwnerForAccount(
+        accountId: String,
+        destinationAccountId: String = "",
+        accounts: List<BankAccount>,
+        fallbackUserId: String
+    ): String {
+        val srcOwner = if (accountId.isNotBlank()) {
+            accounts.firstOrNull { it.id == accountId && it.privacyScope == PrivacyScope.PERSONAL }?.ownerUserId.orEmpty()
+        } else ""
+        if (srcOwner.isNotBlank()) return srcOwner
+        val dstOwner = if (destinationAccountId.isNotBlank()) {
+            accounts.firstOrNull { it.id == destinationAccountId && it.privacyScope == PrivacyScope.PERSONAL }?.ownerUserId.orEmpty()
+        } else ""
+        return dstOwner.ifBlank { fallbackUserId }
+    }
+
+    fun resolveEffectiveTransactionScope(
+        tx: FinanceTransaction,
+        accountsById: Map<String, BankAccount>
+    ): String {
+        if (tx.privacyScope == PrivacyScope.PERSONAL) return PrivacyScope.PERSONAL
+        val srcPersonal = tx.accountId.isNotBlank() && accountsById[tx.accountId]?.privacyScope == PrivacyScope.PERSONAL
+        val dstPersonal = tx.destinationAccountId.isNotBlank() && accountsById[tx.destinationAccountId]?.privacyScope == PrivacyScope.PERSONAL
+        if (srcPersonal || dstPersonal) return PrivacyScope.PERSONAL
+        return tx.privacyScope.ifBlank { PrivacyScope.FAMILY }
+    }
+
+    fun isTransactionVisibleToUser(
+        tx: FinanceTransaction,
+        accountsById: Map<String, BankAccount>,
+        currentUserId: String
+    ): Boolean {
+        val effectiveScope = resolveEffectiveTransactionScope(tx, accountsById)
+        if (effectiveScope != PrivacyScope.PERSONAL) return true
+        if (currentUserId.isBlank()) return true
+        val linkedAccOwner = accountsById[tx.accountId]?.takeIf { it.privacyScope == PrivacyScope.PERSONAL }?.ownerUserId.orEmpty()
+            .ifBlank { accountsById[tx.destinationAccountId]?.takeIf { it.privacyScope == PrivacyScope.PERSONAL }?.ownerUserId.orEmpty() }
+        if (linkedAccOwner.isNotBlank()) {
+            return linkedAccOwner == currentUserId
+        }
+        if (tx.userId.isBlank() && tx.responsibleMemberId.isBlank()) return true
+        return tx.userId == currentUserId || tx.responsibleMemberId == currentUserId
+    }
+
+    fun filterVisibleAccounts(
+        accounts: List<BankAccount>,
+        currentUserId: String,
+        scopeFilter: String = "ALL"
+    ): List<BankAccount> {
+        return accounts.filter { acc ->
+            acc.isVisibleToUser(currentUserId) && when (scopeFilter) {
+                PrivacyScope.FAMILY -> acc.privacyScope != PrivacyScope.PERSONAL
+                PrivacyScope.PERSONAL -> acc.privacyScope == PrivacyScope.PERSONAL
+                else -> true
+            }
+        }
+    }
+
+    fun filterVisibleTransactions(
+        transactions: List<FinanceTransaction>,
+        accounts: List<BankAccount>,
+        currentUserId: String,
+        scopeFilter: String = "ALL"
+    ): List<FinanceTransaction> {
+        val accountsById = accounts.associateBy { it.id }
+        return transactions.filter { tx ->
+            if (!isTransactionVisibleToUser(tx, accountsById, currentUserId)) return@filter false
+            val effectiveScope = resolveEffectiveTransactionScope(tx, accountsById)
+            when (scopeFilter) {
+                PrivacyScope.FAMILY -> effectiveScope != PrivacyScope.PERSONAL
+                PrivacyScope.PERSONAL -> effectiveScope == PrivacyScope.PERSONAL
+                else -> true
+            }
+        }
+    }
+
+    fun findTransactionsNeedingPersonalMigration(
+        transactions: List<FinanceTransaction>,
+        accounts: List<BankAccount>
+    ): List<FinanceTransaction> {
+        val personalAccountIds = accounts
+            .filter { it.privacyScope == PrivacyScope.PERSONAL && it.id.isNotBlank() }
+            .map { it.id }
+            .toSet()
+        if (personalAccountIds.isEmpty()) return emptyList()
+        return transactions.filter { tx ->
+            val linkedToPersonal = (tx.accountId.isNotBlank() && tx.accountId in personalAccountIds) ||
+                (tx.destinationAccountId.isNotBlank() && tx.destinationAccountId in personalAccountIds)
+            linkedToPersonal && tx.privacyScope != PrivacyScope.PERSONAL
         }
     }
 }
@@ -538,7 +695,8 @@ object BankAccountCatalog {
             var usedCredit = 0.0
             var openInvoiceCurrentMonth = 0.0
             for (tx in transactions) {
-                val txAccId = tx.accountId.ifBlank { effectiveAccounts.first().id }
+                val txAccId = tx.accountId.trim()
+                if (txAccId.isBlank() && tx.destinationAccountId.isBlank()) continue
                 when (tx.type) {
                     "INCOME" -> {
                         if (txAccId == acc.id && tx.isPaid) {
@@ -1076,8 +1234,8 @@ data class FinanceTransaction(
     val yearMonth: String = "",
     val recurringSourceId: String = "",
     // Conta Bancária vinculada (Origem ou Destino)
-    val accountId: String = "acc_nubank",
-    val accountName: String = "Nubank",
+    val accountId: String = "",
+    val accountName: String = "",
     val destinationAccountId: String = "",
     val destinationAccountName: String = "",
     // Receita/Despesa Fixa ou Recorrente (Assinatura)
@@ -1120,7 +1278,7 @@ data class FinanceTransaction(
             if (type == "TRANSFER" || budgetBucket == "TRANSFER") return "TRANSFER"
             if (isCreditCard) return "CREDIT"
             val lowerAcc = accountName.lowercase(Locale.ROOT)
-            if (accountId == "acc_cash" || lowerAcc.contains("dinheiro") || lowerAcc.contains("carteira")) {
+            if (accountId == "acc_cash" || accountId == "acc_dinheiro" || lowerAcc.contains("dinheiro") || lowerAcc.contains("carteira")) {
                 return "CASH"
             }
             return "PIX"
@@ -1226,27 +1384,6 @@ data class SavingsGoal(
     }
 }
 
-data class CurrencyRatesState(
-    val usdToBrl: Double = 5.78,
-    val eurToBrl: Double = 6.12,
-    val gbpToBrl: Double = 7.34,
-    val lastUpdatedLabel: String = "Taxas de referência BCB/ECB",
-    val isLive: Boolean = false
-) {
-    fun rateFor(currency: String): Double = when (currency.uppercase(Locale.ROOT)) {
-        "USD" -> usdToBrl
-        "EUR" -> eurToBrl
-        "GBP" -> gbpToBrl
-        else -> 1.0
-    }
-
-    fun symbolFor(currency: String): String = when (currency.uppercase(Locale.ROOT)) {
-        "USD" -> "US$"
-        "EUR" -> "€"
-        "GBP" -> "£"
-        else -> "R$"
-    }
-}
 
 @Keep
 @IgnoreExtraProperties

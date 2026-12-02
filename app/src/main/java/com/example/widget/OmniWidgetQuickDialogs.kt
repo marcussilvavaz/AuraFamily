@@ -506,6 +506,14 @@ internal fun QuickNewExpenseFloatingCard(
                         modifier = Modifier.testTag("widget_expense_acc_none")
                     )
                 }
+                if (selectedAccount?.privacyScope == com.example.data.PrivacyScope.PERSONAL) {
+                    Text(
+                        text = "🔒 Lançamento Individual automático (herdado da conta ${selectedAccount?.name})",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
 
             Text(
