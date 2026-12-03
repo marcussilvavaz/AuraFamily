@@ -5,8 +5,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.UUID
@@ -85,7 +83,27 @@ object ShoppingAiAndPriceService {
                 statusCode = 0
             )
         }
+        quoteShoppingItemsWithClient(
+            apiKey = apiKey,
+            targetItems = targetItems,
+            cityNeighborhood = cityNeighborhood,
+            useGoogleSearchGrounding = useGoogleSearchGrounding,
+            allowAutoFallbackWithoutGrounding = true,
+            generateFn = { key, body ->
+                GeminiResilientClient.generateContent(apiKey = key, requestJsonBody = body)
+            }
+        )
+    }
 
+    internal suspend fun quoteShoppingItemsWithClient(
+        apiKey: String,
+        targetItems: List<FamilyMuralItem>,
+        cityNeighborhood: String,
+        useGoogleSearchGrounding: Boolean,
+        allowAutoFallbackWithoutGrounding: Boolean = true,
+        autoFallbackFromGrounding: Boolean = false,
+        generateFn: suspend (apiKey: String, requestJsonBody: String) -> GeminiResilientClient.GeminiHttpResult
+    ): PriceQuoteOutcome = withContext(Dispatchers.IO) {
         val resolvedCity = cityNeighborhood.trim().ifBlank { "Rio de Janeiro - RJ" }
         val itemsJsonLines = targetItems.joinToString("\n") { item ->
             val cleanCat = ShoppingCategoryCatalog.normalizeCategory(item.category)
@@ -148,7 +166,7 @@ object ShoppingAiAndPriceService {
             val contentsArray = JSONArray().put(JSONObject().put("parts", partsArray))
             val generationConfig = JSONObject()
                 .put("temperature", if (useGoogleSearchGrounding) 0.1 else 0.25)
-                .put("maxOutputTokens", 8192)
+                .put("maxOutputTokens", GeminiResilientClient.MIN_OUTPUT_TOKENS)
             // REGRA CRITICA: Nunca combinar responseMimeType = "application/json" com tools: [{"google_search": {}}]
             if (!useGoogleSearchGrounding) {
                 generationConfig.put("responseMimeType", "application/json")
@@ -164,31 +182,51 @@ object ShoppingAiAndPriceService {
                 bodyJson.put("tools", toolsArray)
             }
 
-            val httpResult = GeminiResilientClient.generateContent(
-                apiKey = apiKey,
-                requestJsonBody = bodyJson.toString()
-            )
+            val httpResult = generateFn(apiKey, bodyJson.toString())
             if (!httpResult.isSuccess) {
-                val lowerErr = (httpResult.errorBody + " " + httpResult.rawErrorMessage).lowercase(Locale.ROOT)
-                val isGroundingOrQuotaIssue = useGoogleSearchGrounding && (
-                    httpResult.statusCode == 400 ||
-                        httpResult.statusCode == 403 ||
-                        httpResult.statusCode == 429 ||
-                        lowerErr.contains("grounding") ||
-                        lowerErr.contains("google_search") ||
-                        lowerErr.contains("search") ||
-                        lowerErr.contains("billing") ||
-                        lowerErr.contains("quota") ||
-                        lowerErr.contains("tool") ||
-                        lowerErr.contains("permission")
+                if (GeminiResilientClient.isDefinitiveInvalidKeyError(
+                        httpResult.statusCode,
+                        httpResult.errorBody,
+                        httpResult.rawErrorMessage
                     )
-                if (isGroundingOrQuotaIssue) {
-                    return@withContext PriceQuoteOutcome.GroundingBillingOrQuotaError(
+                ) {
+                    return@withContext PriceQuoteOutcome.Error(httpResult.userFriendlyErrorMessage)
+                }
+
+                val lowerErr = (httpResult.errorBody + " " + httpResult.rawErrorMessage).lowercase(Locale.ROOT)
+                val isGroundingToolOrBillingIssue = useGoogleSearchGrounding &&
+                    httpResult.statusCode in setOf(400, 403, 429) && (
+                        lowerErr.contains("google_search") ||
+                            lowerErr.contains("grounding") ||
+                            lowerErr.contains("tool") ||
+                            lowerErr.contains("billing") ||
+                            lowerErr.contains("search") ||
+                            lowerErr.contains("quota") ||
+                            lowerErr.contains("permission")
+                        )
+
+                if (isGroundingToolOrBillingIssue && allowAutoFallbackWithoutGrounding) {
+                    return@withContext quoteShoppingItemsWithClient(
+                        apiKey = apiKey,
+                        targetItems = targetItems,
+                        cityNeighborhood = resolvedCity,
+                        useGoogleSearchGrounding = false,
+                        allowAutoFallbackWithoutGrounding = false,
+                        autoFallbackFromGrounding = true,
+                        generateFn = generateFn
+                    )
+                }
+
+                return@withContext if (isGroundingToolOrBillingIssue) {
+                    PriceQuoteOutcome.GroundingBillingOrQuotaError(
                         message = httpResult.userFriendlyErrorMessage,
                         statusCode = httpResult.statusCode
                     )
+                } else {
+                    PriceQuoteOutcome.Error(
+                        httpResult.userFriendlyErrorMessage.ifBlank { GeminiResilientClient.FRIENDLY_HIGH_DEMAND_MESSAGE_PT }
+                    )
                 }
-                return@withContext PriceQuoteOutcome.Error(httpResult.userFriendlyErrorMessage)
             }
 
             val quotesMap = parseQuotesResponse(
@@ -198,6 +236,17 @@ object ShoppingAiAndPriceService {
                 fallbackRegionLabel = resolvedCity
             )
             if (quotesMap.isEmpty()) {
+                if (useGoogleSearchGrounding && allowAutoFallbackWithoutGrounding) {
+                    return@withContext quoteShoppingItemsWithClient(
+                        apiKey = apiKey,
+                        targetItems = targetItems,
+                        cityNeighborhood = resolvedCity,
+                        useGoogleSearchGrounding = false,
+                        allowAutoFallbackWithoutGrounding = false,
+                        autoFallbackFromGrounding = true,
+                        generateFn = generateFn
+                    )
+                }
                 return@withContext if (useGoogleSearchGrounding) {
                     PriceQuoteOutcome.GroundingBillingOrQuotaError(
                         message = "A busca retornou dados incompletos para estes itens. Você pode abrir o Google Shopping gratuito ou gerar uma estimativa de referência.",
@@ -211,10 +260,10 @@ object ShoppingAiAndPriceService {
             PriceQuoteOutcome.Success(
                 quotes = quotesMap,
                 usedWebSearch = useGoogleSearchGrounding,
-                summaryNote = if (useGoogleSearchGrounding) {
-                    "Cotação ao vivo em $resolvedCity (${quotesMap.size} item(ns))"
-                } else {
-                    "Estimativa IA sem busca web em $resolvedCity (${quotesMap.size} item(ns))"
+                summaryNote = when {
+                    useGoogleSearchGrounding -> "Cotação ao vivo em $resolvedCity (${quotesMap.size} item(ns))"
+                    autoFallbackFromGrounding -> "Busca web indisponível no plano atual • Estimativa IA em $resolvedCity (${quotesMap.size} item(ns))"
+                    else -> "Estimativa IA sem busca web em $resolvedCity (${quotesMap.size} item(ns))"
                 }
             )
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -303,16 +352,9 @@ object ShoppingAiAndPriceService {
     )
 
     private fun extractCandidateText(root: JSONObject): String {
-        val candidate = root.optJSONArray("candidates")?.optJSONObject(0) ?: return ""
-        val partsArray = candidate.optJSONObject("content")?.optJSONArray("parts") ?: return ""
-        val chunks = mutableListOf<String>()
-        for (i in 0 until partsArray.length()) {
-            val part = partsArray.optJSONObject(i) ?: continue
-            if (part.optBoolean("thought", false)) continue
-            val text = part.optString("text", "").trim()
-            if (text.isNotBlank()) chunks.add(text)
-        }
-        return chunks.joinToString("\n").trim()
+        val raw = root.toString()
+        return GeminiResilientClient.extractVisibleResponseTextOnly(raw)
+            .ifBlank { GeminiResilientClient.extractResponseText(raw) }
     }
 
     private fun extractGroundingLinks(root: JSONObject): List<GroundingWebLink> {
@@ -518,10 +560,4 @@ object ShoppingAiAndPriceService {
         }
     }
 
-    private fun extractErrorMessage(errBody: String, statusCode: Int): String {
-        return runCatching {
-            val msg = JSONObject(errBody).optJSONObject("error")?.optString("message").orEmpty()
-            if (msg.isNotBlank()) msg else "Erro na API Gemini ($statusCode)"
-        }.getOrDefault("Erro na API Gemini ($statusCode)")
-    }
 }

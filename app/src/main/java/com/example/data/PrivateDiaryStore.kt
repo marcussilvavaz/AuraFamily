@@ -830,7 +830,7 @@ class PrivateDiaryRepository(
         var cloudFailureNotice = ""
         if (apiKey.isNotBlank()) {
             try {
-                val aiAttempt = withTimeout(30_000L) {
+                val aiAttempt = withTimeout(150_000L) {
                     callGeminiRestForSupportLetter(
                         apiKey = apiKey,
                         userName = userName.ifBlank { "Você" },

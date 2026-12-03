@@ -673,12 +673,17 @@ fun MainFeatureScreen(
         }
     }
 
-    // Keep Daily Blood Pressure reminder alarm scheduled when enabled in Health/Profile settings
-    LaunchedEffect(customizationConfig.bloodPressureEnabled, customizationConfig.bloodPressureReminderTime) {
+    // Keep Daily Blood Pressure reminder alarm strictly synchronized with explicit module + reminder opt-in
+    LaunchedEffect(
+        customizationConfig.bloodPressureEnabled,
+        customizationConfig.bloodPressureReminderEnabled,
+        customizationConfig.bloodPressureReminderTime
+    ) {
         com.example.alarm.AlarmScheduler.scheduleBloodPressureDailyReminder(
             context = context,
             enabled = customizationConfig.bloodPressureEnabled,
-            reminderTimeRaw = customizationConfig.bloodPressureReminderTime
+            reminderTimeRaw = customizationConfig.bloodPressureReminderTime,
+            reminderEnabled = customizationConfig.bloodPressureReminderEnabled
         )
     }
 
@@ -1848,6 +1853,9 @@ fun MainFeatureScreen(
                                 },
                                 onSyncBabyIdentityToCloud = { bName, bGender ->
                                     viewModel.updateHouseholdBabyIdentity(bName, bGender)
+                                },
+                                onSyncMemberHealthSettingsToCloud = { settingsMap ->
+                                    viewModel.syncMemberHealthSettingsToCloud(settingsMap)
                                 },
                                 onScheduleOrderInAgenda = { docTitle, memberName, memberId, dateEpochDay, alarmHour, alarmMinute, location, notes, existingLinkedTaskId, onTaskLinked ->
                                     viewModel.scheduleOrUpdateMedicalOrderTask(

@@ -460,12 +460,13 @@ object MedicalDocumentImageProcessor {
 }
 
 /**
- * Cliente REST sob demanda para o modelo oficial `gemini-4-hydrogen`.
+ * Cliente REST sob demanda usando a cascata completa de modelos via `GeminiResilientClient`.
  * NUNCA executa em segundo plano e NUNCA contém chave hardcoded.
  */
 object GeminiMedicalExtractor {
     const val GEMINI_MODEL = GeminiResilientClient.GEMINI_MODEL
     const val GEMINI_FALLBACK_MODEL = GeminiResilientClient.GEMINI_FALLBACK_MODEL
+    val GEMINI_MODEL_CASCADE: List<String> = GeminiResilientClient.GEMINI_MODEL_CASCADE
 
     fun resolveConfiguredGeminiApiKey(context: Context): String {
         return runCatching {
@@ -615,28 +616,8 @@ object GeminiMedicalExtractor {
         pageCount: Int,
         fallbackCategory: String?
     ): HealthDocumentRecord {
-        val root = JSONObject(responseText)
-        val partsArray = root.optJSONArray("candidates")
-            ?.optJSONObject(0)
-            ?.optJSONObject("content")
-            ?.optJSONArray("parts")
-        var rawCandidateText = ""
-        if (partsArray != null) {
-            for (i in 0 until partsArray.length()) {
-                val partObj = partsArray.optJSONObject(i) ?: continue
-                if (partObj.optBoolean("thought", false)) continue
-                val t = partObj.optString("text", "").trim()
-                if (t.isNotBlank()) {
-                    rawCandidateText = t
-                }
-            }
-            if (rawCandidateText.isBlank() && partsArray.length() > 0) {
-                rawCandidateText = partsArray.optJSONObject(partsArray.length() - 1)
-                    ?.optString("text", "")
-                    ?.trim()
-                    .orEmpty()
-            }
-        }
+        val rawCandidateText = GeminiResilientClient.extractVisibleResponseTextOnly(responseText)
+            .ifBlank { GeminiResilientClient.extractResponseText(responseText) }
 
         val cleanedJson = rawCandidateText
             .removePrefix("```json")

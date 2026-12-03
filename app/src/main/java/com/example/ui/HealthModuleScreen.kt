@@ -41,6 +41,8 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Medication
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
@@ -149,6 +151,7 @@ fun HealthModuleScreen(
     onAddSupplyToMural: (String) -> Unit = {},
     onSyncPregnancyConfigToCloud: (dppDate: String, comparisonMode: String) -> Unit = { _, _ -> },
     onSyncBabyIdentityToCloud: (babyName: String, babyGender: String) -> Unit = { _, _ -> },
+    onSyncMemberHealthSettingsToCloud: (Map<String, Boolean>) -> Unit = {},
     onScheduleOrderInAgenda: (
         docTitle: String,
         memberName: String,
@@ -270,6 +273,7 @@ fun HealthModuleScreen(
     var showAddBpDialog by remember { mutableStateOf(false) }
     var bpToEdit by remember { mutableStateOf<BloodPressureRecord?>(null) }
     var bpToDelete by remember { mutableStateOf<BloodPressureRecord?>(null) }
+    var showBpReminderDialog by remember { mutableStateOf(false) }
 
     var showEditDppDialog by remember { mutableStateOf(false) }
     var showHealthOverflowMenu by remember { mutableStateOf(false) }
@@ -1175,6 +1179,8 @@ fun HealthModuleScreen(
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        val hasActiveBpReminder = customizationConfig.bloodPressureReminderEnabled &&
+                            AlarmScheduler.parseBloodPressureHourMinuteOrNull(customizationConfig.bloodPressureReminderTime) != null
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1187,10 +1193,36 @@ fun HealthModuleScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = if (avgSys > 0) "Média: $avgSys/$avgDia mmHg • Lembrete: ${customizationConfig.bloodPressureReminderTime}"
-                                    else "Lembrete diário: ${customizationConfig.bloodPressureReminderTime}",
+                                    text = when {
+                                        avgSys > 0 && hasActiveBpReminder ->
+                                            "Média: $avgSys/$avgDia mmHg • Lembrete: ${customizationConfig.bloodPressureReminderTime}"
+                                        avgSys > 0 ->
+                                            "Média: $avgSys/$avgDia mmHg • Sem lembrete diário ativo"
+                                        hasActiveBpReminder ->
+                                            "Lembrete diário: ${customizationConfig.bloodPressureReminderTime}"
+                                        else ->
+                                            "Sem lembrete diário ativo"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(
+                                onClick = { showBpReminderDialog = true },
+                                modifier = Modifier.testTag("bp_reminder_config_btn")
+                            ) {
+                                Icon(
+                                    imageVector = if (customizationConfig.bloodPressureReminderEnabled) {
+                                        Icons.Default.Notifications
+                                    } else {
+                                        Icons.Default.NotificationsOff
+                                    },
+                                    contentDescription = "Configurar lembrete diário de pressão",
+                                    tint = if (hasActiveBpReminder) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
                                 )
                             }
                             Button(
@@ -1847,6 +1879,122 @@ fun HealthModuleScreen(
                 bpToDelete = null
             },
             onDismiss = { bpToDelete = null }
+        )
+    }
+
+    if (showBpReminderDialog) {
+        var reminderEnabledDraft by remember(customizationConfig.bloodPressureReminderEnabled) {
+            mutableStateOf(customizationConfig.bloodPressureReminderEnabled)
+        }
+        var reminderTimeDraft by remember(customizationConfig.bloodPressureReminderTime) {
+            mutableStateOf(customizationConfig.bloodPressureReminderTime)
+        }
+        val parsedDraft = AlarmScheduler.parseBloodPressureHourMinuteOrNull(reminderTimeDraft)
+        AlertDialog(
+            onDismissRequest = { showBpReminderDialog = false },
+            title = { Text("Lembrete de Pressão Arterial", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Lembrete diário de aferição",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (reminderEnabledDraft) "Ativado" else "Desativado",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = reminderEnabledDraft,
+                            onCheckedChange = { checked ->
+                                reminderEnabledDraft = checked
+                                if (!checked) {
+                                    customizationRepo.updateBloodPressureModule(
+                                        enabled = customizationConfig.bloodPressureEnabled,
+                                        reminderEnabled = false,
+                                        reminderTime = reminderTimeDraft
+                                    )
+                                    onSyncMemberHealthSettingsToCloud(customizationRepo.currentMemberHealthSettingsMap())
+                                }
+                            },
+                            modifier = Modifier.testTag("health_switch_bp_daily_reminder")
+                        )
+                    }
+
+                    AnimatedVisibility(visible = reminderEnabledDraft) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = reminderTimeDraft,
+                                onValueChange = { reminderTimeDraft = it },
+                                label = { Text("Horário (ex: 21:30)") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("health_bp_reminder_time_input")
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    "08:00 (Ao acordar)",
+                                    "14:00 (Tarde)",
+                                    "21:30 (Antes de dormir)"
+                                ).forEach { presetBp ->
+                                    FilterChip(
+                                        selected = reminderTimeDraft == presetBp,
+                                        onClick = { reminderTimeDraft = presetBp },
+                                        label = { Text(presetBp) },
+                                        shape = RoundedCornerShape(50)
+                                    )
+                                }
+                            }
+                            if (parsedDraft == null) {
+                                Text(
+                                    text = "Selecione um horário acima ou digite no formato HH:mm.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !reminderEnabledDraft || parsedDraft != null,
+                    onClick = {
+                        customizationRepo.updateBloodPressureModule(
+                            enabled = customizationConfig.bloodPressureEnabled,
+                            reminderEnabled = reminderEnabledDraft,
+                            reminderTime = reminderTimeDraft
+                        )
+                        onSyncMemberHealthSettingsToCloud(customizationRepo.currentMemberHealthSettingsMap())
+                        triggerFeedback(
+                            if (reminderEnabledDraft) "Lembrete diário de pressão salvo ($reminderTimeDraft)."
+                            else "Lembrete diário de pressão desativado."
+                        )
+                        showBpReminderDialog = false
+                    },
+                    modifier = Modifier.testTag("save_bp_reminder_dialog_btn")
+                ) {
+                    Text("Salvar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBpReminderDialog = false }) {
+                    Text("Cancelar")
+                }
+            }
         )
     }
 

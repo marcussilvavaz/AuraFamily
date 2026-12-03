@@ -285,7 +285,8 @@ data class AppCustomizationConfig(
     val diabetesEnabled: Boolean = false,
     val diabetesSlots: Set<String> = DiabetesSlotCatalog.defaultSelectedSlots,
     val bloodPressureEnabled: Boolean = false,
-    val bloodPressureReminderTime: String = "21:30 (Antes de dormir)",
+    val bloodPressureReminderEnabled: Boolean = false,
+    val bloodPressureReminderTime: String = "",
     val chronicPainFatigueEnabled: Boolean = false,
     val investmentsEnabled: Boolean = false,
     val geminiApiKey: String = "",
@@ -726,6 +727,15 @@ class CustomizationRepository(context: Context) {
     private val _configFlow = MutableStateFlow(loadFromPrefs())
     val configFlow: StateFlow<AppCustomizationConfig> = _configFlow.asStateFlow()
 
+    init {
+        val initial = _configFlow.value
+        if (!initial.bloodPressureEnabled || !initial.bloodPressureReminderEnabled) {
+            runCatching {
+                com.example.alarm.AlarmScheduler.cancelBloodPressureDailyReminder(appContext)
+            }
+        }
+    }
+
     private fun scopedProfileKey(uid: String, mode: String, field: String): String {
         val cleanUid = uid.trim().ifBlank { "default" }
         return "mode_profile_${cleanUid}_${mode.uppercase()}_$field"
@@ -803,17 +813,62 @@ class CustomizationRepository(context: Context) {
     }
 
     private fun cleanupLegacyPrefsOnce() {
-        if (prefs.getBoolean(KEY_LEGACY_CLEANUP_V1142_DONE, false)) return
-        prefs.edit()
-            .remove(KEY_CURRENT_STREAK_DAYS)
-            .remove("currency_usd_rate")
-            .remove("currency_eur_rate")
-            .remove("currency_gbp_rate")
-            .remove("monthly_spending_cap_brl")
-            .remove("gamification_points")
-            .remove("gamification_level")
-            .putBoolean(KEY_LEGACY_CLEANUP_V1142_DONE, true)
-            .apply()
+        val editor = prefs.edit()
+        var hasChanges = false
+
+        if (!prefs.getBoolean(KEY_LEGACY_CLEANUP_V1142_DONE, false)) {
+            editor
+                .remove(KEY_CURRENT_STREAK_DAYS)
+                .remove("currency_usd_rate")
+                .remove("currency_eur_rate")
+                .remove("currency_gbp_rate")
+                .remove("monthly_spending_cap_brl")
+                .remove("gamification_points")
+                .remove("gamification_level")
+                .putBoolean(KEY_LEGACY_CLEANUP_V1142_DONE, true)
+            hasChanges = true
+        }
+
+        if (!prefs.getBoolean(KEY_LEGACY_CLEANUP_V1144_DONE, false)) {
+            val legacyBpEnabled = prefs.getBoolean(KEY_BP_ENABLED, false)
+            val legacyBpTime = (prefs.getString(KEY_BP_REMINDER_TIME, "") ?: "").trim()
+            if (!legacyBpEnabled) {
+                editor.putBoolean(KEY_BP_REMINDER_ENABLED, false)
+                if (legacyBpTime == "21:30 (Antes de dormir)") {
+                    editor.remove(KEY_BP_REMINDER_TIME)
+                }
+            } else if (!prefs.contains(KEY_BP_REMINDER_ENABLED) && legacyBpTime == "21:30 (Antes de dormir)") {
+                // Remove pre-populated 21:30 default that was never explicitly opted into
+                editor.putBoolean(KEY_BP_REMINDER_ENABLED, false)
+                editor.remove(KEY_BP_REMINDER_TIME)
+            }
+
+            prefs.all.keys.filter { it.startsWith("${KEY_BP_ENABLED}_") }.forEach { scopedEnabledKey ->
+                val uidSuffix = scopedEnabledKey.removePrefix("${KEY_BP_ENABLED}_")
+                if (uidSuffix.isNotBlank()) {
+                    val scopedBpEnabled = prefs.getBoolean(scopedEnabledKey, false)
+                    val scopedReminderTimeKey = "${KEY_BP_REMINDER_TIME}_$uidSuffix"
+                    val scopedReminderEnabledKey = "${KEY_BP_REMINDER_ENABLED}_$uidSuffix"
+                    val scopedTime = (prefs.getString(scopedReminderTimeKey, "") ?: "").trim()
+                    if (!scopedBpEnabled) {
+                        editor.putBoolean(scopedReminderEnabledKey, false)
+                        if (scopedTime == "21:30 (Antes de dormir)") {
+                            editor.remove(scopedReminderTimeKey)
+                        }
+                    } else if (!prefs.contains(scopedReminderEnabledKey) && scopedTime == "21:30 (Antes de dormir)") {
+                        editor.putBoolean(scopedReminderEnabledKey, false)
+                        editor.remove(scopedReminderTimeKey)
+                    }
+                }
+            }
+
+            editor.putBoolean(KEY_LEGACY_CLEANUP_V1144_DONE, true)
+            hasChanges = true
+        }
+
+        if (hasChanges) {
+            editor.apply()
+        }
     }
 
     private fun loadFromPrefs(): AppCustomizationConfig {
@@ -900,14 +955,61 @@ class CustomizationRepository(context: Context) {
 
         val dailyStatesMap = deserializeDailyStates(prefs.getString(KEY_DAILY_STATES_JSON, null))
 
+        val hasScopedHealthKeysForMember = activeMemberUid.isNotBlank() && (
+            prefs.contains("${KEY_PREGNANCY_ENABLED}_$activeMemberUid") ||
+                prefs.contains("${KEY_DIABETES_ENABLED}_$activeMemberUid") ||
+                prefs.contains("${KEY_BP_ENABLED}_$activeMemberUid") ||
+                prefs.contains("${KEY_BP_REMINDER_ENABLED}_$activeMemberUid") ||
+                prefs.contains("${KEY_PAIN_FATIGUE_ENABLED}_$activeMemberUid") ||
+                prefs.contains("${KEY_WATER_GOAL_ENABLED}_$activeMemberUid")
+            )
+
         fun readMemberBool(baseKey: String, defaultVal: Boolean): Boolean {
             if (activeMemberUid.isNotBlank()) {
                 val scopedKey = "${baseKey}_$activeMemberUid"
                 if (prefs.contains(scopedKey)) {
                     return prefs.getBoolean(scopedKey, defaultVal)
                 }
+                if (hasScopedHealthKeysForMember) {
+                    return defaultVal
+                }
             }
             return prefs.getBoolean(baseKey, defaultVal)
+        }
+
+        fun readMemberString(baseKey: String, defaultVal: String): String {
+            if (activeMemberUid.isNotBlank()) {
+                val scopedKey = "${baseKey}_$activeMemberUid"
+                if (prefs.contains(scopedKey)) {
+                    return prefs.getString(scopedKey, defaultVal) ?: defaultVal
+                }
+                if (hasScopedHealthKeysForMember) {
+                    return defaultVal
+                }
+            }
+            return prefs.getString(baseKey, defaultVal) ?: defaultVal
+        }
+
+        val resolvedBpEnabled = readMemberBool(KEY_BP_ENABLED, false)
+        val rawBpReminderTime = readMemberString(KEY_BP_REMINDER_TIME, "").trim()
+        val hasExplicitReminderToggle = if (activeMemberUid.isNotBlank() && prefs.contains("${KEY_BP_REMINDER_ENABLED}_$activeMemberUid")) {
+            true
+        } else if (hasScopedHealthKeysForMember) {
+            false
+        } else {
+            prefs.contains(KEY_BP_REMINDER_ENABLED)
+        }
+        val resolvedBpReminderEnabled = if (!resolvedBpEnabled) {
+            false
+        } else if (hasExplicitReminderToggle) {
+            readMemberBool(KEY_BP_REMINDER_ENABLED, false)
+        } else {
+            rawBpReminderTime.isNotBlank() && rawBpReminderTime != "21:30 (Antes de dormir)"
+        }
+        val resolvedBpReminderTime = if (!resolvedBpEnabled || (!resolvedBpReminderEnabled && rawBpReminderTime == "21:30 (Antes de dormir)")) {
+            ""
+        } else {
+            rawBpReminderTime
         }
 
         return AppCustomizationConfig(
@@ -971,9 +1073,9 @@ class CustomizationRepository(context: Context) {
             babyGender = normalizeBabyGender(prefs.getString(KEY_BABY_GENDER, "SURPRESA") ?: "SURPRESA"),
             diabetesEnabled = readMemberBool(KEY_DIABETES_ENABLED, false),
             diabetesSlots = diabetesSlotsSet,
-            bloodPressureEnabled = readMemberBool(KEY_BP_ENABLED, false),
-            bloodPressureReminderTime = prefs.getString(KEY_BP_REMINDER_TIME, "21:30 (Antes de dormir)")
-                ?: "21:30 (Antes de dormir)",
+            bloodPressureEnabled = resolvedBpEnabled,
+            bloodPressureReminderEnabled = resolvedBpReminderEnabled,
+            bloodPressureReminderTime = resolvedBpReminderTime,
             chronicPainFatigueEnabled = readMemberBool(KEY_PAIN_FATIGUE_ENABLED, false),
             investmentsEnabled = readMemberBool(KEY_INVESTMENTS_ENABLED, false),
             geminiApiKey = sanitizeGeminiApiKey(prefs.getString(KEY_GEMINI_API_KEY, "") ?: ""),
@@ -1114,6 +1216,7 @@ class CustomizationRepository(context: Context) {
             .putBoolean(KEY_DIABETES_ENABLED, updated.diabetesEnabled)
             .putString(KEY_DIABETES_SLOTS, updated.diabetesSlots.joinToString("|"))
             .putBoolean(KEY_BP_ENABLED, updated.bloodPressureEnabled)
+            .putBoolean(KEY_BP_REMINDER_ENABLED, updated.bloodPressureEnabled && updated.bloodPressureReminderEnabled)
             .putString(KEY_BP_REMINDER_TIME, updated.bloodPressureReminderTime)
             .putBoolean(KEY_PAIN_FATIGUE_ENABLED, updated.chronicPainFatigueEnabled)
             .putBoolean(KEY_INVESTMENTS_ENABLED, updated.investmentsEnabled)
@@ -1146,6 +1249,8 @@ class CustomizationRepository(context: Context) {
                 .putBoolean("${KEY_PREGNANCY_ENABLED}_$activeUid", updated.pregnancyEnabled)
                 .putBoolean("${KEY_DIABETES_ENABLED}_$activeUid", updated.diabetesEnabled)
                 .putBoolean("${KEY_BP_ENABLED}_$activeUid", updated.bloodPressureEnabled)
+                .putBoolean("${KEY_BP_REMINDER_ENABLED}_$activeUid", updated.bloodPressureEnabled && updated.bloodPressureReminderEnabled)
+                .putString("${KEY_BP_REMINDER_TIME}_$activeUid", updated.bloodPressureReminderTime)
                 .putBoolean("${KEY_PAIN_FATIGUE_ENABLED}_$activeUid", updated.chronicPainFatigueEnabled)
                 .putBoolean("${KEY_INVESTMENTS_ENABLED}_$activeUid", updated.investmentsEnabled)
                 .putBoolean("${KEY_THREE_SHIFT_QUOTES_ENABLED}_$activeUid", updated.threeShiftQuotesEnabled)
@@ -1309,6 +1414,8 @@ class CustomizationRepository(context: Context) {
             "pregnancyEnabled" to c.pregnancyEnabled,
             "diabetesEnabled" to c.diabetesEnabled,
             "bloodPressureEnabled" to c.bloodPressureEnabled,
+            "bloodPressureReminderEnabled" to (c.bloodPressureEnabled && c.bloodPressureReminderEnabled),
+            "bloodPressureReminderTime" to c.bloodPressureReminderTime,
             "chronicPainFatigueEnabled" to c.chronicPainFatigueEnabled,
             "threeShiftQuotesEnabled" to c.threeShiftQuotesEnabled,
             "healthSettings" to currentMemberHealthSettingsMap(),
@@ -1323,6 +1430,7 @@ class CustomizationRepository(context: Context) {
         val cleanUid = userId.trim()
         if (cleanUid.isBlank() || remoteData == null) return
         val current = _configFlow.value
+        val isSwitchingMember = current.activeMemberUserId.isNotBlank() && current.activeMemberUserId != cleanUid
         val remoteLight = (remoteData["LIGHT"] as? Map<*, *>)?.let { ModeThemeProfile.fromMap("LIGHT", it) }
         val remoteDark = (remoteData["DARK"] as? Map<*, *>)?.let { ModeThemeProfile.fromMap("DARK", it) }
         val remoteAmoled = (remoteData["AMOLED"] as? Map<*, *>)?.let { ModeThemeProfile.fromMap("AMOLED", it) }
@@ -1334,6 +1442,8 @@ class CustomizationRepository(context: Context) {
         val remotePregnancy = remoteData["pregnancyEnabled"] as? Boolean
         val remoteDiabetes = remoteData["diabetesEnabled"] as? Boolean
         val remoteBp = remoteData["bloodPressureEnabled"] as? Boolean
+        val remoteBpReminderEnabled = remoteData["bloodPressureReminderEnabled"] as? Boolean
+        val remoteBpReminderTime = (remoteData["bloodPressureReminderTime"] as? String)?.trim()
         val remotePain = remoteData["chronicPainFatigueEnabled"] as? Boolean
         val remoteQuotes = remoteData["threeShiftQuotesEnabled"] as? Boolean
 
@@ -1341,15 +1451,37 @@ class CustomizationRepository(context: Context) {
         val nextDark = remoteDark ?: current.darkProfile
         val nextAmoled = remoteAmoled ?: current.amoledProfile
         val nextMode = remoteMode ?: current.themeMode
-        val nextOnboarding = if (remoteOnboarding == true) true else current.hasCompletedModularOnboarding
-        val nextWater = remoteWater ?: current.waterGoalEnabled
+        val nextOnboarding = if (remoteOnboarding == true) true else if (isSwitchingMember) false else current.hasCompletedModularOnboarding
+        val nextWater = remoteWater ?: if (isSwitchingMember) false else current.waterGoalEnabled
         val nextEnabledWidgets = current.enabledHubWidgets.toMutableSet().apply {
             if (nextWater) add(HubWidgetIds.WATER_TRACKER) else if (size > 1) remove(HubWidgetIds.WATER_TRACKER)
         }
-        val nextPregnancy = remotePregnancy ?: current.pregnancyEnabled
-        val nextDiabetes = remoteDiabetes ?: current.diabetesEnabled
-        val nextBp = remoteBp ?: current.bloodPressureEnabled
-        val nextPain = remotePain ?: current.chronicPainFatigueEnabled
+        val nextPregnancy = remotePregnancy ?: if (isSwitchingMember) false else current.pregnancyEnabled
+        val nextDiabetes = remoteDiabetes ?: if (isSwitchingMember) false else current.diabetesEnabled
+        val nextBp = remoteBp ?: when {
+            prefs.contains("${KEY_BP_ENABLED}_$cleanUid") -> prefs.getBoolean("${KEY_BP_ENABLED}_$cleanUid", false)
+            isSwitchingMember -> false
+            else -> current.bloodPressureEnabled
+        }
+        val nextBpReminderEnabled = if (!nextBp) {
+            false
+        } else {
+            remoteBpReminderEnabled ?: when {
+                prefs.contains("${KEY_BP_REMINDER_ENABLED}_$cleanUid") -> prefs.getBoolean("${KEY_BP_REMINDER_ENABLED}_$cleanUid", false)
+                isSwitchingMember -> false
+                else -> current.bloodPressureReminderEnabled
+            }
+        }
+        val nextBpReminderTime = when {
+            !remoteBpReminderTime.isNullOrBlank() && (nextBpReminderEnabled || remoteBpReminderTime != "21:30 (Antes de dormir)") ->
+                remoteBpReminderTime
+            prefs.contains("${KEY_BP_REMINDER_TIME}_$cleanUid") ->
+                (prefs.getString("${KEY_BP_REMINDER_TIME}_$cleanUid", "") ?: "").trim()
+            isSwitchingMember -> ""
+            !nextBpReminderEnabled && current.bloodPressureReminderTime == "21:30 (Antes de dormir)" -> ""
+            else -> current.bloodPressureReminderTime
+        }
+        val nextPain = remotePain ?: if (isSwitchingMember) false else current.chronicPainFatigueEnabled
         val nextQuotes = remoteQuotes ?: current.threeShiftQuotesEnabled
 
         if (current.activeMemberUserId == cleanUid &&
@@ -1363,9 +1495,14 @@ class CustomizationRepository(context: Context) {
             current.pregnancyEnabled == nextPregnancy &&
             current.diabetesEnabled == nextDiabetes &&
             current.bloodPressureEnabled == nextBp &&
+            current.bloodPressureReminderEnabled == nextBpReminderEnabled &&
+            current.bloodPressureReminderTime == nextBpReminderTime &&
             current.chronicPainFatigueEnabled == nextPain &&
             current.threeShiftQuotesEnabled == nextQuotes
         ) {
+            if (!nextBp || !nextBpReminderEnabled) {
+                com.example.alarm.AlarmScheduler.cancelBloodPressureDailyReminder(appContext)
+            }
             return
         }
 
@@ -1382,10 +1519,15 @@ class CustomizationRepository(context: Context) {
                 pregnancyEnabled = nextPregnancy,
                 diabetesEnabled = nextDiabetes,
                 bloodPressureEnabled = nextBp,
+                bloodPressureReminderEnabled = nextBpReminderEnabled,
+                bloodPressureReminderTime = nextBpReminderTime,
                 chronicPainFatigueEnabled = nextPain,
                 threeShiftQuotesEnabled = nextQuotes
             )
         )
+        if (!nextBp || !nextBpReminderEnabled) {
+            com.example.alarm.AlarmScheduler.cancelBloodPressureDailyReminder(appContext)
+        }
     }
 
     fun toggleFinancePrivacyHideValues(): Boolean {
@@ -1638,9 +1780,11 @@ class CustomizationRepository(context: Context) {
         val cleanUid = userId.trim()
         if (cleanUid.isBlank()) return
         val current = _configFlow.value
+        val isSwitchingMember = current.activeMemberUserId.isNotBlank() && current.activeMemberUserId != cleanUid
         val hasLocalScopedKeys = prefs.contains("${KEY_PREGNANCY_ENABLED}_$cleanUid") ||
             prefs.contains("${KEY_DIABETES_ENABLED}_$cleanUid") ||
             prefs.contains("${KEY_BP_ENABLED}_$cleanUid") ||
+            prefs.contains("${KEY_BP_REMINDER_ENABLED}_$cleanUid") ||
             prefs.contains("${KEY_PAIN_FATIGUE_ENABLED}_$cleanUid") ||
             prefs.contains("${KEY_WATER_GOAL_ENABLED}_$cleanUid")
 
@@ -1648,57 +1792,82 @@ class CustomizationRepository(context: Context) {
             remoteMemberSettings != null && "waterGoalEnabled" in remoteMemberSettings ->
                 remoteMemberSettings["waterGoalEnabled"] == true
             prefs.contains("${KEY_WATER_GOAL_ENABLED}_$cleanUid") ->
-                prefs.getBoolean("${KEY_WATER_GOAL_ENABLED}_$cleanUid", current.waterGoalEnabled)
+                prefs.getBoolean("${KEY_WATER_GOAL_ENABLED}_$cleanUid", false)
+            isSwitchingMember -> false
             else -> current.waterGoalEnabled
         }
         val nextPregnancy = when {
             remoteMemberSettings != null && "pregnancyEnabled" in remoteMemberSettings ->
                 remoteMemberSettings["pregnancyEnabled"] == true
             hasLocalScopedKeys ->
-                prefs.getBoolean("${KEY_PREGNANCY_ENABLED}_$cleanUid", current.pregnancyEnabled)
+                prefs.getBoolean("${KEY_PREGNANCY_ENABLED}_$cleanUid", false)
+            isSwitchingMember -> false
             else -> current.pregnancyEnabled
         }
         val nextDiabetes = when {
             remoteMemberSettings != null && "diabetesEnabled" in remoteMemberSettings ->
                 remoteMemberSettings["diabetesEnabled"] == true
             hasLocalScopedKeys ->
-                prefs.getBoolean("${KEY_DIABETES_ENABLED}_$cleanUid", current.diabetesEnabled)
+                prefs.getBoolean("${KEY_DIABETES_ENABLED}_$cleanUid", false)
+            isSwitchingMember -> false
             else -> current.diabetesEnabled
         }
         val nextBp = when {
             remoteMemberSettings != null && "bloodPressureEnabled" in remoteMemberSettings ->
                 remoteMemberSettings["bloodPressureEnabled"] == true
             hasLocalScopedKeys ->
-                prefs.getBoolean("${KEY_BP_ENABLED}_$cleanUid", current.bloodPressureEnabled)
+                prefs.getBoolean("${KEY_BP_ENABLED}_$cleanUid", false)
+            isSwitchingMember -> false
             else -> current.bloodPressureEnabled
         }
+        val nextBpTime = when {
+            prefs.contains("${KEY_BP_REMINDER_TIME}_$cleanUid") ->
+                (prefs.getString("${KEY_BP_REMINDER_TIME}_$cleanUid", "") ?: "").trim()
+            isSwitchingMember -> ""
+            else -> current.bloodPressureReminderTime.trim()
+        }.let { rawTime ->
+            if (!nextBp && rawTime == "21:30 (Antes de dormir)") "" else rawTime
+        }
+        val nextBpReminderEnabled = when {
+            !nextBp -> false
+            remoteMemberSettings != null && "bloodPressureReminderEnabled" in remoteMemberSettings ->
+                remoteMemberSettings["bloodPressureReminderEnabled"] == true
+            prefs.contains("${KEY_BP_REMINDER_ENABLED}_$cleanUid") ->
+                prefs.getBoolean("${KEY_BP_REMINDER_ENABLED}_$cleanUid", false)
+            isSwitchingMember -> false
+            else -> current.bloodPressureReminderEnabled
+        }
+        val effectiveNextBpTime = if (!nextBpReminderEnabled && nextBpTime == "21:30 (Antes de dormir)") "" else nextBpTime
         val nextPain = when {
             remoteMemberSettings != null && "chronicPainFatigueEnabled" in remoteMemberSettings ->
                 remoteMemberSettings["chronicPainFatigueEnabled"] == true
             hasLocalScopedKeys ->
-                prefs.getBoolean("${KEY_PAIN_FATIGUE_ENABLED}_$cleanUid", current.chronicPainFatigueEnabled)
+                prefs.getBoolean("${KEY_PAIN_FATIGUE_ENABLED}_$cleanUid", false)
+            isSwitchingMember -> false
             else -> current.chronicPainFatigueEnabled
         }
         val nextInvestments = when {
             remoteMemberSettings != null && "investmentsEnabled" in remoteMemberSettings ->
                 remoteMemberSettings["investmentsEnabled"] == true
             prefs.contains("${KEY_INVESTMENTS_ENABLED}_$cleanUid") ->
-                prefs.getBoolean("${KEY_INVESTMENTS_ENABLED}_$cleanUid", current.investmentsEnabled)
+                prefs.getBoolean("${KEY_INVESTMENTS_ENABLED}_$cleanUid", false)
+            isSwitchingMember -> false
             else -> current.investmentsEnabled
         }
         val nextQuotes = when {
             remoteMemberSettings != null && "threeShiftQuotesEnabled" in remoteMemberSettings ->
                 remoteMemberSettings["threeShiftQuotesEnabled"] == true
             prefs.contains("${KEY_THREE_SHIFT_QUOTES_ENABLED}_$cleanUid") ->
-                prefs.getBoolean("${KEY_THREE_SHIFT_QUOTES_ENABLED}_$cleanUid", current.threeShiftQuotesEnabled)
+                prefs.getBoolean("${KEY_THREE_SHIFT_QUOTES_ENABLED}_$cleanUid", true)
             else -> current.threeShiftQuotesEnabled
         }
         val nextOnboarding = when {
             remoteMemberSettings != null && remoteMemberSettings["onboardingCompleted"] == true -> true
             prefs.contains("${KEY_HAS_COMPLETED_ONBOARDING}_$cleanUid") ->
                 prefs.getBoolean("${KEY_HAS_COMPLETED_ONBOARDING}_$cleanUid", false)
-            prefs.getBoolean(KEY_HAS_COMPLETED_ONBOARDING, false) -> true
+            !isSwitchingMember && prefs.getBoolean(KEY_HAS_COMPLETED_ONBOARDING, false) -> true
             remoteMemberSettings != null && remoteMemberSettings.isNotEmpty() -> true
+            isSwitchingMember -> false
             else -> current.hasCompletedModularOnboarding
         }
 
@@ -1721,6 +1890,8 @@ class CustomizationRepository(context: Context) {
             current.pregnancyEnabled == nextPregnancy &&
             current.diabetesEnabled == nextDiabetes &&
             current.bloodPressureEnabled == nextBp &&
+            current.bloodPressureReminderEnabled == nextBpReminderEnabled &&
+            current.bloodPressureReminderTime == effectiveNextBpTime &&
             current.chronicPainFatigueEnabled == nextPain &&
             current.investmentsEnabled == nextInvestments &&
             current.threeShiftQuotesEnabled == nextQuotes &&
@@ -1730,6 +1901,9 @@ class CustomizationRepository(context: Context) {
             current.amoledProfile == memberAmoled &&
             current.themeMode == memberThemeMode
         ) {
+            if (!nextBp || !nextBpReminderEnabled) {
+                com.example.alarm.AlarmScheduler.cancelBloodPressureDailyReminder(appContext)
+            }
             return
         }
 
@@ -1741,6 +1915,8 @@ class CustomizationRepository(context: Context) {
                 pregnancyEnabled = nextPregnancy,
                 diabetesEnabled = nextDiabetes,
                 bloodPressureEnabled = nextBp,
+                bloodPressureReminderEnabled = nextBpReminderEnabled,
+                bloodPressureReminderTime = effectiveNextBpTime,
                 chronicPainFatigueEnabled = nextPain,
                 investmentsEnabled = nextInvestments,
                 threeShiftQuotesEnabled = nextQuotes,
@@ -1751,6 +1927,9 @@ class CustomizationRepository(context: Context) {
                 amoledProfile = memberAmoled
             )
         )
+        if (!nextBp || !nextBpReminderEnabled) {
+            com.example.alarm.AlarmScheduler.cancelBloodPressureDailyReminder(appContext)
+        }
     }
 
     fun currentMemberHealthSettingsMap(): Map<String, Boolean> {
@@ -1760,6 +1939,7 @@ class CustomizationRepository(context: Context) {
             "pregnancyEnabled" to c.pregnancyEnabled,
             "diabetesEnabled" to c.diabetesEnabled,
             "bloodPressureEnabled" to c.bloodPressureEnabled,
+            "bloodPressureReminderEnabled" to (c.bloodPressureEnabled && c.bloodPressureReminderEnabled),
             "chronicPainFatigueEnabled" to c.chronicPainFatigueEnabled,
             "investmentsEnabled" to c.investmentsEnabled,
             "threeShiftQuotesEnabled" to c.threeShiftQuotesEnabled,
@@ -1802,15 +1982,31 @@ class CustomizationRepository(context: Context) {
 
     fun updateBloodPressureModule(
         enabled: Boolean,
+        reminderEnabled: Boolean = if (enabled) _configFlow.value.bloodPressureReminderEnabled else false,
         reminderTime: String = _configFlow.value.bloodPressureReminderTime
     ) {
         val current = _configFlow.value
+        val effectiveReminderEnabled = enabled && reminderEnabled
+        val cleanReminderTime = reminderTime.trim().let { raw ->
+            if (!enabled && raw == "21:30 (Antes de dormir)") "" else raw
+        }
         saveAndEmit(
             current.copy(
                 bloodPressureEnabled = enabled,
-                bloodPressureReminderTime = reminderTime
+                bloodPressureReminderEnabled = effectiveReminderEnabled,
+                bloodPressureReminderTime = cleanReminderTime
             )
         )
+        if (!enabled || !effectiveReminderEnabled) {
+            com.example.alarm.AlarmScheduler.cancelBloodPressureDailyReminder(appContext)
+        } else {
+            com.example.alarm.AlarmScheduler.scheduleBloodPressureDailyReminder(
+                context = appContext,
+                enabled = true,
+                reminderEnabled = true,
+                reminderTimeRaw = cleanReminderTime
+            )
+        }
     }
 
     fun updateChronicPainFatigueModule(enabled: Boolean) {
@@ -2297,6 +2493,7 @@ class CustomizationRepository(context: Context) {
         private const val KEY_DIABETES_ENABLED = "diabetes_enabled"
         private const val KEY_DIABETES_SLOTS = "diabetes_slots"
         private const val KEY_BP_ENABLED = "bp_enabled"
+        private const val KEY_BP_REMINDER_ENABLED = "bp_reminder_enabled"
         private const val KEY_BP_REMINDER_TIME = "bp_reminder_time"
         private const val KEY_PAIN_FATIGUE_ENABLED = "pain_fatigue_enabled"
         private const val KEY_HOURLY_MOOD_ENABLED = "hourly_mood_enabled"
@@ -2330,6 +2527,7 @@ class CustomizationRepository(context: Context) {
         private const val KEY_WATER_GOAL_ENABLED = "water_goal_enabled"
         private const val KEY_INVESTMENTS_ENABLED = "investments_enabled"
         private const val KEY_LEGACY_CLEANUP_V1142_DONE = "legacy_cleanup_v1142_done"
+        private const val KEY_LEGACY_CLEANUP_V1144_DONE = "legacy_cleanup_v1144_bp_alarm_done"
 
         fun normalizeBabyGender(raw: String): String {
             return when (raw.trim().uppercase()) {

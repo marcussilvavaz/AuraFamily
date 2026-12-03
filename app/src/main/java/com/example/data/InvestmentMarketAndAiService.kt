@@ -241,12 +241,14 @@ object InvestmentMarketAndAiService {
 
     /**
      * Busca sob demanda avisos recentes/anunciados de proventos (dividendos, JCP, rendimentos FII)
-     * usando a chave Gemini do Perfil + Google Search Grounding via GeminiResilientClient.
+     * usando a chave Gemini do Perfil + Google Search Grounding via GeminiResilientClient,
+     * com fallback limpo para consulta sem busca web caso o plano não suporte `google_search`.
      * Nunca é executada em background.
      */
     suspend fun discoverAnnouncedDividendsOnDemand(
         context: Context,
-        assets: List<InvestmentAsset>
+        assets: List<InvestmentAsset>,
+        useGoogleSearchGrounding: Boolean = true
     ): DividendDiscoveryOutcome = withContext(Dispatchers.IO) {
         val targetAssets = assets.filter {
             it.quantity > 0.0 &&
@@ -266,81 +268,158 @@ object InvestmentMarketAndAiService {
             )
         }
 
+        discoverAnnouncedDividendsWithClient(
+            apiKey = apiKey,
+            targetAssets = targetAssets,
+            useGoogleSearchGrounding = useGoogleSearchGrounding,
+            allowFallbackWithoutGrounding = true,
+            generateFn = { key, body ->
+                GeminiResilientClient.generateContent(apiKey = key, requestJsonBody = body)
+            }
+        )
+    }
+
+    internal suspend fun discoverAnnouncedDividendsWithClient(
+        apiKey: String,
+        targetAssets: List<InvestmentAsset>,
+        useGoogleSearchGrounding: Boolean,
+        allowFallbackWithoutGrounding: Boolean = true,
+        autoFallbackFromGrounding: Boolean = false,
+        generateFn: suspend (apiKey: String, requestJsonBody: String) -> GeminiResilientClient.GeminiHttpResult
+    ): DividendDiscoveryOutcome = withContext(Dispatchers.IO) {
         val todayBr = DateCalendarUtils.formatEpochDayPt(DateCalendarUtils.todayEpochDay())
         val portfolioLines = targetAssets.take(15).joinToString("\n") { asset ->
             "- ${asset.ticker.uppercase(Locale.ROOT)} (${asset.name.ifBlank { asset.ticker }}, classe ${asset.assetClass}, qtd=${asset.quantity})"
         }
 
-        val prompt = """
-            Você é um analista de mercado financeiro brasileiro (B3).
-            Data de referência hoje: $todayBr.
-            Pesquise no Google Search avisos de proventos (Dividendos, JCP ou Rendimentos de FIIs) anunciados recentemente, com Data-Com próxima ou com pagamento previsto a partir de hoje para os ativos abaixo da carteira:
+        val prompt = if (useGoogleSearchGrounding) {
+            """
+                Você é um analista de mercado financeiro brasileiro (B3).
+                Data de referência hoje: $todayBr.
+                Pesquise no Google Search avisos de proventos (Dividendos, JCP ou Rendimentos de FIIs) anunciados recentemente, com Data-Com próxima ou com pagamento previsto a partir de hoje para os ativos abaixo da carteira:
 
-            ATIVOS DA CARTEIRA:
-            $portfolioLines
+                ATIVOS DA CARTEIRA:
+                $portfolioLines
 
-            IMPORTANTE SOBRE O FORMATO:
-            Responda APENAS com um objeto JSON válido (sem markdown fora do JSON), nesta estrutura exata:
-            {
-              "dividends": [
+                IMPORTANTE SOBRE O FORMATO:
+                Responda APENAS com um objeto JSON válido (sem markdown fora do JSON), nesta estrutura exata:
                 {
-                  "ticker": "TICKER",
-                  "assetName": "Nome do ativo",
-                  "dividendType": "Dividendo | JCP | Rendimento FII",
-                  "amountPerUnitBrl": 0.10,
-                  "exDateBr": "DD/MM/AAAA",
-                  "paymentDateBr": "DD/MM/AAAA",
-                  "notes": "Breve observação do fato relevante/aviso"
+                  "dividends": [
+                    {
+                      "ticker": "TICKER",
+                      "assetName": "Nome do ativo",
+                      "dividendType": "Dividendo | JCP | Rendimento FII",
+                      "amountPerUnitBrl": 0.10,
+                      "exDateBr": "DD/MM/AAAA",
+                      "paymentDateBr": "DD/MM/AAAA",
+                      "notes": "Breve observação do fato relevante/aviso"
+                    }
+                  ]
                 }
-              ]
-            }
-            Regras:
-            1) Inclua somente proventos reais encontrados na pesquisa web com data de pagamento futura ou deste mês/mês seguinte. Se não houver nenhum anúncio recente confirmado para um ativo, não invente valores.
-            2) "amountPerUnitBrl" deve ser o valor unitário bruto em reais (número positivo).
-            3) Caso não encontre proventos em aberto no momento, retorne {"dividends": []}.
-        """.trimIndent()
+                Regras:
+                1) Inclua somente proventos reais encontrados na pesquisa web com data de pagamento futura ou deste mês/mês seguinte. Se não houver nenhum anúncio recente confirmado para um ativo, não invente valores.
+                2) "amountPerUnitBrl" deve ser o valor unitário bruto em reais (número positivo).
+                3) Caso não encontre proventos em aberto no momento, retorne {"dividends": []}.
+            """.trimIndent()
+        } else {
+            """
+                Você é um analista de mercado financeiro brasileiro (B3) operando no modo sem busca web ao vivo.
+                Data de referência hoje: $todayBr.
+                Com base no histórico recorrente típico e na periodicidade mensal/trimestral conhecida dos ativos abaixo, sugira APENAS prováveis proventos regulares previstos caso aplicável (ex.: FIIs pagadores mensais conhecidos), ou retorne lista vazia se não houver previsibilidade segura:
+
+                ATIVOS DA CARTEIRA:
+                $portfolioLines
+
+                Responda APENAS com JSON válido nesta estrutura exata:
+                {
+                  "dividends": [
+                    {
+                      "ticker": "TICKER",
+                      "assetName": "Nome do ativo",
+                      "dividendType": "Dividendo | JCP | Rendimento FII",
+                      "amountPerUnitBrl": 0.10,
+                      "exDateBr": "DD/MM/AAAA",
+                      "paymentDateBr": "DD/MM/AAAA",
+                      "notes": "Estimativa de histórico sem busca web ao vivo — confirme no RI/B3"
+                    }
+                  ]
+                }
+            """.trimIndent()
+        }
 
         try {
             val partsArray = JSONArray().put(JSONObject().put("text", prompt))
             val contentsArray = JSONArray().put(JSONObject().put("parts", partsArray))
             val generationConfig = JSONObject()
-                .put("temperature", 0.1)
-                .put("maxOutputTokens", 8192)
+                .put("temperature", if (useGoogleSearchGrounding) 0.1 else 0.2)
+                .put("maxOutputTokens", GeminiResilientClient.MIN_OUTPUT_TOKENS)
             // REGRA CRITICA: Nunca combinar responseMimeType = "application/json" com tools: [{"google_search": {}}]
-            val toolsArray = JSONArray().put(JSONObject().put("google_search", JSONObject()))
+            if (!useGoogleSearchGrounding) {
+                generationConfig.put("responseMimeType", "application/json")
+            }
             val bodyJson = JSONObject()
                 .put("contents", contentsArray)
                 .put("generationConfig", generationConfig)
-                .put("tools", toolsArray)
+            if (useGoogleSearchGrounding) {
+                val toolsArray = JSONArray().put(JSONObject().put("google_search", JSONObject()))
+                bodyJson.put("tools", toolsArray)
+            }
 
-            val httpResult = GeminiResilientClient.generateContent(
-                apiKey = apiKey,
-                requestJsonBody = bodyJson.toString()
-            )
+            val httpResult = generateFn(apiKey, bodyJson.toString())
             if (!httpResult.isSuccess) {
+                if (GeminiResilientClient.isDefinitiveInvalidKeyError(
+                        httpResult.statusCode,
+                        httpResult.errorBody,
+                        httpResult.rawErrorMessage
+                    )
+                ) {
+                    return@withContext DividendDiscoveryOutcome.Error(httpResult.userFriendlyErrorMessage)
+                }
+
                 val lowerErr = (httpResult.errorBody + " " + httpResult.rawErrorMessage).lowercase(Locale.ROOT)
-                val isGroundingIssue = httpResult.statusCode in setOf(400, 403, 429) ||
-                    lowerErr.contains("grounding") ||
-                    lowerErr.contains("google_search") ||
-                    lowerErr.contains("search") ||
-                    lowerErr.contains("billing") ||
-                    lowerErr.contains("quota") ||
-                    lowerErr.contains("permission") ||
-                    lowerErr.contains("tool")
+                val isGroundingIssue = useGoogleSearchGrounding &&
+                    httpResult.statusCode in setOf(400, 403, 429) && (
+                        lowerErr.contains("grounding") ||
+                            lowerErr.contains("google_search") ||
+                            lowerErr.contains("tool") ||
+                            lowerErr.contains("billing") ||
+                            lowerErr.contains("search") ||
+                            lowerErr.contains("quota") ||
+                            lowerErr.contains("permission")
+                        )
+
+                if (isGroundingIssue && allowFallbackWithoutGrounding) {
+                    return@withContext discoverAnnouncedDividendsWithClient(
+                        apiKey = apiKey,
+                        targetAssets = targetAssets,
+                        useGoogleSearchGrounding = false,
+                        allowFallbackWithoutGrounding = false,
+                        autoFallbackFromGrounding = true,
+                        generateFn = generateFn
+                    )
+                }
+
                 return@withContext if (isGroundingIssue) {
                     DividendDiscoveryOutcome.GroundingUnavailable(
                         "Sua chave está no plano gratuito (Free Tier) ou sem busca Web ativa no Google AI Studio. Você pode lançar os avisos manualmente sem custo na agenda de proventos."
                     )
                 } else {
-                    DividendDiscoveryOutcome.Error(httpResult.userFriendlyErrorMessage)
+                    DividendDiscoveryOutcome.Error(
+                        httpResult.userFriendlyErrorMessage.ifBlank { GeminiResilientClient.FRIENDLY_HIGH_DEMAND_MESSAGE_PT }
+                    )
                 }
             }
 
             val suggestions = parseDiscoveredDividends(httpResult.responseBody, targetAssets)
-            val note = if (suggestions.isEmpty()) {
-                "Busca concluída: nenhum novo aviso de provento em aberto encontrado hoje para seus ativos."
-            } else {
-                "${suggestions.size} aviso(s) encontrado(s). Confira os valores e toque em Confirmar para adicionar à sua Agenda."
+            val note = when {
+                suggestions.isEmpty() && autoFallbackFromGrounding ->
+                    "Busca web indisponível no plano atual • Nenhum provento automático sugerido sem consulta ao vivo; lance manualmente se preferir."
+                suggestions.isEmpty() ->
+                    "Busca concluída: nenhum novo aviso de provento em aberto encontrado hoje para seus ativos."
+                autoFallbackFromGrounding ->
+                    "Busca web indisponível no plano atual • ${suggestions.size} sugestão(ões) por histórico sem web ao vivo. Confirme os valores antes de salvar."
+                else ->
+                    "${suggestions.size} aviso(s) encontrado(s). Confira os valores e toque em Confirmar para adicionar à sua Agenda."
             }
             DividendDiscoveryOutcome.Success(suggestions = suggestions, summaryNote = note)
         } catch (e: CancellationException) {

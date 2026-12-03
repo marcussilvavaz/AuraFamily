@@ -64,9 +64,9 @@ data class AppReleaseMetadata(
         const val GITHUB_DEFAULT_APK_DOWNLOAD_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/latest/download/$OMNI_APK_ASSET_NAME"
 
         const val RELEASE_NOTES_SIMPLE =
-            "• Contas Individuais 100% Isoladas (v1.14.2): Despesas, receitas, transferências e faturas de contas Individuais herdam automaticamente o escopo Individual, com migração automática de lançamentos antigos e recálculo isolado em Finanças, Hub e Widgets.\n" +
-            "• Precisão Financeira: Correção no cálculo de faturas do mês selecionado em Contas/Hub/Widgets, filtros de projeção de 6 meses e exportação mensal respeitando o escopo ativo.\n" +
-            "• Faxina de Sistema: Remoção definitiva de resquícios de câmbio, sequências antigas e chaves locais obsoletas mantendo 100% de compatibilidade com a nuvem e backups."
+            "• Pressão Arterial sob Controle (v1.14.4): Removido o lembrete automático padrão de 21:30 (Antes de dormir) que podia disparar mesmo sem ativação do usuário.\n" +
+            "• Opt-in Explícito & Bloqueio Estrito no Alarme: Novo seletor dedicado de Lembrete Diário em Saúde e no Perfil; alarmes de pressão só são agendados ou disparados quando Pressão Arterial e Lembrete Diário estiverem explicitamente ligados para o membro ativo.\n" +
+            "• Limpeza Automática de Pendências: Alarmes residuais antigos e preferências legadas de pressão desativada são cancelados automaticamente ao abrir o app ou alternar perfis."
 
         const val DEFAULT_RELEASE_NOTES = RELEASE_NOTES_SIMPLE
     }

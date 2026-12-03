@@ -60,6 +60,20 @@ class TaskAndBillAlarmReceiver : BroadcastReceiver() {
             val vibrateEnabled = intent.getBooleanExtra(EXTRA_VIBRATE, true)
             val isBillReminder = intent.getBooleanExtra(EXTRA_IS_BILL, false)
             val openGlucoseSlot = intent.getStringExtra(EXTRA_OPEN_GLUCOSE_SLOT).orEmpty()
+            val isBloodPressureAlarm = notificationId == BLOOD_PRESSURE_NOTIFICATION_ID ||
+                intent.getBooleanExtra(EXTRA_IS_BLOOD_PRESSURE_ALARM, false)
+
+            if (isBloodPressureAlarm) {
+                val cfg = CustomizationRepository(context).configFlow.value
+                if (!cfg.bloodPressureEnabled ||
+                    !cfg.bloodPressureReminderEnabled ||
+                    AlarmScheduler.parseBloodPressureHourMinuteOrNull(cfg.bloodPressureReminderTime) == null
+                ) {
+                    TaskTonePreviewPlayer.stopAllAudio(context, dismissRingingNotification = true)
+                    AlarmScheduler.cancelBloodPressureDailyReminder(context)
+                    return
+                }
+            }
 
             TaskTonePreviewPlayer.stopAllAudio(context, dismissRingingNotification = true)
             runCatching {
@@ -85,9 +99,23 @@ class TaskAndBillAlarmReceiver : BroadcastReceiver() {
         val openGlucoseSlot = intent.getStringExtra(EXTRA_OPEN_GLUCOSE_SLOT).orEmpty()
         val isInsulinAlarm = intent.getBooleanExtra(EXTRA_IS_INSULIN_ALARM, false)
         val insulinConfigId = intent.getStringExtra(EXTRA_INSULIN_CONFIG_ID).orEmpty()
+        val isBloodPressureAlarm = notificationId == BLOOD_PRESSURE_NOTIFICATION_ID ||
+            intent.getBooleanExtra(EXTRA_IS_BLOOD_PRESSURE_ALARM, false)
 
         val customRepo = CustomizationRepository(context)
         val config = customRepo.configFlow.value
+
+        if (isBloodPressureAlarm && (
+                !config.bloodPressureEnabled ||
+                    !config.bloodPressureReminderEnabled ||
+                    AlarmScheduler.parseBloodPressureHourMinuteOrNull(config.bloodPressureReminderTime) == null
+                )
+        ) {
+            TaskTonePreviewPlayer.stopAllAudio(context, dismissRingingNotification = true)
+            AlarmScheduler.cancelBloodPressureDailyReminder(context)
+            return
+        }
+
         val soundUriStr = intent.getStringExtra(EXTRA_SOUND_URI)
             ?: if (isBillReminder) config.billReminderSoundUri else config.taskAlarmSoundUri
         val vibrateEnabled = intent.getBooleanExtra(
@@ -130,12 +158,13 @@ class TaskAndBillAlarmReceiver : BroadcastReceiver() {
                     minute = config.morningSummaryMinute
                 )
             }
-        } else if (notificationId == 7788 && config.bloodPressureEnabled) {
+        } else if (isBloodPressureAlarm && config.bloodPressureEnabled && config.bloodPressureReminderEnabled) {
             runCatching {
                 AlarmScheduler.scheduleBloodPressureDailyReminder(
                     context = context,
                     enabled = true,
-                    reminderTimeRaw = config.bloodPressureReminderTime
+                    reminderTimeRaw = config.bloodPressureReminderTime,
+                    reminderEnabled = true
                 )
             }
         } else if (isInsulinAlarm && insulinConfigId.isNotBlank()) {
@@ -150,6 +179,7 @@ class TaskAndBillAlarmReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        const val BLOOD_PRESSURE_NOTIFICATION_ID = 7788
         const val ACTION_STOP_ALARM = "com.auramanager.app.ACTION_STOP_ALARM"
         const val ACTION_SNOOZE_ALARM = "com.auramanager.app.ACTION_SNOOZE_ALARM"
         const val EXTRA_TITLE = "extra_alarm_title"
@@ -161,6 +191,7 @@ class TaskAndBillAlarmReceiver : BroadcastReceiver() {
         const val EXTRA_OPEN_GLUCOSE_SLOT = "extra_open_glucose_slot"
         const val EXTRA_IS_INSULIN_ALARM = "extra_is_insulin_alarm"
         const val EXTRA_INSULIN_CONFIG_ID = "extra_insulin_config_id"
+        const val EXTRA_IS_BLOOD_PRESSURE_ALARM = "extra_is_blood_pressure_alarm"
         const val CHANNEL_ID = "aura_financas_alarms_channel"
     }
 }
@@ -801,24 +832,31 @@ object AlarmScheduler {
         alarmManager.cancel(pendingIntent)
     }
 
+    fun parseBloodPressureHourMinuteOrNull(reminderTimeRaw: String): Pair<Int, Int>? {
+        val match = Regex("""(\d{1,2}):(\d{2})""").find(reminderTimeRaw.trim()) ?: return null
+        val hour = match.groupValues.getOrNull(1)?.toIntOrNull() ?: return null
+        val minute = match.groupValues.getOrNull(2)?.toIntOrNull() ?: return null
+        if (hour !in 0..23 || minute !in 0..59) return null
+        return hour to minute
+    }
+
     fun scheduleBloodPressureDailyReminder(
         context: Context,
         enabled: Boolean,
-        reminderTimeRaw: String
+        reminderTimeRaw: String,
+        reminderEnabled: Boolean = true
     ): Boolean {
-        if (!enabled) {
+        val parsedTime = parseBloodPressureHourMinuteOrNull(reminderTimeRaw)
+        if (!enabled || !reminderEnabled || parsedTime == null) {
             cancelBloodPressureDailyReminder(context)
             return false
         }
         ensureNotificationChannel(context)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
         val config = CustomizationRepository(context).configFlow.value
-        val notificationId = 7788
-
-        val timeRegex = Regex("""(\d{1,2}):(\d{2})""")
-        val match = timeRegex.find(reminderTimeRaw)
-        val hour = match?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 23) ?: 21
-        val minute = match?.groupValues?.getOrNull(2)?.toIntOrNull()?.coerceIn(0, 59) ?: 30
+        val notificationId = TaskAndBillAlarmReceiver.BLOOD_PRESSURE_NOTIFICATION_ID
+        val (hour, minute) = parsedTime
+        val cleanTimeLabel = reminderTimeRaw.trim()
 
         val todayEpoch = DateCalendarUtils.todayEpochDay()
         var triggerAtMillis = DateCalendarUtils.epochMillisForAlarm(todayEpoch, hour, minute)
@@ -830,12 +868,13 @@ object AlarmScheduler {
             putExtra(TaskAndBillAlarmReceiver.EXTRA_TITLE, "❤️ Omni • Hora de Aferir sua Pressão Arterial")
             putExtra(
                 TaskAndBillAlarmReceiver.EXTRA_MESSAGE,
-                "Lembrete diário ($reminderTimeRaw). Registre sua medição sistólica/diastólica na aba Saúde."
+                "Lembrete diário ($cleanTimeLabel). Registre sua medição sistólica/diastólica na aba Saúde."
             )
             putExtra(TaskAndBillAlarmReceiver.EXTRA_NOTIFICATION_ID, notificationId)
             putExtra(TaskAndBillAlarmReceiver.EXTRA_SOUND_URI, config.taskAlarmSoundUri)
             putExtra(TaskAndBillAlarmReceiver.EXTRA_VIBRATE, config.taskVibrateEnabled)
             putExtra(TaskAndBillAlarmReceiver.EXTRA_IS_BILL, false)
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_IS_BLOOD_PRESSURE_ALARM, true)
         }
         val pendingIntent = PendingIntent.getBroadcast(
             context,
@@ -852,8 +891,11 @@ object AlarmScheduler {
     }
 
     fun cancelBloodPressureDailyReminder(context: Context) {
+        val notificationId = TaskAndBillAlarmReceiver.BLOOD_PRESSURE_NOTIFICATION_ID
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(notificationId)
+        }
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        val notificationId = 7788
         val intent = Intent(context, TaskAndBillAlarmReceiver::class.java)
         val pendingIntent = PendingIntent.getBroadcast(
             context,
@@ -862,6 +904,15 @@ object AlarmScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         alarmManager.cancel(pendingIntent)
+        PendingIntent.getBroadcast(
+            context,
+            notificationId,
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )?.let { existing ->
+            alarmManager.cancel(existing)
+            runCatching { existing.cancel() }
+        }
     }
 
     fun rescheduleAllActiveAlarms(context: Context) {
@@ -949,7 +1000,8 @@ object AlarmScheduler {
         scheduleBloodPressureDailyReminder(
             context = appContext,
             enabled = config.bloodPressureEnabled,
-            reminderTimeRaw = config.bloodPressureReminderTime
+            reminderTimeRaw = config.bloodPressureReminderTime,
+            reminderEnabled = config.bloodPressureReminderEnabled
         )
 
         val healthState = healthRepo.stateFlow.value

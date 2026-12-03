@@ -1884,15 +1884,16 @@ fun ModularProfileEditorContent(
                     }
                 }
 
-                // 1.3 Pressão Arterial (pedir horário do lembrete, ex: antes de dormir)
+                // 1.3 Pressão Arterial (lembrete diário estritamente opcional)
                 HealthModuleSwitchCard(
                     title = "Pressão Arterial",
-                    subtitle = "Visibilidade independente por membro • Lembrete diário para aferição",
+                    subtitle = "Visibilidade independente por membro • Lembrete diário opcional",
                     icon = Icons.Default.MonitorHeart,
                     checked = config.bloodPressureEnabled,
                     onCheckedChange = { enabled ->
                         customizationRepo.updateBloodPressureModule(
                             enabled = enabled,
+                            reminderEnabled = if (enabled) config.bloodPressureReminderEnabled else false,
                             reminderTime = bpReminderInput
                         )
                         onSyncMemberHealthSettingsToCloud(customizationRepo.currentMemberHealthSettingsMap())
@@ -1900,43 +1901,88 @@ fun ModularProfileEditorContent(
                     switchTestTag = "switch_blood_pressure_module"
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = bpReminderInput,
-                            onValueChange = {
-                                bpReminderInput = it
-                                customizationRepo.updateBloodPressureModule(
-                                    enabled = true,
-                                    reminderTime = it
-                                )
-                            },
-                            label = { Text("Horário do Lembrete (ex: 21:30 - Antes de dormir)") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("bp_reminder_time_input")
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                .padding(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            listOf(
-                                "08:00 (Ao acordar)",
-                                "14:00 (Tarde)",
-                                "21:30 (Antes de dormir)"
-                            ).forEach { presetBp ->
-                                FilterChip(
-                                    selected = bpReminderInput == presetBp,
-                                    onClick = {
-                                        bpReminderInput = presetBp
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Lembrete diário para aferição",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (config.bloodPressureReminderEnabled && bpReminderInput.isNotBlank()) {
+                                        "Alarme ativo às $bpReminderInput"
+                                    } else if (config.bloodPressureReminderEnabled) {
+                                        "Escolha ou digite um horário (HH:mm) abaixo"
+                                    } else {
+                                        "Desativado — nenhum alarme de pressão será disparado"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = config.bloodPressureReminderEnabled,
+                                onCheckedChange = { reminderOn ->
+                                    customizationRepo.updateBloodPressureModule(
+                                        enabled = config.bloodPressureEnabled,
+                                        reminderEnabled = reminderOn,
+                                        reminderTime = bpReminderInput
+                                    )
+                                    onSyncMemberHealthSettingsToCloud(customizationRepo.currentMemberHealthSettingsMap())
+                                },
+                                modifier = Modifier.testTag("switch_bp_daily_reminder")
+                            )
+                        }
+
+                        AnimatedVisibility(visible = config.bloodPressureReminderEnabled) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = bpReminderInput,
+                                    onValueChange = {
+                                        bpReminderInput = it
                                         customizationRepo.updateBloodPressureModule(
-                                            enabled = true,
-                                            reminderTime = presetBp
+                                            enabled = config.bloodPressureEnabled,
+                                            reminderEnabled = config.bloodPressureReminderEnabled,
+                                            reminderTime = it
                                         )
                                     },
-                                    label = { Text(presetBp) },
-                                    shape = RoundedCornerShape(50)
+                                    label = { Text("Horário do Lembrete (ex: 21:30)") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("bp_reminder_time_input")
                                 )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(
+                                        "08:00 (Ao acordar)",
+                                        "14:00 (Tarde)",
+                                        "21:30 (Antes de dormir)"
+                                    ).forEach { presetBp ->
+                                        FilterChip(
+                                            selected = bpReminderInput == presetBp,
+                                            onClick = {
+                                                bpReminderInput = presetBp
+                                                customizationRepo.updateBloodPressureModule(
+                                                    enabled = config.bloodPressureEnabled,
+                                                    reminderEnabled = config.bloodPressureReminderEnabled,
+                                                    reminderTime = presetBp
+                                                )
+                                            },
+                                            label = { Text(presetBp) },
+                                            shape = RoundedCornerShape(50)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
