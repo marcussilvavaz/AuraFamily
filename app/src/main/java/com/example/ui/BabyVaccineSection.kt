@@ -529,8 +529,7 @@ private fun BabyVaccineItemCard(
     }
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = statusColor.copy(alpha = 0.06f),
-        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.28f)),
+        color = statusColor.copy(alpha = 0.08f),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("baby_vaccine_item_${vaccine.id}")
@@ -796,8 +795,16 @@ private fun AddExtraBabyVaccineDialog(
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
-                    label = { Text("Observação do pediatra") },
+                    label = { Text("Clínica / Posto de Saúde / Observação do pediatra") },
                     modifier = Modifier.fillMaxWidth()
+                )
+                com.example.data.MapsPlaceSearchHelper(
+                    query = notes,
+                    defaultFallbackQuery = "Clínica de Vacinação Infantil",
+                    onSelectSuggestion = { formattedLocation, _ ->
+                        notes = formattedLocation
+                    },
+                    buttonTestTag = "extra_vaccine_search_maps_btn"
                 )
             }
         },
@@ -929,6 +936,23 @@ private fun ScheduleVaccineAgendaDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                var clinicSearchQuery by remember { mutableStateOf(vaccine.notes) }
+                OutlinedTextField(
+                    value = clinicSearchQuery,
+                    onValueChange = { clinicSearchQuery = it },
+                    label = { Text("📍 Posto de Saúde / Clínica (opcional)") },
+                    placeholder = { Text("Ex.: Posto de Saúde, Clínica de Vacinas...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                com.example.data.MapsPlaceSearchHelper(
+                    query = clinicSearchQuery,
+                    defaultFallbackQuery = "Posto de Vacinação ${vaccine.name}",
+                    onSelectSuggestion = { formattedLocation, _ ->
+                        clinicSearchQuery = formattedLocation
+                    },
+                    buttonTestTag = "schedule_vaccine_search_maps_btn"
+                )
             }
         },
         confirmButton = {

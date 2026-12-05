@@ -80,8 +80,10 @@ fun SavingsReportsScreen(
         reminderDaysBefore: Int,
         autoPostEnabled: Boolean,
         privacyScope: String,
-        syncDueDayToCalendar: Boolean
-    ) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+        syncDueDayToCalendar: Boolean,
+        digitableLine: String,
+        pixCode: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
     onUpdateSubscription: (
         existing: SubscriptionBill,
         title: String,
@@ -93,8 +95,10 @@ fun SavingsReportsScreen(
         reminderDaysBefore: Int,
         autoPostEnabled: Boolean,
         privacyScope: String,
-        syncDueDayToCalendar: Boolean
-    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _ -> },
+        syncDueDayToCalendar: Boolean,
+        digitableLine: String,
+        pixCode: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
     onPostSubscriptionNow: (SubscriptionBill) -> Unit = {},
     onAutoPostAllSubscriptions: () -> Unit = {},
     onDeleteSubscription: (String) -> Unit = {},
@@ -203,6 +207,7 @@ fun SavingsReportsScreen(
     val savingsSpent = remember(monthExpenses) { monthExpenses.filter { it.budgetBucket == "SAVINGS" }.sumOf { it.amountBrl } }
 
     var showMonthlyExportDialog by remember { mutableStateOf(false) }
+    var showMonthlyAiAnalysisDialog by remember { mutableStateOf(false) }
     val isSoloHousehold = remember(household.members, household.memberUids) {
         household.members.size <= 1 && household.memberUids.size <= 1
     }
@@ -224,6 +229,31 @@ fun SavingsReportsScreen(
         )
     }
 
+    if (showMonthlyAiAnalysisDialog) {
+        val activeScopeLabel = when (scopeFilter) {
+            PrivacyScope.FAMILY -> "Familiar"
+            PrivacyScope.PERSONAL -> "Individual"
+            else -> "Tudo"
+        }
+        val scopedAccounts = remember(household.bankAccounts, scopedAllTransactions, selectedYearMonth, scopeFilter, currentUserId) {
+            val accs = FinanceScopeResolver.filterVisibleAccounts(
+                accounts = household.bankAccounts,
+                currentUserId = currentUserId,
+                scopeFilter = scopeFilter
+            )
+            BankAccountCatalog.calculateCurrentBalances(accs, scopedAllTransactions, selectedYearMonth)
+        }
+        MonthlyFinanceAiAnalysisDialog(
+            yearMonth = selectedYearMonth,
+            scopeLabel = activeScopeLabel,
+            transactions = scopedAllTransactions,
+            subscriptions = filteredSubscriptions,
+            bankAccounts = scopedAccounts,
+            loans = filteredLoans,
+            onDismiss = { showMonthlyAiAnalysisDialog = false }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -240,7 +270,8 @@ fun SavingsReportsScreen(
                 onSelectScope = { scopeFilter = it },
                 isSoloHousehold = isSoloHousehold,
                 onOpenExportMonth = { showMonthlyExportDialog = true },
-                onOpenAiImport = onOpenNewTransactionDialog
+                onOpenAiImport = onOpenNewTransactionDialog,
+                onOpenAnalyzeMonthWithAi = { showMonthlyAiAnalysisDialog = true }
             )
         }
 
@@ -669,7 +700,7 @@ fun SavingsReportsScreen(
                 showSubscriptionDialog = false
                 editingSubscription = null
             },
-            onSave = { title, amountOrig, currency, category, bucket, dueDay, reminderDays, autoPost, privacyScope, syncToAgenda ->
+            onSave = { title, amountOrig, currency, category, bucket, dueDay, reminderDays, autoPost, privacyScope, syncToAgenda, digitableLine, pixCode ->
                 if (existingSub == null) {
                     onAddSubscription(
                         title,
@@ -681,7 +712,9 @@ fun SavingsReportsScreen(
                         reminderDays,
                         autoPost,
                         privacyScope,
-                        syncToAgenda
+                        syncToAgenda,
+                        digitableLine,
+                        pixCode
                     )
                 } else {
                     onUpdateSubscription(
@@ -695,7 +728,9 @@ fun SavingsReportsScreen(
                         reminderDays,
                         autoPost,
                         privacyScope,
-                        syncToAgenda
+                        syncToAgenda,
+                        digitableLine,
+                        pixCode
                     )
                 }
                 showSubscriptionDialog = false

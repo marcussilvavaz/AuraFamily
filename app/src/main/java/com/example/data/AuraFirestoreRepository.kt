@@ -1119,17 +1119,6 @@ class AuraFirestoreRepository(
                     HealthRepository.parseBabyVaccineDocument(doc, householdId)
                 }
 
-                healthRepo.replaceWithCloudHealthPull(
-                    householdId = householdId,
-                    glucoseRecords = remoteGlucose,
-                    bloodPressureRecords = remoteBp,
-                    insulinRecords = remoteInsulin,
-                    insulinConfigs = remoteHousehold.insulinConfigs,
-                    loggedUserId = uid,
-                    loggedUserName = profile.displayName,
-                    babyVaccines = remoteBabyVaccines
-                )
-
                 val customRepo = CustomizationRepository(ctx)
                 customRepo.bindActiveMemberAndSyncHealthSettings(
                     userId = uid,
@@ -1146,6 +1135,18 @@ class AuraFirestoreRepository(
                         customRepo.syncMemberThemeProfilesFromCloud(uid, themeMap)
                     }
                 }
+
+                healthRepo.replaceWithCloudHealthPull(
+                    householdId = householdId,
+                    glucoseRecords = remoteGlucose,
+                    bloodPressureRecords = remoteBp,
+                    insulinRecords = remoteInsulin,
+                    insulinConfigs = remoteHousehold.insulinConfigs,
+                    loggedUserId = uid,
+                    loggedUserName = profile.displayName,
+                    babyVaccines = remoteBabyVaccines
+                )
+                com.example.alarm.AlarmScheduler.reconcileAndPurgeHealthAlarms(ctx)
                 val hasConfiguredFamilyData = isExistingCloudUser ||
                     hasRemoteMemberDoc ||
                     remoteHousehold.memberHealthSettings.containsKey(uid) ||
@@ -2883,6 +2884,7 @@ class AuraFirestoreRepository(
         accountClosingDay: Int = 25,
         paymentMethod: String = "",
         digitableLine: String = "",
+        pixCode: String = "",
         knownAccounts: List<BankAccount> = emptyList()
     ): Result<String> {
         val resolvedAccounts = knownAccounts.ifEmpty { localStore?.householdFlow?.value?.bankAccounts.orEmpty() }
@@ -2935,7 +2937,8 @@ class AuraFirestoreRepository(
                 installmentCount = installmentCount,
                 isPaid = isPaid,
                 paymentMethod = paymentMethod,
-                digitableLine = digitableLine
+                digitableLine = digitableLine,
+                pixCode = pixCode
             )
             if (generateCalendarTask && resolvedLinkedTaskId.isBlank()) {
                 val scopeLabel = if (validScope == PrivacyScope.PERSONAL) "Conta Individual" else "Conta Familiar"
@@ -3072,12 +3075,13 @@ class AuraFirestoreRepository(
                     "destinationAccountName" to destinationAccountName.take(80),
                     "isRecurring" to isRecurring,
                     "paymentMethod" to resolvedMethod,
-                    "digitableLine" to (if (idx == 0) digitableLine.take(120) else ""),
+                    "digitableLine" to (if (idx == 0) digitableLine.take(160) else ""),
+                    "pixCode" to (if (idx == 0) pixCode.take(600) else ""),
                     "isCreditCard" to (validType == "EXPENSE" && isCreditCard),
                     "installmentCount" to safeInstallments,
                     "installmentIndex" to (idx + 1),
                     "parentTransactionId" to parentGroupId,
-                    "isPaid" to (if (validType == "EXPENSE" && isCreditCard) isPaid else true),
+                    "isPaid" to (if (validType == "EXPENSE") isPaid else true),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -3154,6 +3158,7 @@ class AuraFirestoreRepository(
         isPaid: Boolean = !isCreditCard,
         paymentMethod: String = "",
         digitableLine: String = "",
+        pixCode: String = "",
         knownAccounts: List<BankAccount> = emptyList()
     ): Result<Unit> {
         val resolvedAccounts = knownAccounts.ifEmpty { localStore?.householdFlow?.value?.bankAccounts.orEmpty() }
@@ -3183,7 +3188,8 @@ class AuraFirestoreRepository(
                 isCreditCard = isCreditCard,
                 isPaid = isPaid,
                 paymentMethod = paymentMethod,
-                digitableLine = digitableLine
+                digitableLine = digitableLine,
+                pixCode = pixCode
             )
             return Result.success(Unit)
         }
@@ -3230,9 +3236,10 @@ class AuraFirestoreRepository(
                 "destinationAccountName" to destinationAccountName.take(80),
                 "isRecurring" to isRecurring,
                 "paymentMethod" to resolvedMethod,
-                "digitableLine" to digitableLine.take(120),
+                "digitableLine" to digitableLine.take(160),
+                "pixCode" to pixCode.take(600),
                 "isCreditCard" to (validType == "EXPENSE" && isCreditCard),
-                "isPaid" to (if (validType == "EXPENSE" && isCreditCard) isPaid else true),
+                "isPaid" to (if (validType == "EXPENSE") isPaid else true),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (validScope == PrivacyScope.PERSONAL) {
@@ -3591,7 +3598,9 @@ class AuraFirestoreRepository(
         splitShares: List<ExpenseSplitShare> = emptyList(),
         linkedTaskId: String = "",
         syncDueDayToCalendar: Boolean = true,
-        targetYearMonth: String = DateCalendarUtils.currentYearMonth()
+        targetYearMonth: String = DateCalendarUtils.currentYearMonth(),
+        digitableLine: String = "",
+        pixCode: String = ""
     ): Result<String> {
         val validScope = sanitizePrivacyScope(privacyScope)
         val validSplit = sanitizeSplitMode(splitMode)
@@ -3620,7 +3629,9 @@ class AuraFirestoreRepository(
                 splitShares = splitShares,
                 linkedTaskId = linkedTaskId,
                 syncDueDayToCalendar = syncDueDayToCalendar,
-                targetYearMonth = targetYearMonth
+                targetYearMonth = targetYearMonth,
+                digitableLine = digitableLine,
+                pixCode = pixCode
             )
             return Result.success(id)
         }
@@ -3701,6 +3712,8 @@ class AuraFirestoreRepository(
                 "splitShares" to splitSharesToFirestoreList(splitShares),
                 "linkedTaskId" to resolvedLinkedTaskId,
                 "syncDueDayToCalendar" to syncDueDayToCalendar,
+                "digitableLine" to digitableLine.take(160),
+                "pixCode" to pixCode.take(600),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -3726,7 +3739,9 @@ class AuraFirestoreRepository(
         dueDayOfMonth: Int,
         reminderDaysBefore: Int,
         autoPostEnabled: Boolean,
-        privacyScope: String
+        privacyScope: String,
+        digitableLine: String = "",
+        pixCode: String = ""
     ): Result<Unit> {
         val validScope = sanitizePrivacyScope(privacyScope)
         if (isLocalOfflineMode()) {
@@ -3741,7 +3756,9 @@ class AuraFirestoreRepository(
                 dueDayOfMonth = dueDayOfMonth,
                 reminderDaysBefore = reminderDaysBefore,
                 autoPostEnabled = autoPostEnabled,
-                privacyScope = validScope
+                privacyScope = validScope,
+                digitableLine = digitableLine,
+                pixCode = pixCode
             )
             return Result.success(Unit)
         }
@@ -3771,6 +3788,8 @@ class AuraFirestoreRepository(
                     "reminderDaysBefore" to reminderDaysBefore.coerceIn(0, 15).toLong(),
                     "autoPostEnabled" to autoPostEnabled,
                     "privacyScope" to validScope,
+                    "digitableLine" to digitableLine.take(160),
+                    "pixCode" to pixCode.take(600),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -3818,7 +3837,9 @@ class AuraFirestoreRepository(
                 splitWithMemberIds = subscription.splitWithMemberIds,
                 splitSharesMap = subscription.splitSharesMap,
                 splitShares = subscription.splitShares,
-                linkedTaskId = subscription.linkedTaskId
+                linkedTaskId = subscription.linkedTaskId,
+                digitableLine = subscription.digitableLine,
+                pixCode = subscription.pixCode
             )
             localStore.markSubscriptionPosted(subscription.id, yearMonth)
             if (subscription.linkedTaskId.isNotBlank()) {
@@ -3864,7 +3885,9 @@ class AuraFirestoreRepository(
                 splitWithMemberIds = subscription.splitWithMemberIds,
                 splitSharesMap = subscription.splitSharesMap,
                 splitShares = subscription.splitShares,
-                linkedTaskId = subscription.linkedTaskId
+                linkedTaskId = subscription.linkedTaskId,
+                digitableLine = subscription.digitableLine,
+                pixCode = subscription.pixCode
             )
             if (txResult.isFailure) {
                 return Result.failure(txResult.exceptionOrNull() ?: Exception("Falha ao lançar conta fixa"))

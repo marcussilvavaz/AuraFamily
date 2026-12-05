@@ -541,6 +541,15 @@ fun HealthModuleScreen(
                             },
                             modifier = Modifier.testTag("health_menu_medical_pdf")
                         )
+                        DropdownMenuItem(
+                            text = { Text("🎯 Nova Meta / Inegociável do Dia") },
+                            onClick = {
+                                showHealthOverflowMenu = false
+                                trackerToEdit = null
+                                showAddTrackerDialog = true
+                            },
+                            modifier = Modifier.testTag("health_menu_add_tracker")
+                        )
                         if (customizationConfig.diabetesEnabled) {
                             DropdownMenuItem(
                                 text = { Text("⏰ Doses & Alarmes de Insulina") },
@@ -565,6 +574,16 @@ fun HealthModuleScreen(
                                     showUnifiedHistoryModal = true
                                 },
                                 modifier = Modifier.testTag("open_unified_history_btn")
+                            )
+                        }
+                        if (customizationConfig.bloodPressureEnabled) {
+                            DropdownMenuItem(
+                                text = { Text("❤️ Lembrete de Pressão Arterial") },
+                                onClick = {
+                                    showHealthOverflowMenu = false
+                                    showBpReminderDialog = true
+                                },
+                                modifier = Modifier.testTag("health_menu_bp_reminder")
                             )
                         }
                     }
@@ -1778,11 +1797,13 @@ fun HealthModuleScreen(
     if (showInsulinSchedulesDialog) {
         InsulinSchedulesConfigDialog(
             configs = healthState.insulinConfigs,
+            activeMemberId = activeMember.userId,
             activeMemberName = activeMember.displayName,
             onSaveConfig = { cfg ->
                 healthRepo.saveInsulinScheduleConfig(
                     configId = cfg.id,
-                    memberId = cfg.memberId.ifBlank { activeMember.displayName },
+                    memberId = cfg.memberId.ifBlank { activeMember.userId },
+                    memberName = cfg.memberName.ifBlank { activeMember.displayName },
                     insulinType = cfg.insulinType,
                     defaultUnits = cfg.defaultUnits,
                     alarmHour = cfg.alarmHour,
@@ -2227,9 +2248,7 @@ fun OmniPregnancyHeroCard(
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = accentColor.copy(alpha = 0.10f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, accentColor.copy(alpha = 0.30f), RoundedCornerShape(16.dp))
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
                             modifier = Modifier
@@ -3873,6 +3892,7 @@ fun AddInsulinRecordDialog(
 @Composable
 private fun InsulinSchedulesConfigDialog(
     configs: List<InsulinScheduleConfig>,
+    activeMemberId: String,
     activeMemberName: String,
     onSaveConfig: (InsulinScheduleConfig) -> Unit,
     onDeleteConfig: (String) -> Unit,
@@ -4007,7 +4027,8 @@ private fun InsulinSchedulesConfigDialog(
                         val minute = (minuteText.toIntOrNull() ?: 0).coerceIn(0, 59)
                         onSaveConfig(
                             InsulinScheduleConfig(
-                                memberId = activeMemberName,
+                                memberId = activeMemberId,
+                                memberName = activeMemberName,
                                 insulinType = selectedType,
                                 defaultUnits = units,
                                 alarmHour = hour,
@@ -4617,15 +4638,6 @@ private fun DoctorQuestionCardItem(
         },
         modifier = Modifier
             .fillMaxWidth()
-            .border(
-                width = 1.dp,
-                color = if (item.answeredInConsultation) {
-                    IncomeEmerald.copy(alpha = 0.35f)
-                } else {
-                    accentColor.copy(alpha = 0.25f)
-                },
-                shape = RoundedCornerShape(14.dp)
-            )
             .testTag("doctor_question_card_${item.id}")
     ) {
         Column(

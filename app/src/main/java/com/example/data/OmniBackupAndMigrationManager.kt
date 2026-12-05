@@ -773,7 +773,9 @@ object OmniBackupAndMigrationManager {
                     isRecurring = tx.isRecurring,
                     isCreditCard = tx.isCreditCard,
                     installmentCount = 1,
-                    isPaid = tx.isPaid
+                    isPaid = tx.isPaid,
+                    digitableLine = tx.digitableLine,
+                    pixCode = tx.pixCode
                 )
                 if (addRes.isSuccess) {
                     transactionsMerged++
@@ -943,6 +945,7 @@ object OmniBackupAndMigrationManager {
                     put("destinationAccountName", tx.destinationAccountName)
                     put("paymentMethod", tx.paymentMethod)
                     put("digitableLine", tx.digitableLine)
+                    put("pixCode", tx.pixCode)
                     put("isCreditCard", tx.isCreditCard)
                     put("installmentIndex", tx.installmentIndex)
                     put("installmentCount", tx.installmentCount)
@@ -978,6 +981,8 @@ object OmniBackupAndMigrationManager {
                     put("responsibleMemberEmoji", s.responsibleMemberEmoji)
                     put("syncDueDayToCalendar", s.syncDueDayToCalendar)
                     put("ringtoneCategory", s.ringtoneCategory)
+                    put("digitableLine", s.digitableLine)
+                    put("pixCode", s.pixCode)
                 }
             )
         }
@@ -1562,7 +1567,8 @@ object OmniBackupAndMigrationManager {
                         isPaid = tx.isPaid,
                         accountClosingDay = 31,
                         paymentMethod = tx.paymentMethod,
-                        digitableLine = tx.digitableLine
+                        digitableLine = tx.digitableLine,
+                        pixCode = tx.pixCode
                     )
                     if (res.isSuccess) transactionsMerged++
                 }
@@ -2003,7 +2009,9 @@ object OmniBackupAndMigrationManager {
                             responsibleMemberName = obj.optString("responsibleMemberName", "Família"),
                             responsibleMemberColorHex = obj.optLong("responsibleMemberColorHex", 0xFF0E7C5B),
                             responsibleMemberEmoji = obj.optString("responsibleMemberEmoji", "🌿"),
-                            syncDueDayToCalendar = false
+                            syncDueDayToCalendar = false,
+                            digitableLine = obj.optString("digitableLine", ""),
+                            pixCode = obj.optString("pixCode", "")
                         )
                         if (res.isSuccess) transactionsMerged++
                     }
@@ -2161,6 +2169,7 @@ object OmniBackupAndMigrationManager {
                         destinationAccountName = obj.optString("destinationAccountName", ""),
                         paymentMethod = obj.optString("paymentMethod", ""),
                         digitableLine = obj.optString("digitableLine", ""),
+                        pixCode = obj.optString("pixCode", ""),
                         isCreditCard = obj.optBoolean("isCreditCard", false),
                         installmentIndex = obj.optInt("installmentIndex", obj.optInt("installmentNumber", 1)),
                         installmentCount = obj.optInt("installmentCount", 1),

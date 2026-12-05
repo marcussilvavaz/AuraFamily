@@ -14,30 +14,43 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
+ * Perfil de complexidade das chamadas à API Gemini:
+ * - [COMPLEX]: Raciocínio clínico, documentos multi-página/PDFs, consolidação financeira mensal e
+ *   refinamento multi-ação de voz. Começa em `gemini-4-neon` e faz fallback imediato para a cascata
+ *   Hydrogen/Flash se a chave não tiver acesso ao Neon (403/404) ou em alta demanda (503/429).
+ * - [FAST]: Respostas instantâneas, cotações com Grounding, busca de endereços (Maps), leitura de 1 foto
+ *   de recibo/boleto e vacinas. Começa direto em `gemini-4-hydrogen` sem consumir cota do Neon.
+ */
+enum class GeminiTaskTier {
+    COMPLEX,
+    FAST
+}
+
+/**
  * Cliente REST centralizado e resiliente para chamadas `generateContent` da API Gemini.
  *
- * - Cascata ordenada de 7 modelos ativos multimodais compatíveis com Free Tier:
- *   1) `gemini-4-hydrogen` (Principal)
- *   2) `gemini-3.8-flash` (Fallback 1)
- *   3) `gemini-3.6-flash` (Fallback 2)
- *   4) `gemini-3.5-flash-lite` (Fallback 3 — altíssima disponibilidade/vazão)
- *   5) `gemini-3.1-flash-lite` (Fallback 4 — resgate rápido)
- *   6) `gemini-3-flash-preview` (Fallback 5 — pool adicional)
- *   7) `gemini-3.1-pro-preview` (Fallback 6 — último recurso)
- * - Cooldown em memória por modelo (`ConcurrentHashMap`):
- *   * 120s para 503/429/overloaded/quota/timeout/5xx
- *   * 10min para 404 / modelo não encontrado
+ * - Roteamento inteligente em 2 perfis ([GeminiTaskTier.COMPLEX] e [GeminiTaskTier.FAST]):
+ *   * `GEMINI_COMPLEX_CASCADE` (8 modelos — inicia em `gemini-4-neon`)
+ *   * `GEMINI_FAST_CASCADE` (7 modelos — inicia em `gemini-4-hydrogen`, não chama `gemini-4-neon`)
+ * - Cooldown compartilhado em memória por modelo (`ConcurrentHashMap`):
+ *   * 120s para 503/429/overloaded/quota/timeout/5xx/resposta vazia
+ *   * 15min (`900_000L`) para 403/404 (modelo sem permissão/faturamento na chave atual ou não encontrado)
  *   Modelos fora de cooldown são tentados primeiro; se todos estiverem em cooldown ou falharem,
  *   os modelos em cooldown são tentados como última chance.
+ * - Suporte nativo a `tools` (`google_maps` e `google_search`):
+ *   * Remove automaticamente `responseMimeType = "application/json"` quando `tools` está presente no payload.
+ *   * Extrai metadados estruturados `groundingChunks` (`web.title`, `web.uri`, `maps.title`, `maps.uri`, `maps.placeId`).
  * - Aborta imediatamente APENAS em erro definitivo de chave/autenticação (`API_KEY_INVALID`, HTTP 401,
- *   `"API key not valid"` ou chave vazia/placeholder).
+ *   `"API key not valid"` ou chave vazia/placeholder `"MY_GEMINI_API_KEY"`).
  * - Garante `maxOutputTokens >= 8192` e filtra blocos `thought: true` na resposta final.
  */
 object GeminiResilientClient {
     const val GEMINI_MODEL = "gemini-4-hydrogen"
+    const val GEMINI_COMPLEX_MODEL = "gemini-4-neon"
     const val GEMINI_FALLBACK_MODEL = "gemini-3.8-flash"
 
-    val GEMINI_MODEL_CASCADE: List<String> = listOf(
+    val GEMINI_COMPLEX_CASCADE: List<String> = listOf(
+        "gemini-4-neon",
         "gemini-4-hydrogen",
         "gemini-3.8-flash",
         "gemini-3.6-flash",
@@ -47,12 +60,25 @@ object GeminiResilientClient {
         "gemini-3.1-pro-preview"
     )
 
-    const val RETRY_DELAY_MS = 400L
+    val GEMINI_FAST_CASCADE: List<String> = listOf(
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-3-flash-preview",
+        "gemini-3.1-pro-preview"
+    )
+
+    val GEMINI_MODEL_CASCADE: List<String> = GEMINI_FAST_CASCADE
+
+    const val RETRY_DELAY_MS = 350L
     const val DEFAULT_CONNECT_TIMEOUT_MS = 12_000
     const val DEFAULT_TEXT_READ_TIMEOUT_MS = 30_000
     const val DEFAULT_MEDIA_READ_TIMEOUT_MS = 45_000
     const val COOLDOWN_HIGH_DEMAND_MS = 120_000L
-    const val COOLDOWN_NOT_FOUND_MS = 600_000L
+    const val COOLDOWN_NOT_FOUND_MS = 900_000L
+    const val COOLDOWN_PERMISSION_OR_NOT_FOUND_MS = 900_000L
     const val MIN_OUTPUT_TOKENS = 8192
 
     const val FRIENDLY_HIGH_DEMAND_MESSAGE_PT =
@@ -67,6 +93,22 @@ object GeminiResilientClient {
     @Volatile
     internal var clockMsProvider: () -> Long = { System.currentTimeMillis() }
 
+    data class GroundingChunk(
+        val title: String = "",
+        val webUri: String = "",
+        val mapsUri: String = "",
+        val placeId: String = ""
+    ) {
+        val bestUri: String
+            get() = mapsUri.ifBlank { webUri }
+
+        val uri: String
+            get() = bestUri
+
+        val sourceType: String
+            get() = if (mapsUri.isNotBlank() || placeId.isNotBlank()) "maps" else "web"
+    }
+
     data class GeminiHttpResult(
         val isSuccess: Boolean,
         val statusCode: Int,
@@ -78,8 +120,12 @@ object GeminiResilientClient {
         val didFallbackRetry: Boolean = false,
         val isHighDemandError: Boolean = false,
         val attemptsCount: Int = 1,
-        val triedModels: List<String> = listOf(usedModel)
-    )
+        val triedModels: List<String> = listOf(usedModel),
+        val groundingChunks: List<GroundingChunk> = emptyList()
+    ) {
+        val modelUsed: String
+            get() = usedModel
+    }
 
     internal fun interface AttemptExecutor {
         fun execute(
@@ -153,6 +199,21 @@ object GeminiResilientClient {
         return combined.contains("not found") || combined.contains("is not supported for generatecontent")
     }
 
+    internal fun isModelPermissionOrBillingError(
+        statusCode: Int,
+        errorBody: String = "",
+        errorMessage: String = ""
+    ): Boolean {
+        if (isDefinitiveInvalidKeyError(statusCode, errorBody, errorMessage)) return false
+        if (statusCode == 403) return true
+        val combined = "$errorBody $errorMessage".lowercase(Locale.ROOT)
+        return combined.contains("permission_denied") ||
+            combined.contains("permission denied") ||
+            combined.contains("billing") ||
+            combined.contains("paid tier") ||
+            combined.contains("not authorized to use model")
+    }
+
     internal fun shouldAdvanceCascade(
         statusCode: Int,
         errorBody: String = "",
@@ -167,15 +228,19 @@ object GeminiResilientClient {
         if (statusCode in setOf(403, 404, 408, 429, 500, 502, 503, 504)) return true
         if (isHighDemandOrRateLimit(statusCode, errorBody, errorMessage)) return true
         if (isNotFoundError(statusCode, errorBody, errorMessage)) return true
+        if (isModelPermissionOrBillingError(statusCode, errorBody, errorMessage)) return true
 
         val combined = "$errorBody $errorMessage".lowercase(Locale.ROOT)
         if (statusCode == 400) {
             return combined.contains("google_search") ||
+                combined.contains("google_maps") ||
                 combined.contains("grounding") ||
                 combined.contains("tool") ||
                 combined.contains("billing") ||
                 combined.contains("model") ||
-                combined.contains("not supported")
+                combined.contains("not supported") ||
+                combined.contains("response_mime_type") ||
+                combined.contains("responsemimetype")
         }
         return false
     }
@@ -189,28 +254,50 @@ object GeminiResilientClient {
         nowMs: Long
     ) {
         when {
-            isNotFoundError(statusCode, errorBody, rawErrorMessage) -> {
-                modelCooldownUntilMs[model] = nowMs + COOLDOWN_NOT_FOUND_MS
+            isNotFoundError(statusCode, errorBody, rawErrorMessage) ||
+                isModelPermissionOrBillingError(statusCode, errorBody, rawErrorMessage) -> {
+                modelCooldownUntilMs[model] = nowMs + COOLDOWN_PERMISSION_OR_NOT_FOUND_MS
             }
             isHighDemandOrRateLimit(statusCode, errorBody, rawErrorMessage) ||
-                statusCode in setOf(403, 0) ||
+                statusCode == 0 ||
                 isEmptyUsableResponse -> {
                 modelCooldownUntilMs[model] = nowMs + COOLDOWN_HIGH_DEMAND_MS
             }
         }
     }
 
+    fun cascadeForTier(tier: GeminiTaskTier): List<String> {
+        return when (tier) {
+            GeminiTaskTier.COMPLEX -> GEMINI_COMPLEX_CASCADE
+            GeminiTaskTier.FAST -> GEMINI_FAST_CASCADE
+        }
+    }
+
     internal fun buildOrderedModels(
-        primaryModel: String = GEMINI_MODEL,
-        fallbackModel: String = GEMINI_FALLBACK_MODEL,
+        tier: GeminiTaskTier = GeminiTaskTier.FAST,
+        primaryModel: String? = null,
+        fallbackModel: String? = null,
         nowMs: Long = clockMsProvider()
     ): List<String> {
+        val baseCascade = cascadeForTier(tier)
+        val defaultPrimaryForFast = GEMINI_MODEL
+        val defaultFallbackForFast = GEMINI_FALLBACK_MODEL
+
         val baseOrder = buildList {
-            val cleanPrimary = primaryModel.trim()
-            if (cleanPrimary.isNotBlank()) add(cleanPrimary)
-            val cleanFallback = fallbackModel.trim()
-            if (cleanFallback.isNotBlank() && cleanFallback !in this) add(cleanFallback)
-            GEMINI_MODEL_CASCADE.forEach { m ->
+            val customPrimary = primaryModel?.trim().orEmpty()
+            val customFallback = fallbackModel?.trim().orEmpty()
+
+            // Se o chamador especificou um primaryModel customizado (ou se for FAST padrão),
+            // respeitamos a prioridade solicitada sem poluir o tier COMPLEX quando os defaults são passados.
+            val useTierDefaultOrder = tier == GeminiTaskTier.COMPLEX &&
+                (customPrimary.isBlank() || customPrimary == defaultPrimaryForFast || customPrimary == GEMINI_COMPLEX_MODEL) &&
+                (customFallback.isBlank() || customFallback == defaultFallbackForFast)
+
+            if (!useTierDefaultOrder) {
+                if (customPrimary.isNotBlank()) add(customPrimary)
+                if (customFallback.isNotBlank() && customFallback !in this) add(customFallback)
+            }
+            baseCascade.forEach { m ->
                 if (m !in this) add(m)
             }
         }
@@ -237,22 +324,29 @@ object GeminiResilientClient {
         }
     }
 
+    /**
+     * Garante `maxOutputTokens >= 8192` e NUNCA envia `responseMimeType = "application/json"`
+     * na mesma chamada que contenha `tools` (`google_maps` ou `google_search`), evitando HTTP 400.
+     */
     fun ensureMinimumMaxOutputTokens(requestJsonBody: String): String {
         return runCatching {
             val root = JSONObject(requestJsonBody)
+            val hasTools = root.optJSONArray("tools")?.let { it.length() > 0 } == true
             val genConfig = root.optJSONObject("generationConfig")
             if (genConfig == null) {
                 root.put("generationConfig", JSONObject().put("maxOutputTokens", MIN_OUTPUT_TOKENS))
                 return@runCatching root.toString()
             }
             val currentMax = genConfig.optInt("maxOutputTokens", 0)
-            if (currentMax >= MIN_OUTPUT_TOKENS) {
-                requestJsonBody
-            } else {
+            if (currentMax < MIN_OUTPUT_TOKENS) {
                 genConfig.put("maxOutputTokens", MIN_OUTPUT_TOKENS)
-                root.put("generationConfig", genConfig)
-                root.toString()
             }
+            if (hasTools) {
+                genConfig.remove("responseMimeType")
+                genConfig.remove("response_mime_type")
+            }
+            root.put("generationConfig", genConfig)
+            root.toString()
         }.getOrDefault(requestJsonBody)
     }
 
@@ -261,6 +355,56 @@ object GeminiResilientClient {
             val msg = JSONObject(errBody).optJSONObject("error")?.optString("message").orEmpty().trim()
             msg.ifBlank { "Falha na comunicação com a API Gemini ($statusCode)" }
         }.getOrDefault("Falha na comunicação com a API Gemini ($statusCode)")
+    }
+
+    /**
+     * Extrai os metadados de Grounding (`google_search` e `google_maps`) de
+     * `candidates[0].groundingMetadata.groundingChunks`.
+     */
+    fun extractGroundingChunks(responseBody: String): List<GroundingChunk> {
+        if (responseBody.isBlank()) return emptyList()
+        return runCatching {
+            val root = JSONObject(responseBody)
+            val candidates = root.optJSONArray("candidates") ?: return emptyList()
+            if (candidates.length() == 0) return emptyList()
+            val candidate0 = candidates.optJSONObject(0) ?: return emptyList()
+            val metadata = candidate0.optJSONObject("groundingMetadata")
+                ?: candidate0.optJSONObject("grounding_metadata")
+                ?: return emptyList()
+            val chunksArr = metadata.optJSONArray("groundingChunks")
+                ?: metadata.optJSONArray("grounding_chunks")
+                ?: return emptyList()
+
+            buildList {
+                for (i in 0 until chunksArr.length()) {
+                    val chunkObj = chunksArr.optJSONObject(i) ?: continue
+                    val webObj = chunkObj.optJSONObject("web")
+                    val mapsObj = chunkObj.optJSONObject("maps")
+                        ?: chunkObj.optJSONObject("retrievedContext")
+
+                    val title = listOf(
+                        mapsObj?.optString("title").orEmpty().trim(),
+                        webObj?.optString("title").orEmpty().trim()
+                    ).firstOrNull { it.isNotBlank() }.orEmpty()
+
+                    val webUri = webObj?.optString("uri").orEmpty().trim()
+                    val mapsUri = mapsObj?.optString("uri").orEmpty().trim()
+                    val placeId = mapsObj?.optString("placeId").orEmpty().trim()
+                        .ifBlank { mapsObj?.optString("place_id").orEmpty().trim() }
+
+                    if (title.isNotBlank() || webUri.isNotBlank() || mapsUri.isNotBlank() || placeId.isNotBlank()) {
+                        add(
+                            GroundingChunk(
+                                title = title,
+                                webUri = webUri,
+                                mapsUri = mapsUri,
+                                placeId = placeId
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     /**
@@ -361,13 +505,15 @@ object GeminiResilientClient {
     suspend fun generateContent(
         apiKey: String,
         requestJsonBody: String,
-        primaryModel: String = GEMINI_MODEL,
-        fallbackModel: String = GEMINI_FALLBACK_MODEL,
+        tier: GeminiTaskTier = GeminiTaskTier.FAST,
+        primaryModel: String = if (tier == GeminiTaskTier.COMPLEX) GEMINI_COMPLEX_MODEL else GEMINI_MODEL,
+        fallbackModel: String = if (tier == GeminiTaskTier.COMPLEX) GEMINI_MODEL else GEMINI_FALLBACK_MODEL,
         connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
         readTimeoutMs: Int? = null
     ): GeminiHttpResult = generateContentInternal(
         apiKey = apiKey,
         requestJsonBody = requestJsonBody,
+        tier = tier,
         primaryModel = primaryModel,
         fallbackModel = fallbackModel,
         connectTimeoutMs = connectTimeoutMs,
@@ -379,8 +525,9 @@ object GeminiResilientClient {
     internal suspend fun generateContentInternal(
         apiKey: String,
         requestJsonBody: String,
-        primaryModel: String = GEMINI_MODEL,
-        fallbackModel: String = GEMINI_FALLBACK_MODEL,
+        tier: GeminiTaskTier = GeminiTaskTier.FAST,
+        primaryModel: String = if (tier == GeminiTaskTier.COMPLEX) GEMINI_COMPLEX_MODEL else GEMINI_MODEL,
+        fallbackModel: String = if (tier == GeminiTaskTier.COMPLEX) GEMINI_MODEL else GEMINI_FALLBACK_MODEL,
         connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
         readTimeoutMs: Int? = null,
         attemptExecutor: AttemptExecutor,
@@ -402,6 +549,7 @@ object GeminiResilientClient {
         val normalizedBody = ensureMinimumMaxOutputTokens(requestJsonBody)
         val effectiveReadTimeout = resolveReadTimeoutMs(normalizedBody, readTimeoutMs)
         val modelsToTry = buildOrderedModels(
+            tier = tier,
             primaryModel = primaryModel,
             fallbackModel = fallbackModel,
             nowMs = clockMsProvider()
@@ -471,11 +619,17 @@ object GeminiResilientClient {
                 val visibleText = extractVisibleResponseTextOnly(rawAttempt.responseBody)
                 if (visibleText.isNotBlank()) {
                     modelCooldownUntilMs.remove(model)
+                    val chunks = if (rawAttempt.groundingChunks.isNotEmpty()) {
+                        rawAttempt.groundingChunks
+                    } else {
+                        extractGroundingChunks(rawAttempt.responseBody)
+                    }
                     return@withContext rawAttempt.copy(
                         usedModel = model,
                         didFallbackRetry = index > 0,
                         attemptsCount = triedModels.size,
-                        triedModels = triedModels.toList()
+                        triedModels = triedModels.toList(),
+                        groundingChunks = chunks
                     )
                 }
 
@@ -612,7 +766,8 @@ object GeminiResilientClient {
                     isSuccess = true,
                     statusCode = statusCode,
                     responseBody = body,
-                    usedModel = model
+                    usedModel = model,
+                    groundingChunks = extractGroundingChunks(body)
                 )
             } else {
                 val errBody = runCatching {

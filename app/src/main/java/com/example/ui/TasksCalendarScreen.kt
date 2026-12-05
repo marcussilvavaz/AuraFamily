@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -602,60 +603,84 @@ fun TasksCalendarScreen(
             // 2. BARRA COMPACTA DE AÇÕES RÁPIDAS & FILTROS (1 fileira horizontal; chips de membro/escopo ocultos no Modo Solo)
             item {
                 val isMultiMemberAgenda = officialFamilyMembers.size > 1
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 4.dp),
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // Botão Acordei discreto quando rotina for Elástica
                     if (customizationConfig.routineRhythm == RoutineRhythm.ELASTICA) {
-                        if (dailyState.wokeUpAt.isBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = accentColor.copy(alpha = 0.18f),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable { customizationRepo.recordWokeUp(selectedDateIso) }
-                                    .testTag("woke_up_btn")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                        item(key = "agenda_woke_up_chip") {
+                            if (dailyState.wokeUpAt.isBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = accentColor.copy(alpha = 0.18f),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable { customizationRepo.recordWokeUp(selectedDateIso) }
+                                        .testTag("woke_up_btn")
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.WbSunny,
-                                        contentDescription = null,
-                                        tint = accentColor,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.WbSunny,
+                                            contentDescription = null,
+                                            tint = accentColor,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = "Acordei",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = accentColor,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = IncomeEmerald.copy(alpha = 0.16f),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable { customizationRepo.resetWokeUpForDate(selectedDateIso) }
+                                        .testTag("woke_up_recorded_badge")
+                                ) {
                                     Text(
-                                        text = "Acordei",
-                                        style = MaterialTheme.typography.labelMedium,
+                                        text = "☀️ Acordou ${dailyState.wokeUpAt}",
+                                        style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = accentColor,
+                                        color = IncomeEmerald,
                                         maxLines = 1,
-                                        softWrap = false
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                     )
                                 }
                             }
-                        } else {
+                        }
+                    }
+
+                    // Botão discreto de Modo Dia Difícil se Dores/Fadiga estiver ativo
+                    if (customizationConfig.chronicPainFatigueEnabled) {
+                        item(key = "agenda_hard_day_chip") {
                             Surface(
                                 shape = RoundedCornerShape(50),
-                                color = IncomeEmerald.copy(alpha = 0.16f),
+                                color = if (isHardDayActive) ExpenseCoral.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
-                                    .clickable { customizationRepo.resetWokeUpForDate(selectedDateIso) }
-                                    .testTag("woke_up_recorded_badge")
+                                    .clickable { customizationRepo.toggleHardDayMode(selectedDateIso) }
+                                    .testTag("hard_day_mode_btn")
                             ) {
                                 Text(
-                                    text = "☀️ Acordou ${dailyState.wokeUpAt}",
+                                    text = if (isHardDayActive) "💜 Dia Difícil Ativo" else "Dia Difícil",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = IncomeEmerald,
+                                    color = if (isHardDayActive) ExpenseCoral else MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     softWrap = false,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -664,35 +689,16 @@ fun TasksCalendarScreen(
                         }
                     }
 
-                    // Botão discreto de Modo Dia Difícil se Dores/Fadiga estiver ativo
-                    if (customizationConfig.chronicPainFatigueEnabled) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = if (isHardDayActive) ExpenseCoral.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable { customizationRepo.toggleHardDayMode(selectedDateIso) }
-                                .testTag("hard_day_mode_btn")
-                        ) {
-                            Text(
-                                text = if (isHardDayActive) "💜 Dia Difícil Ativo" else "Dia Difícil",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isHardDayActive) ExpenseCoral else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-
                     // Chips rápidos de escopo e membros (ocultos automaticamente no Modo Solo)
                     if (isMultiMemberAgenda) {
-                        listOf(
-                            Triple("ALL", "Tudo", "agenda_scope_all"),
-                            Triple(PrivacyScope.PERSONAL, "Individual", "agenda_scope_personal"),
-                            Triple(PrivacyScope.FAMILY, "Família", "agenda_scope_family")
-                        ).forEach { (key, label, tag) ->
+                        items(
+                            items = listOf(
+                                Triple("ALL", "Tudo", "agenda_scope_all"),
+                                Triple(PrivacyScope.PERSONAL, "Individual", "agenda_scope_personal"),
+                                Triple(PrivacyScope.FAMILY, "Família", "agenda_scope_family")
+                            ),
+                            key = { "agenda_scope_filter_${it.first}" }
+                        ) { (key, label, tag) ->
                             val selected = scopeFilter == key
                             Surface(
                                 shape = RoundedCornerShape(50),
@@ -719,7 +725,10 @@ fun TasksCalendarScreen(
                             }
                         }
 
-                        officialFamilyMembers.forEach { member ->
+                        items(
+                            items = officialFamilyMembers,
+                            key = { "agenda_member_filter_${it.userId.ifBlank { it.displayName }}" }
+                        ) { member ->
                             val isMemberSelected = selectedMemberFilter.equals(member.displayName, ignoreCase = true)
                             val memberColor = Color(member.colorHex.toInt())
                             Surface(
@@ -761,36 +770,38 @@ fun TasksCalendarScreen(
                     }
 
                     // Chip para abrir/fechar Menu Expansível de Categorias, Tipo (Contas vs Tarefas) e Visão
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = if (showExpandableFiltersAndState || activeFiltersCount > 0) {
-                            accentColor.copy(alpha = 0.22f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                        },
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .clickable { showExpandableFiltersAndState = !showExpandableFiltersAndState }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                    item(key = "agenda_expandable_filters_toggle") {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (showExpandableFiltersAndState || activeFiltersCount > 0) {
+                                accentColor.copy(alpha = 0.22f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            },
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable { showExpandableFiltersAndState = !showExpandableFiltersAndState }
                         ) {
-                            Icon(
-                                imageVector = if (showExpandableFiltersAndState) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = null,
-                                tint = accentColor,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = if (categoryFilter == "ALL") "Filtros & Visão" else "Cat: $categoryFilter",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = accentColor,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (showExpandableFiltersAndState) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = null,
+                                    tint = accentColor,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = if (categoryFilter == "ALL") "Filtros & Visão" else "Cat: $categoryFilter",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accentColor,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }
@@ -3517,7 +3528,7 @@ fun AddTaskDialog(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Campo Opcional de Local + Botão Abrir/Verificar no Google Maps
+                        // Campo Opcional de Local + Botão Buscar local (Maps) com Google Maps Grounding (FAST)
                         OutlinedTextField(
                             value = location,
                             onValueChange = { location = it },
@@ -3528,20 +3539,14 @@ fun AddTaskDialog(
                                 .fillMaxWidth()
                                 .testTag("task_location_input")
                         )
-                        if (location.trim().isNotBlank()) {
-                            FilledTonalButton(
-                                onClick = { openLocationInGoogleMaps(context, location) },
-                                shape = RoundedCornerShape(50),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("task_verify_location_maps_btn")
-                            ) {
-                                Text(
-                                    text = "🗺️ Abrir / Verificar no Google Maps",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
+                        com.example.data.MapsPlaceSearchHelper(
+                            query = location,
+                            defaultFallbackQuery = title,
+                            onSelectSuggestion = { formattedLocation, _ ->
+                                location = formattedLocation
+                            },
+                            buttonTestTag = "task_verify_location_maps_btn"
+                        )
 
                         // Cor do Bloco na Linha do Tempo
                         Text(

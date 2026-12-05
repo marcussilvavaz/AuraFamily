@@ -705,7 +705,7 @@ object BankAccountCatalog {
                     }
                     "EXPENSE" -> {
                         if (!tx.isCreditCard) {
-                            if (txAccId == acc.id) {
+                            if (txAccId == acc.id && tx.isPaid) {
                                 balance -= tx.amountBrl
                             }
                         } else if (tx.isPaid) {
@@ -1243,6 +1243,7 @@ data class FinanceTransaction(
     // Forma de pagamento: "PIX", "DEBIT", "CASH", "CREDIT", "TRANSFER"
     val paymentMethod: String = "",
     val digitableLine: String = "",
+    val pixCode: String = "",
     // Crédito Parcelado separado do Saldo Imediato
     val isCreditCard: Boolean = false,
     val installmentCount: Int = 1,
@@ -1271,6 +1272,9 @@ data class FinanceTransaction(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    val barcode: String
+        get() = digitableLine
+
     val resolvedPaymentMethod: String
         get() {
             val explicit = paymentMethod.trim().uppercase(Locale.ROOT)
@@ -1312,6 +1316,8 @@ data class SubscriptionBill(
     val autoPostEnabled: Boolean = true,
     val lastPostedYearMonth: String = "",
     val active: Boolean = true,
+    val digitableLine: String = "",
+    val pixCode: String = "",
     // Escopo de privacidade
     val privacyScope: String = PrivacyScope.FAMILY,
     val visibleToMemberIds: List<String> = emptyList(),
@@ -1331,7 +1337,10 @@ data class SubscriptionBill(
     val ringtoneCategory: String = "CONTAS",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    val barcode: String
+        get() = digitableLine
+}
 
 @Keep
 @IgnoreExtraProperties

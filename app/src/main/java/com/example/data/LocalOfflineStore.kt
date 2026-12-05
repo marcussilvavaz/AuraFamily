@@ -1121,6 +1121,7 @@ class LocalOfflineStore(context: Context) {
                             isRecurring = obj.optBoolean("isRecurring", false),
                             paymentMethod = obj.optString("paymentMethod", ""),
                             digitableLine = obj.optString("digitableLine", ""),
+                            pixCode = obj.optString("pixCode", ""),
                             isCreditCard = isCredit,
                             installmentCount = obj.optInt("installmentCount", 1).coerceIn(1, 48),
                             installmentIndex = obj.optInt("installmentIndex", 1).coerceIn(1, 48),
@@ -1176,6 +1177,7 @@ class LocalOfflineStore(context: Context) {
                     put("isRecurring", tx.isRecurring)
                     put("paymentMethod", tx.paymentMethod)
                     put("digitableLine", tx.digitableLine)
+                    put("pixCode", tx.pixCode)
                     put("isCreditCard", tx.isCreditCard)
                     put("installmentCount", tx.installmentCount)
                     put("installmentIndex", tx.installmentIndex)
@@ -1223,7 +1225,8 @@ class LocalOfflineStore(context: Context) {
         installmentCount: Int = 1,
         isPaid: Boolean = !isCreditCard,
         paymentMethod: String = "",
-        digitableLine: String = ""
+        digitableLine: String = "",
+        pixCode: String = ""
     ): String {
         val safeRate = if (currency == "BRL") 1.0 else exchangeRateToBrl.coerceIn(0.01, 10000.0)
         val validBucket = when (type) {
@@ -1332,11 +1335,12 @@ class LocalOfflineStore(context: Context) {
                     isRecurring = isRecurring,
                     paymentMethod = resolvedMethod,
                     digitableLine = if (idx == 0) digitableLine else "",
+                    pixCode = if (idx == 0) pixCode else "",
                     isCreditCard = (type == "EXPENSE" && isCreditCard),
                     installmentCount = safeInstallments,
                     installmentIndex = idx + 1,
                     parentTransactionId = parentGroupId,
-                    isPaid = if (type == "EXPENSE" && isCreditCard) isPaid else true
+                    isPaid = if (type == "EXPENSE") isPaid else true
                 )
             )
         }
@@ -1366,7 +1370,8 @@ class LocalOfflineStore(context: Context) {
         isCreditCard: Boolean = false,
         isPaid: Boolean = !isCreditCard,
         paymentMethod: String = "",
-        digitableLine: String = ""
+        digitableLine: String = "",
+        pixCode: String = ""
     ) {
         val safeRate = if (currency == "BRL") 1.0 else exchangeRateToBrl.coerceIn(0.01, 10000.0)
         val amountBrl = (Math.round(amountOriginal * safeRate * 100.0) / 100.0).coerceAtLeast(0.01)
@@ -1420,9 +1425,10 @@ class LocalOfflineStore(context: Context) {
                     destinationAccountName = destinationAccountName,
                     isRecurring = isRecurring,
                     paymentMethod = resolvedMethod,
-                    digitableLine = digitableLine.ifBlank { tx.digitableLine },
+                    digitableLine = digitableLine,
+                    pixCode = pixCode,
                     isCreditCard = (type == "EXPENSE" && isCreditCard),
-                    isPaid = if (type == "EXPENSE" && isCreditCard) isPaid else true
+                    isPaid = if (type == "EXPENSE") isPaid else true
                 )
             } else {
                 tx
@@ -1688,7 +1694,9 @@ class LocalOfflineStore(context: Context) {
                             splitShares = deserializeSplitShares(obj.optJSONArray("splitShares")),
                             linkedTaskId = obj.optString("linkedTaskId", ""),
                             syncDueDayToCalendar = obj.optBoolean("syncDueDayToCalendar", true),
-                            ringtoneCategory = obj.optString("ringtoneCategory", "CONTAS")
+                            ringtoneCategory = obj.optString("ringtoneCategory", "CONTAS"),
+                            digitableLine = obj.optString("digitableLine", ""),
+                            pixCode = obj.optString("pixCode", "")
                         )
                     )
                 }
@@ -1731,6 +1739,8 @@ class LocalOfflineStore(context: Context) {
                     put("linkedTaskId", s.linkedTaskId)
                     put("syncDueDayToCalendar", s.syncDueDayToCalendar)
                     put("ringtoneCategory", s.ringtoneCategory)
+                    put("digitableLine", s.digitableLine)
+                    put("pixCode", s.pixCode)
                 }
             )
         }
@@ -1761,7 +1771,9 @@ class LocalOfflineStore(context: Context) {
         linkedTaskId: String = "",
         syncDueDayToCalendar: Boolean = true,
         targetYearMonth: String = DateCalendarUtils.currentYearMonth(),
-        ringtoneCategory: String = "CONTAS"
+        ringtoneCategory: String = "CONTAS",
+        digitableLine: String = "",
+        pixCode: String = ""
     ): String {
         val id = "sub_" + UUID.randomUUID().toString().take(8)
         val safeRate = if (currency == "BRL") 1.0 else exchangeRateToBrl.coerceIn(0.01, 10000.0)
@@ -1834,7 +1846,9 @@ class LocalOfflineStore(context: Context) {
             splitShares = splitShares,
             linkedTaskId = resolvedTaskId,
             syncDueDayToCalendar = syncDueDayToCalendar,
-            ringtoneCategory = ringtoneCategory
+            ringtoneCategory = ringtoneCategory,
+            digitableLine = digitableLine,
+            pixCode = pixCode
         )
         val updated = (_subscriptionsFlow.value + sub).sortedBy { it.dueDayOfMonth }
         saveSubscriptions(updated)
@@ -1853,7 +1867,9 @@ class LocalOfflineStore(context: Context) {
         dueDayOfMonth: Int,
         reminderDaysBefore: Int,
         autoPostEnabled: Boolean,
-        privacyScope: String
+        privacyScope: String,
+        digitableLine: String = "",
+        pixCode: String = ""
     ) {
         val safeRate = if (currency == "BRL") 1.0 else exchangeRateToBrl.coerceIn(0.01, 10000.0)
         val amountBrl = (Math.round(amountOriginal * safeRate * 100.0) / 100.0).coerceAtLeast(0.01)
@@ -1870,7 +1886,9 @@ class LocalOfflineStore(context: Context) {
                     dueDayOfMonth = dueDayOfMonth.coerceIn(1, 31).toLong(),
                     reminderDaysBefore = reminderDaysBefore.coerceIn(0, 15).toLong(),
                     autoPostEnabled = autoPostEnabled,
-                    privacyScope = privacyScope
+                    privacyScope = privacyScope,
+                    digitableLine = digitableLine,
+                    pixCode = pixCode
                 )
             } else {
                 sub

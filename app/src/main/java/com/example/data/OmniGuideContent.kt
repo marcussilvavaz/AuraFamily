@@ -98,7 +98,7 @@ enum class OmniFirstVisitTipId(
     FINANCES(
         key = "finances",
         title = "💳 Dica rápida de Finanças",
-        message = "Toque em qualquer banco em 'Contas' para abrir a página dele, toque em um lançamento do extrato para revelar ações e use '⋯' no topo para exportar ou ler Pix/Extrato.",
+        message = "Toque em qualquer lançamento do Extrato ou Conta Fixa para revelar Copiar Código de Barras, Copiar Pix e ações rápidas; toque em um banco em 'Contas' para abrir a página dele e use '⋯' no topo para Analisar Mês com IA, exportar ou ler Pix/Extrato.",
         targetGuideCategory = OmniGuideCategory.FINANCES
     ),
     HEALTH_DOCS(
@@ -220,15 +220,15 @@ object OmniGuideCatalog {
         category = OmniGuideCategory.SYSTEM,
         emoji = "🤖",
         title = "Como ativar a IA gratuita (Chave API Gemini)",
-        summary = "Libere leitura de documentos médicos, PDF/extrato bancário, cupom fiscal, Carta de Apoio, vacinas do bebê e busca de proventos — 100% gratuito para uso pessoal/familiar.",
+        summary = "Libere leitura de documentos médicos, PDF/extrato bancário, extração dupla de Código de Barras + Pix em faturas, busca de endereços no Google Maps, análise mensal de finanças, refinamento de voz e Carta de Apoio — 100% gratuito com roteamento automático (Neon para análises densas e Hydrogen para tarefas rápidas).",
         steps = listOf(
             "1. Toque no botão 'Abrir Google AI Studio' abaixo e entre com sua conta Google.",
             "2. Toque em 'Create API Key' (Criar chave de API) e selecione um projeto gratuito.",
             "3. Copie o código gerado (começa com 'AIza...') e volte para o Omni.",
             "4. Abra Perfil → Chave API Gemini (IA) em 1 toque, cole a chave e salve para sincronizar com a família."
         ),
-        quickTip = "A IA nunca roda em segundo plano nem gera cobranças inesperadas: ela só atua quando você toca em botões de leitura ou análise.",
-        keywords = listOf("ia", "gemini", "chave", "api", "gratuita", "ai studio", "aistudio", "leitor", "extrato", "cupom"),
+        quickTip = "A IA nunca roda em segundo plano e conta com cascata automática de modelos para funcionar mesmo em horários de pico.",
+        keywords = listOf("ia", "gemini", "chave", "api", "gratuita", "ai studio", "aistudio", "leitor", "extrato", "cupom", "neon", "hydrogen", "maps"),
         actionLabel = "Ir para Chave API no Perfil",
         destination = OmniGuideDestination.PROFILE_GEMINI_KEY,
         isFeaturedAiKeyGuide = true
@@ -257,15 +257,15 @@ object OmniGuideCatalog {
             id = "guide_voice_commands",
             category = OmniGuideCategory.AGENDA_VOICE,
             emoji = "🎙️",
-            title = "Comando de Voz: Pago Agora vs. Ainda Vou Pagar",
-            summary = "Transforma frases faladas em despesas, receitas, tarefas, itens do mercado ou notas no diário em segundos.",
+            title = "Comando de Voz + Chip 'Refinar com IA ✨'",
+            summary = "Transforma frases faladas em despesas, receitas, tarefas, itens do mercado ou notas no diário, com refinamento opcional por IA para frases longas.",
             steps = listOf(
                 "Despesa já paga ('Gastei 35 reais na farmácia no Nubank'): lança direto em Finanças e abate do saldo do banco.",
                 "Conta futura ('Ainda vou pagar 180 de luz dia 15'): agenda com alarme na Agenda e só debita quando você concluir.",
-                "Compras e recados ('Adicionar leite e pão na lista de compras'): envia direto para o corredor certo do Mural."
+                "Se falar vários itens ou uma frase complexa, toque no chip 'Refinar com IA ✨' para separar tudo automaticamente."
             ),
             quickTip = "Você também pode digitar ou testar os chips de exemplo dentro do painel de voz caso esteja em um lugar silencioso.",
-            keywords = listOf("voz", "microfone", "comando", "falar", "ainda vou pagar", "despesa", "gastei", "agenda", "alarme"),
+            keywords = listOf("voz", "microfone", "comando", "falar", "refinar", "ia", "ainda vou pagar", "despesa", "gastei", "agenda", "alarme"),
             actionLabel = "Abrir Voz agora →",
             destination = OmniGuideDestination.VOICE_COMMAND
         ),
@@ -273,15 +273,15 @@ object OmniGuideCatalog {
             id = "guide_agenda_alarms",
             category = OmniGuideCategory.AGENDA_VOICE,
             emoji = "📅",
-            title = "Agenda Familiar & Alarmes Exatos",
-            summary = "Controla compromissos individuais ou da família com repetição, duração, checklists e alarmes exatos mesmo com tela bloqueada.",
+            title = "Agenda Familiar, Busca no Google Maps & Alarmes Exatos",
+            summary = "Controla compromissos com busca inteligente de endereços no Google Maps (contextualizada na sua cidade) e alarmes exatos mesmo com tela bloqueada.",
             steps = listOf(
-                "Escolha entre visão Compacta ou Completa e filtre por membro usando as cores da família.",
+                "Ao preencher o campo Local na Agenda, em Exames/Consultas ou em Vacinas do Bebê, toque em 'Buscar local (Maps)' para ver sugestões reais de endereço na sua cidade.",
                 "Ative o alarme ao criar a tarefa; se o Android pedir, autorize 'Alarmes Exatos' no aviso discreto.",
                 "Para tarefas sem hora marcada, use a Caixa de Entrada da Agenda e puxe para o dia quando quiser."
             ),
             quickTip = "Quando uma tarefa tem 'Gerar despesa ao concluir' ativo, marcar como feita já lança o gasto automaticamente em Finanças.",
-            keywords = listOf("agenda", "tarefa", "alarme", "notificacao", "soneca", "calendario", "compromisso"),
+            keywords = listOf("agenda", "tarefa", "alarme", "maps", "local", "endereco", "notificacao", "soneca", "calendario", "compromisso"),
             destination = OmniGuideDestination.AGENDA
         ),
 
@@ -305,16 +305,16 @@ object OmniGuideCatalog {
             id = "guide_finances_pix_extract_loans",
             category = OmniGuideCategory.FINANCES,
             emoji = "🧾",
-            title = "Leitor de Pix/Boleto/Extrato PDF & Empréstimos",
-            summary = "Importe comprovantes, boletos ou extratos bancários com IA pelo menu '⋯' e controle empréstimos sob demanda em Metas & Fixas.",
+            title = "Compartilhar → Omni, Código de Barras + Pix em 1 Toque & Análise IA",
+            summary = "Compartilhe qualquer boleto, fatura ou comprovante direto do banco/WhatsApp para o Omni salvar automaticamente e copie Código de Barras ou Pix tocando no lançamento.",
             steps = listOf(
-                "Toque no menu '⋯' no topo de Finanças (ou dentro da página de um banco) para importar Pix, boletos ou extratos PDF com IA.",
-                "Em 'Metas & Fixas', toque em '+ Adicionar Empréstimo' no rodapé para criar financiamentos por parcelas ou valor livre.",
-                "Toque em um empréstimo cadastrado para revelar os botões de Amortizar, Editar ou Excluir com vínculo automático na conta."
+                "Abra a fatura, boleto ou comprovante no app do seu banco, WhatsApp ou e-mail, toque em 'Compartilhar' do Android e escolha o Omni: ele extrai e salva automaticamente em Finanças.",
+                "No Extrato do Mês (aba Resumo) ou em Contas Fixas (aba Metas & Fixas), toque em qualquer conta ou lançamento compacto para revelar os botões 'Copiar Código de Barras' e 'Copiar Pix' em 1 toque.",
+                "No menu '⋯' no topo de Finanças, toque em 'Analisar Mês com IA ✨' para ver insights sobre gastos, fatura aberta e regra 60/20/20, e gerencie Empréstimos em 'Metas & Fixas'."
             ),
-            quickTip = "Se informar também o valor recebido no empréstimo, o Omni calcula os juros totais e a taxa aproximada.",
-            keywords = listOf("pix", "boleto", "extrato", "pdf", "emprestimo", "financiamento", "parcela", "juros", "metas", "fixas"),
-            destination = OmniGuideDestination.FINANCES_GOALS
+            quickTip = "Se faltar o valor na imagem ou se o boleto já tiver sido salvo antes, o Omni abre a tela pré-preenchida para você revisar com segurança sem duplicar.",
+            keywords = listOf("compartilhar", "share", "automatico", "pix", "qrcode", "codigo de barras", "linha digitavel", "boleto", "extrato", "pdf", "analisar mes", "emprestimo", "financiamento", "parcela", "juros", "metas", "fixas"),
+            destination = OmniGuideDestination.FINANCES_SUMMARY
         ),
         OmniGuideTopic(
             id = "guide_finances_investments",

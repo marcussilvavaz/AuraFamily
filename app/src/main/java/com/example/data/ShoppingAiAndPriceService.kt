@@ -90,7 +90,11 @@ object ShoppingAiAndPriceService {
             useGoogleSearchGrounding = useGoogleSearchGrounding,
             allowAutoFallbackWithoutGrounding = true,
             generateFn = { key, body ->
-                GeminiResilientClient.generateContent(apiKey = key, requestJsonBody = body)
+                GeminiResilientClient.generateContent(
+                    apiKey = key,
+                    requestJsonBody = body,
+                    tier = GeminiTaskTier.FAST
+                )
             }
         )
     }
@@ -336,7 +340,8 @@ object ShoppingAiAndPriceService {
 
             val httpResult = GeminiResilientClient.generateContent(
                 apiKey = apiKey,
-                requestJsonBody = requestBody
+                requestJsonBody = requestBody,
+                tier = GeminiTaskTier.FAST
             )
             if (!httpResult.isSuccess) {
                 throw IllegalStateException(httpResult.userFriendlyErrorMessage)

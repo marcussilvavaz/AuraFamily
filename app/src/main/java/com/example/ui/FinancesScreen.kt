@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -133,7 +134,9 @@ fun FinancesScreen(
         reminderDaysBefore: Int,
         autoPostEnabled: Boolean,
         privacyScope: String,
-        syncDueDayToCalendar: Boolean
+        syncDueDayToCalendar: Boolean,
+        digitableLine: String,
+        pixCode: String
     ) -> Unit,
     onUpdateSubscription: (
         existing: SubscriptionBill,
@@ -146,8 +149,10 @@ fun FinancesScreen(
         reminderDaysBefore: Int,
         autoPostEnabled: Boolean,
         privacyScope: String,
-        syncDueDayToCalendar: Boolean
-    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _ -> },
+        syncDueDayToCalendar: Boolean,
+        digitableLine: String,
+        pixCode: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
     onPostSubscriptionNow: (SubscriptionBill) -> Unit,
     onAutoPostAllSubscriptions: () -> Unit,
     onDeleteSubscription: (String) -> Unit
@@ -301,6 +306,7 @@ fun FinancesScreen(
     }
 
     var showMonthlyExportDialog by remember { mutableStateOf(false) }
+    var showMonthlyAiAnalysisDialog by remember { mutableStateOf(false) }
     var showAccountFilterMenu by remember { mutableStateOf(false) }
     val isSoloHousehold = remember(household.members, household.memberUids) {
         household.members.size <= 1 && household.memberUids.size <= 1
@@ -323,6 +329,23 @@ fun FinancesScreen(
         )
     }
 
+    if (showMonthlyAiAnalysisDialog) {
+        val activeScopeLabel = when (scopeFilter) {
+            PrivacyScope.FAMILY -> "Familiar"
+            PrivacyScope.PERSONAL -> "Individual"
+            else -> "Tudo"
+        }
+        MonthlyFinanceAiAnalysisDialog(
+            yearMonth = selectedYearMonth,
+            scopeLabel = activeScopeLabel,
+            transactions = scopeFilteredTransactions,
+            subscriptions = filteredSubscriptions,
+            bankAccounts = visibleAccounts,
+            loans = filteredLoans,
+            onDismiss = { showMonthlyAiAnalysisDialog = false }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -339,7 +362,8 @@ fun FinancesScreen(
                 onSelectScope = { scopeFilter = it },
                 isSoloHousehold = isSoloHousehold,
                 onOpenExportMonth = { showMonthlyExportDialog = true },
-                onOpenAiImport = onOpenNewTransactionDialog
+                onOpenAiImport = onOpenNewTransactionDialog,
+                onOpenAnalyzeMonthWithAi = { showMonthlyAiAnalysisDialog = true }
             )
         }
 
@@ -531,276 +555,6 @@ fun FinancesScreen(
                         }
                     }
                 }
-
-                // 6-Month Projection Card (recolhida em 1 linha compacta por padrão)
-                SixMonthProjectionCard(
-                    projections = sixMonthProjections,
-                    hideValues = hideValues,
-                    initiallyExpanded = false,
-                    collapsible = true
-                )
-
-                TabRow(
-                    selectedTabIndex = activeSubTab,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(50)),
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                ) {
-                    Tab(
-                        selected = activeSubTab == 0,
-                        onClick = { activeSubTab = 0 },
-                        text = { Text("Extrato (${monthTransactions.size})", fontWeight = FontWeight.Bold) },
-                        modifier = Modifier.testTag("tab_daily_expenses")
-                    )
-                    Tab(
-                        selected = activeSubTab == 1,
-                        onClick = { activeSubTab = 1 },
-                        text = { Text("Custos Fixos (${filteredSubscriptions.size})", fontWeight = FontWeight.Bold) },
-                        modifier = Modifier.testTag("tab_subscriptions")
-                    )
-                }
-
-                // 1 única linha horizontal rolável de filtros + chip Filtros ▾
-                if (activeSubTab == 0) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box {
-                            val activeAccountLabel = visibleAccounts
-                                .firstOrNull { it.id == selectedAccountFilter }
-                                ?.name
-                            FilterChip(
-                                selected = selectedAccountFilter != null,
-                                onClick = { showAccountFilterMenu = true },
-                                label = {
-                                    Text(
-                                        text = if (activeAccountLabel != null) "Conta: $activeAccountLabel ▾" else "Filtros ▾",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1
-                                    )
-                                },
-                                shape = RoundedCornerShape(50)
-                            )
-                            DropdownMenu(
-                                expanded = showAccountFilterMenu,
-                                onDismissRequest = { showAccountFilterMenu = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            "Todas as Contas",
-                                            fontWeight = if (selectedAccountFilter == null) FontWeight.ExtraBold else FontWeight.Normal
-                                        )
-                                    },
-                                    onClick = {
-                                        selectedAccountFilter = null
-                                        showAccountFilterMenu = false
-                                    }
-                                )
-                                visibleAccounts.forEach { acc ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                "${acc.emoji} ${acc.name}",
-                                                fontWeight = if (selectedAccountFilter == acc.id) FontWeight.ExtraBold else FontWeight.Normal
-                                            )
-                                        },
-                                        onClick = {
-                                            selectedAccountFilter = acc.id
-                                            showAccountFilterMenu = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-
-                        listOf(
-                            "ALL" to "Todos",
-                            "PIX" to "Pix",
-                            "DEBIT" to "Débito",
-                            "CREDIT" to "Fatura",
-                            "CASH" to "Dinheiro",
-                            "TRANSFER" to "Transf.",
-                            "INCOME" to "Entradas"
-                        ).forEach { (code, label) ->
-                            FilterChip(
-                                selected = typeFilter == code,
-                                onClick = { typeFilter = code },
-                                label = {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                },
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier.testTag("extrato_type_filter_$code")
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        if (activeSubTab == 0) {
-            // DAILY TRANSACTIONS & STATEMENT LIST
-            if (monthTransactions.isEmpty()) {
-                item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(cardRadius),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.ReceiptLong,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(40.dp)
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = "Nenhum lançamento nesta visualização",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Toque em '+ Novo Lançamento' para registrar Despesas (à vista ou no crédito parcelado), Receitas ou Transferências entre contas.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
-                }
-            } else {
-                items(monthTransactions, key = { it.id }) { tx ->
-                    TransactionItemCard(
-                        tx = tx,
-                        onEdit = { onEditTransaction(tx) },
-                        onRepeat = { onRepeatTransaction(tx) },
-                        onToggleCreditPaid = {
-                            val newPaid = !tx.isPaid
-                            onSetCreditTransactionPaid(tx, newPaid, tx.accountId, tx.accountName)
-                            triggerFeedback(
-                                if (newPaid) "Parcela marcada como Paga e descontada de ${tx.accountName}!"
-                                else "Parcela voltou para Em Aberto na fatura"
-                            )
-                        },
-                        onDelete = { deletingTransaction = tx }
-                    )
-                }
-            }
-        } else {
-            // RECURRING SUBSCRIPTIONS & MONTHLY COSTS LIST
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(cardRadius),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Custos Mensais Sincronizados com a Agenda",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Ao criar ou editar um custo mensal com dia de vencimento, ele aparece automaticamente na Agenda de Tarefas.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        FilledTonalButton(
-                            onClick = {
-                                onAutoPostAllSubscriptions()
-                                triggerFeedback("Custos mensais lançados!")
-                            },
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier.testTag("run_auto_post_subscriptions_btn")
-                        ) {
-                            Icon(imageVector = Icons.Default.Autorenew, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Lançar Todas")
-                        }
-                    }
-                }
-            }
-
-            if (filteredSubscriptions.isEmpty()) {
-                item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(cardRadius),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Autorenew,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(40.dp)
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = "Nenhum custo mensal nesta visualização",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Cadastre contas fixas (Aluguel, Luz, Internet, Academia, Cartão) compartilhadas ou individuais para criar lembretes automáticos na Agenda.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
-                }
-            } else {
-                items(filteredSubscriptions, key = { it.id }) { sub ->
-                    SubscriptionBillCard(
-                        subscription = sub,
-                        selectedYearMonth = selectedYearMonth,
-                        onPostForMonth = {
-                            onPostSubscriptionNow(sub)
-                            triggerFeedback("${sub.title} lançada no mês!")
-                        },
-                        onEdit = {
-                            editingSubscription = sub
-                            showAddSubscriptionDialog = true
-                        },
-                        onDelete = { deletingSubscription = sub }
-                    )
-                }
             }
         }
     }
@@ -813,7 +567,7 @@ fun FinancesScreen(
                 showAddSubscriptionDialog = false
                 editingSubscription = null
             },
-            onSave = { title, amountOrig, currency, category, bucket, dueDay, reminderDays, autoPost, privacyScope, syncToAgenda ->
+            onSave = { title, amountOrig, currency, category, bucket, dueDay, reminderDays, autoPost, privacyScope, syncToAgenda, digitableLine, pixCode ->
                 if (existingSub == null) {
                     onAddSubscription(
                         title,
@@ -825,7 +579,9 @@ fun FinancesScreen(
                         reminderDays,
                         autoPost,
                         privacyScope,
-                        syncToAgenda
+                        syncToAgenda,
+                        digitableLine,
+                        pixCode
                     )
                     triggerFeedback("Custo mensal '$title' criado com sucesso!")
                 } else {
@@ -840,7 +596,9 @@ fun FinancesScreen(
                         reminderDays,
                         autoPost,
                         privacyScope,
-                        syncToAgenda
+                        syncToAgenda,
+                        digitableLine,
+                        pixCode
                     )
                     triggerFeedback("Custo mensal '$title' atualizado!")
                 }
@@ -1007,10 +765,12 @@ fun TransactionItemCard(
             }
             isTransfer -> "Transf."
             isIncome -> if (tx.isRecurring) "Recorrente" else "Receita"
+            !tx.isPaid -> "⏳ Pendente"
             else -> when (tx.resolvedPaymentMethod) {
                 "PIX" -> "Pix"
                 "DEBIT" -> "Débito"
                 "CASH" -> "Dinheiro"
+                "BOLETO" -> "Boleto"
                 else -> "À vista"
             }
         }
@@ -1187,12 +947,19 @@ fun TransactionItemCard(
                         }
                     }
 
+                    if (tx.digitableLine.isNotBlank() || tx.pixCode.isNotBlank()) {
+                        BillCodesCopyBar(
+                            digitableLine = tx.digitableLine,
+                            pixCode = tx.pixCode
+                        )
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (tx.isCreditCard) {
+                        if (tx.isCreditCard || (tx.type == "EXPENSE" && !tx.isPaid)) {
                             TextButton(
                                 onClick = onToggleCreditPaid,
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
@@ -1266,201 +1033,284 @@ fun SubscriptionBillCard(
     val isPostedForMonth = subscription.lastPostedYearMonth == selectedYearMonth
     val isPersonal = subscription.privacyScope == PrivacyScope.PERSONAL
     val isSyncedToAgenda = subscription.syncDueDayToCalendar || subscription.linkedTaskId.isNotBlank()
+    val hasPaymentCodes = subscription.digitableLine.isNotBlank() || subscription.pixCode.isNotBlank()
+    var expanded by remember { mutableStateOf(false) }
 
-    Card(
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(cardRadius))
+            .clickable { expanded = !expanded }
             .testTag("subscription_card_${subscription.id}"),
         shape = RoundedCornerShape(cardRadius),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        )
     ) {
-        Column(modifier = Modifier.padding(18.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            // Linha 1 (compacta): Título + Valor (tnum) + Status/Ação principal
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = subscription.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "${subscription.category} • Pagar até dia ${subscription.dueDayOfMonth} de cada mês",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = subscription.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
 
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = formatCurrencyBrl(subscription.amountBrl, hideValues),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    if (subscription.currency != "BRL") {
-                        Text(
-                            text = formatCurrencyOriginal(subscription.amountOriginal, subscription.currency),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
+                Spacer(modifier = Modifier.width(8.dp))
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Scope & Agenda sync badges
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = if (isPersonal) {
-                        MaterialTheme.colorScheme.tertiaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                    }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (isPersonal) Icons.Default.Lock else Icons.Default.FamilyRestroom,
-                            contentDescription = null,
-                            modifier = Modifier.size(13.dp),
-                            tint = if (isPersonal) {
-                                MaterialTheme.colorScheme.onTertiaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            }
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (isPersonal) "Individual (Só Meu)" else "Compartilhada (Família)",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isPersonal) {
-                                MaterialTheme.colorScheme.onTertiaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            }
-                        )
-                    }
-                }
-
-                if (isSyncedToAgenda) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = SavingsGold.copy(alpha = 0.2f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CalendarMonth,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Na Agenda (Dia ${subscription.dueDayOfMonth})",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.NotificationsActive,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(16.dp)
-                    )
                     Text(
-                        text = "Lembrete ${subscription.reminderDaysBefore} dia(s) antes",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = formatCurrencyBrl(subscription.amountBrl, hideValues),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.primary
                     )
-                }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isPostedForMonth) {
                         Surface(
                             shape = RoundedCornerShape(50),
                             color = IncomeEmerald.copy(alpha = 0.15f)
                         ) {
+                            Text(
+                                text = "Paga ✓",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = IncomeEmerald,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable(onClick = onPostForMonth)
+                                .testTag("post_sub_btn_${subscription.id}")
+                        ) {
+                            Text(
+                                text = "Pagar / Lançar",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Linha 2 (compacta): Categoria • Vence dia X • Escopo • Indicador de Código de Barras / Pix
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = buildString {
+                        append(subscription.category)
+                        append(" • Dia ${subscription.dueDayOfMonth}")
+                        append(if (isPersonal) " • 🔒 Individual" else " • 👨‍👩‍👧 Família")
+                        if (hasPaymentCodes) {
+                            append(" • 🧾 Cód./Pix")
+                        }
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                Text(
+                    text = if (expanded) "▲" else "▼",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // Revelação progressiva ao tocar no item:
+            // - Botões de 1 toque Copiar Código de Barras e Copiar Pix (quando salvos)
+            // - Badges de Agenda / Lembrete / Moeda original
+            // - Ações Editar e Excluir
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+                    if (hasPaymentCodes) {
+                        BillCodesCopyBar(
+                            digitableLine = subscription.digitableLine,
+                            pixCode = subscription.pixCode
+                        )
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (isPersonal) {
+                                MaterialTheme.colorScheme.tertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                            }
+                        ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.CheckCircle,
+                                    imageVector = if (isPersonal) Icons.Default.Lock else Icons.Default.FamilyRestroom,
                                     contentDescription = null,
-                                    tint = IncomeEmerald,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(13.dp),
+                                    tint = if (isPersonal) {
+                                        MaterialTheme.colorScheme.onTertiaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    }
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "Paga no mês ✓",
+                                    text = if (isPersonal) "Individual (Só Meu)" else "Compartilhada (Família)",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = IncomeEmerald,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isPersonal) {
+                                        MaterialTheme.colorScheme.onTertiaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    }
                                 )
                             }
                         }
-                    } else {
-                        OutlinedButton(
-                            onClick = onPostForMonth,
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                            modifier = Modifier.testTag("post_sub_btn_${subscription.id}")
-                        ) {
-                            Text("Pagar / Lançar", style = MaterialTheme.typography.labelMedium)
+
+                        if (isSyncedToAgenda) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = SavingsGold.copy(alpha = 0.2f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CalendarMonth,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Na Agenda (Dia ${subscription.dueDayOfMonth})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+
+                        if (subscription.currency != "BRL") {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                            ) {
+                                Text(
+                                    text = formatCurrencyOriginal(subscription.amountOriginal, subscription.currency),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
 
-                    IconButton(
-                        onClick = onEdit,
-                        modifier = Modifier.testTag("edit_sub_btn_${subscription.id}")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = "Editar custo mensal",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.NotificationsActive,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Lembrete ${subscription.reminderDaysBefore} dia(s) antes",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
 
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.testTag("delete_sub_btn_${subscription.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.DeleteOutline,
-                            contentDescription = "Remover assinatura",
-                            tint = MaterialTheme.colorScheme.error
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            TextButton(
+                                onClick = onEdit,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                modifier = Modifier.testTag("edit_sub_btn_${subscription.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Editar custo mensal",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Editar", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            }
+
+                            TextButton(
+                                onClick = onDelete,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                modifier = Modifier.testTag("delete_sub_btn_${subscription.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteOutline,
+                                    contentDescription = "Remover assinatura",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    "Excluir",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1481,6 +1331,7 @@ fun AddTransactionDialog(
     initialTransaction: FinanceTransaction? = null,
     isRepeatingTemplate: Boolean = false,
     presetAccountId: String? = null,
+    fallbackNoticeMessage: String? = null,
     bankAccounts: List<BankAccount> = emptyList(),
     existingTransactions: List<FinanceTransaction> = emptyList(),
     customCategories: List<String> = emptyList(),
@@ -1492,8 +1343,9 @@ fun AddTransactionDialog(
         amountBrl: Double,
         dueEpochDay: Long,
         category: String,
-        digitableLine: String
-    ) -> Unit = { _, _, _, _, _ -> },
+        digitableLine: String,
+        pixCode: String
+    ) -> Unit = { _, _, _, _, _, _ -> },
     onDismiss: () -> Unit,
     onSaveTransaction: (
         title: String,
@@ -1514,7 +1366,8 @@ fun AddTransactionDialog(
         installmentCount: Int,
         isPaid: Boolean,
         paymentMethod: String,
-        digitableLine: String
+        digitableLine: String,
+        pixCode: String
     ) -> Unit
 ) {
     val triggerFeedback = rememberOmniFeedback()
@@ -1525,7 +1378,7 @@ fun AddTransactionDialog(
     val firstAcc = effectiveAccounts.firstOrNull() ?: unlinkedPlaceholder
     val secondAcc = effectiveAccounts.getOrNull(1) ?: firstAcc
 
-    val isCreatingNew = initialTransaction == null || isRepeatingTemplate
+    val isCreatingNew = initialTransaction == null || initialTransaction.id.isBlank() || isRepeatingTemplate
 
     var type by remember(initialTransaction) {
         mutableStateOf(initialTransaction?.type ?: "EXPENSE") // "EXPENSE", "INCOME", "TRANSFER"
@@ -1596,7 +1449,17 @@ fun AddTransactionDialog(
     var digitableLine by remember(initialTransaction) {
         mutableStateOf(initialTransaction?.digitableLine ?: "")
     }
-    var isFutureBoletoDetected by remember { mutableStateOf(false) }
+    var pixCode by remember(initialTransaction) {
+        mutableStateOf(initialTransaction?.pixCode ?: "")
+    }
+    var isFutureBoletoDetected by remember(initialTransaction) {
+        mutableStateOf(
+            initialTransaction != null &&
+                initialTransaction.type == "EXPENSE" &&
+                !initialTransaction.isCreditCard &&
+                !initialTransaction.isPaid
+        )
+    }
     var pendingBatchStatementResult by remember {
         mutableStateOf<com.example.data.FinanceAiExtractionResult?>(null)
     }
@@ -1605,7 +1468,12 @@ fun AddTransactionDialog(
         mutableStateOf((initialTransaction?.installmentCount ?: 1).toString())
     }
     var isCreditPaid by remember(initialTransaction) {
-        mutableStateOf(initialTransaction?.isPaid ?: false)
+        mutableStateOf(
+            when {
+                initialTransaction == null -> true
+                else -> initialTransaction.isPaid
+            }
+        )
     }
 
     val selectedAccount = remember(selectedAccountId, effectiveAccounts) {
@@ -1672,7 +1540,8 @@ fun AddTransactionDialog(
             Text(
                 text = when {
                     isRepeatingTemplate -> "🔁 Repetir Lançamento (Hoje)"
-                    initialTransaction == null -> "+ Novo Lançamento"
+                    isCreatingNew && !fallbackNoticeMessage.isNullOrBlank() -> "📋 Revisar Fatura / Comprovante"
+                    isCreatingNew -> "+ Novo Lançamento"
                     else -> "Editar Lançamento"
                 },
                 style = MaterialTheme.typography.titleLarge,
@@ -1686,6 +1555,36 @@ fun AddTransactionDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (!fallbackNoticeMessage.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFFF59E0B).copy(alpha = 0.14f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("tx_fallback_review_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.NotificationsActive,
+                                contentDescription = null,
+                                tint = Color(0xFFD97706),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = fallbackNoticeMessage,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFB45309)
+                            )
+                        }
+                    }
+                }
                 if (isCreatingNew) {
                     FinanceAiImportBar(
                         label = "🤖 Ler Comprovante Pix, Boleto ou PDF de Fatura (IA)",
@@ -1705,7 +1604,10 @@ fun AddTransactionDialog(
                                     dateDigits = OmniDateMaskUtils.epochDayToDigits(targetEpoch)
                                     category = rec.suggestedCategory
                                     digitableLine = rec.digitableLine
-                                    isFutureBoletoDetected = rec.isFutureBoleto || rec.documentKind == "BOLETO"
+                                    pixCode = rec.pixCode
+                                    val isPendingBill = rec.isFutureBoleto || rec.documentKind == "BOLETO"
+                                    isFutureBoletoDetected = isPendingBill || rec.digitableLine.isNotBlank() || rec.pixCode.isNotBlank()
+                                    isCreditPaid = !isPendingBill && !rec.isCreditCard
                                     if (result.institutionHint.isNotBlank()) {
                                         effectiveAccounts.firstOrNull {
                                             it.name.contains(result.institutionHint, ignoreCase = true) ||
@@ -1729,10 +1631,10 @@ fun AddTransactionDialog(
                     )
                 }
 
-                if (isFutureBoletoDetected || digitableLine.isNotBlank()) {
+                if (isFutureBoletoDetected || digitableLine.isNotBlank() || pixCode.isNotBlank() || type == "EXPENSE") {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFFF59E0B).copy(alpha = 0.14f),
+                        color = Color(0xFFF59E0B).copy(alpha = 0.12f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -1740,7 +1642,7 @@ fun AddTransactionDialog(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "📄 Boleto / Conta Identificada",
+                                text = "📄 Códigos da Fatura / Boleto (Barras e Pix)",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color(0xFFD97706)
@@ -1750,9 +1652,26 @@ fun AddTransactionDialog(
                                 onValueChange = { digitableLine = it },
                                 label = { Text("Linha Digitável / Código de Barras (opcional)") },
                                 singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("tx_digitable_line_input")
                             )
-                            if (parsedAmount > 0.0 && title.isNotBlank()) {
+                            OutlinedTextField(
+                                value = pixCode,
+                                onValueChange = { pixCode = it },
+                                label = { Text("Pix Copia e Cola / QR Code Pix / Chave Pix (opcional)") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("tx_pix_code_input")
+                            )
+                            if (digitableLine.isNotBlank() || pixCode.isNotBlank()) {
+                                BillCodesCopyBar(
+                                    digitableLine = digitableLine,
+                                    pixCode = pixCode
+                                )
+                            }
+                            if ((isFutureBoletoDetected || digitableLine.isNotBlank() || pixCode.isNotBlank()) && parsedAmount > 0.0 && title.isNotBlank()) {
                                 FilledTonalButton(
                                     onClick = {
                                         onSavePendingBoletoToAgenda(
@@ -1760,7 +1679,8 @@ fun AddTransactionDialog(
                                             parsedAmount,
                                             resolvedEpochDay,
                                             category,
-                                            digitableLine.trim()
+                                            digitableLine.trim(),
+                                            pixCode.trim()
                                         )
                                         triggerFeedback("Boleto agendado como Conta Pendente + Alarme na Agenda!")
                                         onDismiss()
@@ -2440,6 +2360,11 @@ fun AddTransactionDialog(
                             destinationAccountId = if (type == "TRANSFER") selectedDestinationAccount.id else "",
                             accounts = effectiveAccounts
                         )
+                        val effectivePaidStatus = when {
+                            type != "EXPENSE" -> true
+                            effectiveIsCredit -> if (isCreatingNew) false else isCreditPaid
+                            else -> isCreditPaid
+                        }
                         onSaveTransaction(
                             finalTitle,
                             parsedAmount,
@@ -2464,9 +2389,10 @@ fun AddTransactionDialog(
                             effectiveRecurring,
                             effectiveIsCredit,
                             if (effectiveIsCredit) parsedInstallments else 1,
-                            if (effectiveIsCredit) isCreditPaid else true,
+                            effectivePaidStatus,
                             effectivePm,
-                            digitableLine.trim()
+                            digitableLine.trim(),
+                            pixCode.trim()
                         )
                         triggerFeedback(
                             if (isCreatingNew) "Lançamento salvo com sucesso!"
@@ -2974,7 +2900,9 @@ fun AddSubscriptionDialog(
         reminderDaysBefore: Int,
         autoPostEnabled: Boolean,
         privacyScope: String,
-        syncDueDayToCalendar: Boolean
+        syncDueDayToCalendar: Boolean,
+        digitableLine: String,
+        pixCode: String
     ) -> Unit
 ) {
     var title by remember(initialSubscription) { mutableStateOf(initialSubscription?.title ?: "") }
@@ -2991,6 +2919,8 @@ fun AddSubscriptionDialog(
     var autoPostEnabled by remember(initialSubscription) { mutableStateOf(initialSubscription?.autoPostEnabled ?: true) }
     var privacyScope by remember(initialSubscription) { mutableStateOf(initialSubscription?.privacyScope ?: PrivacyScope.FAMILY) }
     var syncDueDayToCalendar by remember(initialSubscription) { mutableStateOf(initialSubscription?.syncDueDayToCalendar ?: true) }
+    var digitableLine by remember(initialSubscription) { mutableStateOf(initialSubscription?.digitableLine ?: "") }
+    var pixCode by remember(initialSubscription) { mutableStateOf(initialSubscription?.pixCode ?: "") }
 
     val parsedAmount = amountText.replace(",", ".").toDoubleOrNull() ?: 0.0
     val dueDay = (dueDayText.toIntOrNull() ?: 10).coerceIn(1, 31)
@@ -3155,6 +3085,33 @@ fun AddSubscriptionDialog(
                     }
                 }
 
+                OutlinedTextField(
+                    value = digitableLine,
+                    onValueChange = { digitableLine = it },
+                    label = { Text("Linha Digitável / Código de Barras (opcional)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sub_digitable_line_input")
+                )
+
+                OutlinedTextField(
+                    value = pixCode,
+                    onValueChange = { pixCode = it },
+                    label = { Text("Pix Copia e Cola / Chave Pix (opcional)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sub_pix_code_input")
+                )
+
+                if (digitableLine.isNotBlank() || pixCode.isNotBlank()) {
+                    BillCodesCopyBar(
+                        digitableLine = digitableLine,
+                        pixCode = pixCode
+                    )
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -3186,7 +3143,9 @@ fun AddSubscriptionDialog(
                             reminderDays,
                             autoPostEnabled,
                             privacyScope,
-                            syncDueDayToCalendar
+                            syncDueDayToCalendar,
+                            digitableLine.trim(),
+                            pixCode.trim()
                         )
                         onDismiss()
                     }

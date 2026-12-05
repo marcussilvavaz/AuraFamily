@@ -119,7 +119,9 @@ fun MainFeatureScreen(
     pendingWidgetAction: String? = null,
     onConsumeWidgetAction: () -> Unit = {},
     pendingGlucoseSlot: String? = null,
-    onConsumeGlucoseSlot: () -> Unit = {}
+    onConsumeGlucoseSlot: () -> Unit = {},
+    pendingSharedFinancePayload: com.example.data.SharedFinanceIncomingPayload? = null,
+    onConsumeSharedFinancePayload: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -153,6 +155,17 @@ fun MainFeatureScreen(
     var showAddTransactionDialog by remember { mutableStateOf(false) }
     var editingTransaction by remember { mutableStateOf<FinanceTransaction?>(null) }
     var isRepeatingTransaction by remember { mutableStateOf(false) }
+    var addTransactionFallbackNotice by remember { mutableStateOf<String?>(null) }
+    var isProcessingSharedFinance by remember { mutableStateOf(false) }
+    var sharedFinanceStatusMessage by remember {
+        mutableStateOf("Lendo fatura/comprovante compartilhado...")
+    }
+    var autoSavedSharedBillSummary by remember {
+        mutableStateOf<com.example.data.AutoSavedSharedBillSummary?>(null)
+    }
+    var pendingSharedBatchStatementResult by remember {
+        mutableStateOf<com.example.data.FinanceAiExtractionResult?>(null)
+    }
     var showModularOnboardingModal by rememberSaveable { mutableStateOf(false) }
     var showVoiceCommandSheet by remember { mutableStateOf(false) }
     var startVoiceListeningImmediately by remember { mutableStateOf(true) }
@@ -417,10 +430,12 @@ fun MainFeatureScreen(
         }
     }
 
-    LaunchedEffect(loadedHousehold?.insulinConfigs) {
+    LaunchedEffect(loadedHousehold?.insulinConfigs, customizationConfig.diabetesEnabled) {
         val remoteConfigs = loadedHousehold?.insulinConfigs.orEmpty()
         if (remoteConfigs.isNotEmpty()) {
             healthRepo.syncInsulinConfigsFromRemoteHousehold(remoteConfigs)
+        } else {
+            com.example.alarm.AlarmScheduler.reconcileAndPurgeHealthAlarms(context)
         }
     }
 
@@ -497,7 +512,7 @@ fun MainFeatureScreen(
     }
 
     // PASSO 1: Exibir "Meu Perfil e Módulos" no primeiro acesso como onboarding
-    if ((!customizationConfig.hasCompletedModularOnboarding && pendingWidgetAction.isNullOrBlank()) || showModularOnboardingModal) {
+    if ((!customizationConfig.hasCompletedModularOnboarding && pendingWidgetAction.isNullOrBlank() && pendingSharedFinancePayload == null) || showModularOnboardingModal) {
         Column(modifier = Modifier.fillMaxSize()) {
             AppUpdateTopPillBanner(
                 updateState = updateState,
@@ -629,6 +644,110 @@ fun MainFeatureScreen(
         }
     }
 
+    // Pipeline de compartilhamento externo (Android Share Target -> Finanças com salvamento automático seguro)
+    LaunchedEffect(pendingSharedFinancePayload?.id) {
+        val incomingPayload = pendingSharedFinancePayload ?: return@LaunchedEffect
+        onConsumeSharedFinancePayload()
+        showOmniGuideScreen = false
+        showModularOnboardingModal = false
+        selectedBankForDetailId = null
+        financeSubSection = 0
+        currentTab = 2
+        sharedFinanceStatusMessage = "Lendo fatura/comprovante compartilhado..."
+        isProcessingSharedFinance = true
+
+        val openFallbackSingleReview: (com.example.data.ExtractedSingleReceipt?, String, String) -> Unit = { rec, institutionHint, notice ->
+            val matchedAcc = visibleBankAccounts.firstOrNull { acc ->
+                institutionHint.isNotBlank() && (
+                    acc.name.contains(institutionHint, ignoreCase = true) ||
+                        acc.institution.contains(institutionHint, ignoreCase = true)
+                    )
+            } ?: visibleBankAccounts.firstOrNull()
+            val isPendingBill = rec != null && rec.transactionType == "EXPENSE" && (rec.isFutureBoleto || rec.documentKind == "BOLETO")
+            val targetDate = when {
+                rec == null -> com.example.data.DateCalendarUtils.todayEpochDay()
+                isPendingBill && rec.dueDateEpochDay > 0L -> rec.dueDateEpochDay
+                rec.dateEpochDay > 0L -> rec.dateEpochDay
+                else -> com.example.data.DateCalendarUtils.todayEpochDay()
+            }
+            val effectiveCredit = rec?.isCreditCard == true && !isPendingBill
+            presetTransactionAccountId = matchedAcc?.id
+            isRepeatingTransaction = false
+            addTransactionFallbackNotice = notice.ifBlank {
+                "Revise e confirme os dados extraídos antes de salvar."
+            }
+            editingTransaction = FinanceTransaction(
+                id = "",
+                title = rec?.title.orEmpty(),
+                amountOriginal = rec?.amountBrl ?: 0.0,
+                amountBrl = rec?.amountBrl ?: 0.0,
+                type = rec?.transactionType ?: "EXPENSE",
+                budgetBucket = "NEEDS",
+                category = rec?.suggestedCategory?.ifBlank { "Contas Fixas" } ?: "Contas Fixas",
+                dateEpochDay = targetDate,
+                privacyScope = matchedAcc?.privacyScope ?: com.example.data.PrivacyScope.FAMILY,
+                generateCalendarTask = isPendingBill,
+                accountId = matchedAcc?.id.orEmpty(),
+                accountName = matchedAcc?.name.orEmpty(),
+                isCreditCard = effectiveCredit,
+                installmentCount = (rec?.installmentCount ?: 1).coerceIn(1, 24),
+                isPaid = if ((rec?.transactionType ?: "EXPENSE") == "EXPENSE") (!isPendingBill && !effectiveCredit) else true,
+                paymentMethod = rec?.paymentMethod?.ifBlank { if (isPendingBill) "BOLETO" else "PIX" } ?: "PIX",
+                digitableLine = rec?.digitableLine.orEmpty(),
+                pixCode = rec?.pixCode.orEmpty()
+            )
+            showAddTransactionDialog = true
+        }
+
+        try {
+            val evaluation = com.example.data.GeminiFinanceExtractor.processSharedFinancePayload(
+                context = context,
+                payload = incomingPayload,
+                existingTransactions = transactions
+            )
+            isProcessingSharedFinance = false
+
+            when (evaluation.decision) {
+                com.example.data.SharedBillAutoSaveDecision.AUTO_SAVE -> {
+                    val rec = evaluation.receiptForSaveOrReview
+                    val saveRes = viewModel.autoSaveSharedBillReceipt(
+                        receipt = rec,
+                        institutionHint = evaluation.institutionHint,
+                        overrideMemberColorHex = customizationConfig.profileColorHex
+                    )
+                    saveRes.onSuccess { summary ->
+                        autoSavedSharedBillSummary = summary
+                    }.onFailure { err ->
+                        openFallbackSingleReview(
+                            rec,
+                            evaluation.institutionHint,
+                            err.localizedMessage ?: "Não foi possível salvar automaticamente. Confirme abaixo:"
+                        )
+                    }
+                }
+                com.example.data.SharedBillAutoSaveDecision.FALLBACK_REVIEW_MULTI_STATEMENT -> {
+                    pendingSharedBatchStatementResult = evaluation.extractionResult
+                }
+                com.example.data.SharedBillAutoSaveDecision.FALLBACK_REVIEW_MISSING_AMOUNT_OR_TITLE,
+                com.example.data.SharedBillAutoSaveDecision.FALLBACK_REVIEW_DUPLICATE,
+                com.example.data.SharedBillAutoSaveDecision.FALLBACK_REVIEW_MISSING_API_KEY -> {
+                    openFallbackSingleReview(
+                        evaluation.receiptForSaveOrReview,
+                        evaluation.institutionHint,
+                        evaluation.fallbackReasonPt
+                    )
+                }
+            }
+        } catch (err: Exception) {
+            isProcessingSharedFinance = false
+            openFallbackSingleReview(
+                null,
+                "",
+                err.localizedMessage ?: "Não foi possível ler todos os dados automaticamente. Preencha e confirme abaixo:"
+            )
+        }
+    }
+
     // Keep repository member color synced with persisted profile color on startup
     LaunchedEffect(customizationConfig.profileName, customizationConfig.profileColorHex) {
         if (customizationConfig.profileName.isNotBlank()) {
@@ -673,18 +792,16 @@ fun MainFeatureScreen(
         }
     }
 
-    // Keep Daily Blood Pressure reminder alarm strictly synchronized with explicit module + reminder opt-in
+    // Keep all health alarms (Blood Pressure, Insulin, 1h Post-Meal Glucose) strictly reconciled and purged
     LaunchedEffect(
+        customizationConfig.activeMemberUserId,
         customizationConfig.bloodPressureEnabled,
         customizationConfig.bloodPressureReminderEnabled,
-        customizationConfig.bloodPressureReminderTime
+        customizationConfig.bloodPressureReminderTime,
+        customizationConfig.diabetesEnabled,
+        customizationConfig.pregnancyEnabled
     ) {
-        com.example.alarm.AlarmScheduler.scheduleBloodPressureDailyReminder(
-            context = context,
-            enabled = customizationConfig.bloodPressureEnabled,
-            reminderTimeRaw = customizationConfig.bloodPressureReminderTime,
-            reminderEnabled = customizationConfig.bloodPressureReminderEnabled
-        )
+        com.example.alarm.AlarmScheduler.reconcileAndPurgeHealthAlarms(context)
     }
 
     // Keep Widget finance privacy mask synced
@@ -1525,7 +1642,7 @@ fun MainFeatureScreen(
                                                     onDeleteBankAccount = { accId, accName ->
                                                         viewModel.deleteBankAccount(accId, accName, context)
                                                     },
-                                                    onAddSubscription = { title, amountOrig, currency, cat, bucket, dueDay, remDays, autoPost, privacyScope, syncToAgenda ->
+                                                    onAddSubscription = { title, amountOrig, currency, cat, bucket, dueDay, remDays, autoPost, privacyScope, syncToAgenda, digitableLine, pixCode ->
                                                         viewModel.createSubscriptionBill(
                                                             context = context,
                                                             title = title,
@@ -1538,10 +1655,12 @@ fun MainFeatureScreen(
                                                             autoPostEnabled = autoPost,
                                                             privacyScope = privacyScope,
                                                             syncDueDayToCalendar = syncToAgenda,
-                                                            overrideMemberColorHex = customizationConfig.profileColorHex
+                                                            overrideMemberColorHex = customizationConfig.profileColorHex,
+                                                            digitableLine = digitableLine,
+                                                            pixCode = pixCode
                                                         )
                                                     },
-                                                    onUpdateSubscription = { existing, title, amountOrig, currency, cat, bucket, dueDay, remDays, autoPost, privacyScope, _ ->
+                                                    onUpdateSubscription = { existing, title, amountOrig, currency, cat, bucket, dueDay, remDays, autoPost, privacyScope, _, digitableLine, pixCode ->
                                                         viewModel.updateSubscriptionBill(
                                                             context = context,
                                                             subscriptionId = existing.id,
@@ -1553,7 +1672,9 @@ fun MainFeatureScreen(
                                                             dueDayOfMonth = dueDay,
                                                             reminderDaysBefore = remDays,
                                                             autoPostEnabled = autoPost,
-                                                            privacyScope = privacyScope
+                                                            privacyScope = privacyScope,
+                                                            digitableLine = digitableLine,
+                                                            pixCode = pixCode
                                                         )
                                                     },
                                                     onPostSubscriptionNow = { viewModel.postSingleSubscriptionNow(it) },
@@ -1617,7 +1738,7 @@ fun MainFeatureScreen(
                                                         viewModel.contributeToGoal(goal, amount, recordInMonth)
                                                     },
                                                     onDeleteGoal = { viewModel.deleteSavingsGoal(it) },
-                                                    onAddSubscription = { title, amountOrig, currency, cat, bucket, dueDay, remDays, autoPost, privacyScope, syncToAgenda ->
+                                                    onAddSubscription = { title, amountOrig, currency, cat, bucket, dueDay, remDays, autoPost, privacyScope, syncToAgenda, digitableLine, pixCode ->
                                                         viewModel.createSubscriptionBill(
                                                             context = context,
                                                             title = title,
@@ -1630,10 +1751,12 @@ fun MainFeatureScreen(
                                                             autoPostEnabled = autoPost,
                                                             privacyScope = privacyScope,
                                                             syncDueDayToCalendar = syncToAgenda,
-                                                            overrideMemberColorHex = customizationConfig.profileColorHex
+                                                            overrideMemberColorHex = customizationConfig.profileColorHex,
+                                                            digitableLine = digitableLine,
+                                                            pixCode = pixCode
                                                         )
                                                     },
-                                                    onUpdateSubscription = { existing, title, amountOrig, currency, cat, bucket, dueDay, remDays, autoPost, privacyScope, _ ->
+                                                    onUpdateSubscription = { existing, title, amountOrig, currency, cat, bucket, dueDay, remDays, autoPost, privacyScope, _, digitableLine, pixCode ->
                                                         viewModel.updateSubscriptionBill(
                                                             context = context,
                                                             subscriptionId = existing.id,
@@ -1645,7 +1768,9 @@ fun MainFeatureScreen(
                                                             dueDayOfMonth = dueDay,
                                                             reminderDaysBefore = remDays,
                                                             autoPostEnabled = autoPost,
-                                                            privacyScope = privacyScope
+                                                            privacyScope = privacyScope,
+                                                            digitableLine = digitableLine,
+                                                            pixCode = pixCode
                                                         )
                                                     },
                                                     onPostSubscriptionNow = { viewModel.postSingleSubscriptionNow(it) },
@@ -2352,6 +2477,7 @@ fun MainFeatureScreen(
             initialTransaction = currentEditingTx,
             isRepeatingTemplate = repeatingNow,
             presetAccountId = presetTransactionAccountId,
+            fallbackNoticeMessage = addTransactionFallbackNotice,
             bankAccounts = visibleBankAccounts,
             existingTransactions = transactions,
             customCategories = household.customCategories,
@@ -2374,7 +2500,7 @@ fun MainFeatureScreen(
                     overrideMemberColorHex = customizationConfig.profileColorHex
                 )
             },
-            onSavePendingBoletoToAgenda = { billTitle, amountBrl, dueEpochDay, category, digitableLine ->
+            onSavePendingBoletoToAgenda = { billTitle, amountBrl, dueEpochDay, category, digitableLine, pixCode ->
                 val cleanBillTitle = if (billTitle.startsWith("Pagar:", ignoreCase = true)) {
                     billTitle.trim()
                 } else {
@@ -2387,6 +2513,9 @@ fun MainFeatureScreen(
                     append("Boleto/Conta pendente (IA) • Valor: R$ ${String.format(java.util.Locale.US, "%.2f", amountBrl)}")
                     if (digitableLine.isNotBlank()) {
                         append("\nLinha digitável: $digitableLine")
+                    }
+                    if (pixCode.isNotBlank()) {
+                        append("\nPix Copia e Cola: $pixCode")
                     }
                 }
                 viewModel.createTask(
@@ -2416,9 +2545,10 @@ fun MainFeatureScreen(
                 editingTransaction = null
                 isRepeatingTransaction = false
                 presetTransactionAccountId = null
+                addTransactionFallbackNotice = null
             },
-            onSaveTransaction = { title, amountOrig, currency, type, bucket, cat, dateEpoch, privacyScope, generateCalendarTask, accountId, accountName, destinationAccountId, destinationAccountName, isRecurring, isCreditCard, installmentCount, isPaid, paymentMethod, digitableLine ->
-                if (currentEditingTx != null && !repeatingNow) {
+            onSaveTransaction = { title, amountOrig, currency, type, bucket, cat, dateEpoch, privacyScope, generateCalendarTask, accountId, accountName, destinationAccountId, destinationAccountName, isRecurring, isCreditCard, installmentCount, isPaid, paymentMethod, digitableLine, pixCode ->
+                if (currentEditingTx != null && currentEditingTx.id.isNotBlank() && !repeatingNow) {
                     viewModel.updateTransaction(
                         transactionId = currentEditingTx.id,
                         title = title,
@@ -2437,7 +2567,8 @@ fun MainFeatureScreen(
                         isCreditCard = isCreditCard,
                         isPaid = isPaid,
                         paymentMethod = paymentMethod,
-                        digitableLine = digitableLine
+                        digitableLine = digitableLine,
+                        pixCode = pixCode
                     )
                 } else {
                     viewModel.createTransaction(
@@ -2460,9 +2591,79 @@ fun MainFeatureScreen(
                         installmentCount = installmentCount,
                         isPaid = isPaid,
                         paymentMethod = paymentMethod,
-                        digitableLine = digitableLine
+                        digitableLine = digitableLine,
+                        pixCode = pixCode
                     )
                 }
+            }
+        )
+    }
+
+    if (isProcessingSharedFinance) {
+        SharedBillProcessingDialog(statusMessage = sharedFinanceStatusMessage)
+    }
+
+    autoSavedSharedBillSummary?.let { savedSummary ->
+        SharedBillAutoSavedConfirmationSheet(
+            summary = savedSummary,
+            onEdit = {
+                val targetTx = transactions.firstOrNull { it.id == savedSummary.transactionId && it.id.isNotBlank() }
+                    ?: FinanceTransaction(
+                        id = savedSummary.transactionId,
+                        title = savedSummary.title,
+                        amountOriginal = savedSummary.amountBrl,
+                        amountBrl = savedSummary.amountBrl,
+                        type = savedSummary.type,
+                        budgetBucket = "NEEDS",
+                        category = savedSummary.category,
+                        dateEpochDay = savedSummary.dateEpochDay,
+                        privacyScope = savedSummary.privacyScope,
+                        accountId = savedSummary.accountId,
+                        accountName = savedSummary.accountName,
+                        isPaid = savedSummary.isPaid,
+                        paymentMethod = savedSummary.paymentMethod,
+                        digitableLine = savedSummary.digitableLine,
+                        pixCode = savedSummary.pixCode
+                    )
+                autoSavedSharedBillSummary = null
+                addTransactionFallbackNotice = null
+                isRepeatingTransaction = false
+                editingTransaction = targetTx
+                showAddTransactionDialog = true
+            },
+            onUndo = {
+                autoSavedSharedBillSummary = null
+                viewModel.undoAutoSavedSharedBill(context, savedSummary)
+            },
+            onDismiss = {
+                autoSavedSharedBillSummary = null
+            }
+        )
+    }
+
+    pendingSharedBatchStatementResult?.let { batchResult ->
+        val defaultAccId = visibleBankAccounts.firstOrNull { acc ->
+            batchResult.institutionHint.isNotBlank() && (
+                acc.name.contains(batchResult.institutionHint, ignoreCase = true) ||
+                    acc.institution.contains(batchResult.institutionHint, ignoreCase = true)
+                )
+        }?.id ?: visibleBankAccounts.firstOrNull()?.id.orEmpty()
+
+        BatchStatementImportReviewDialog(
+            items = batchResult.statementItems,
+            institutionHint = batchResult.institutionHint,
+            bankAccounts = visibleBankAccounts,
+            defaultAccountId = defaultAccId,
+            existingTransactions = transactions,
+            onDismiss = { pendingSharedBatchStatementResult = null },
+            onConfirmImport = { targetAcc, selectedItems ->
+                viewModel.batchImportStatementTransactions(
+                    account = targetAcc,
+                    items = selectedItems,
+                    privacyScope = com.example.data.PrivacyScope.FAMILY,
+                    overrideMemberColorHex = customizationConfig.profileColorHex
+                )
+                pendingSharedBatchStatementResult = null
             }
         )
     }

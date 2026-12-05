@@ -60,19 +60,48 @@ class TaskAndBillAlarmReceiver : BroadcastReceiver() {
             val vibrateEnabled = intent.getBooleanExtra(EXTRA_VIBRATE, true)
             val isBillReminder = intent.getBooleanExtra(EXTRA_IS_BILL, false)
             val openGlucoseSlot = intent.getStringExtra(EXTRA_OPEN_GLUCOSE_SLOT).orEmpty()
+            val isInsulinAlarm = intent.getBooleanExtra(EXTRA_IS_INSULIN_ALARM, false)
+            val insulinConfigId = intent.getStringExtra(EXTRA_INSULIN_CONFIG_ID).orEmpty()
             val isBloodPressureAlarm = notificationId == BLOOD_PRESSURE_NOTIFICATION_ID ||
-                intent.getBooleanExtra(EXTRA_IS_BLOOD_PRESSURE_ALARM, false)
+                intent.getBooleanExtra(EXTRA_IS_BLOOD_PRESSURE_ALARM, false) ||
+                title.contains("Pressão Arterial", ignoreCase = true)
+            val isGlucoseAlarm = notificationId == POST_MEAL_GLUCOSE_NOTIFICATION_ID ||
+                openGlucoseSlot.isNotBlank() ||
+                title.contains("Medir sua Glicemia", ignoreCase = true)
 
-            if (isBloodPressureAlarm) {
-                val cfg = CustomizationRepository(context).configFlow.value
-                if (!cfg.bloodPressureEnabled ||
-                    !cfg.bloodPressureReminderEnabled ||
-                    AlarmScheduler.parseBloodPressureHourMinuteOrNull(cfg.bloodPressureReminderTime) == null
-                ) {
-                    TaskTonePreviewPlayer.stopAllAudio(context, dismissRingingNotification = true)
-                    AlarmScheduler.cancelBloodPressureDailyReminder(context)
-                    return
+            val appContext = context.applicationContext
+            val customRepo = CustomizationRepository(appContext)
+            val cfg = customRepo.configFlow.value
+            val currentUid = AlarmScheduler.resolveCurrentAuthenticatedMemberUid(appContext, cfg)
+            val currentName = AlarmScheduler.resolveCurrentAuthenticatedMemberName(appContext, cfg, currentUid)
+            val healthSettings = customRepo.healthSettingsForMember(currentUid)
+
+            if (isBloodPressureAlarm && (
+                    !healthSettings.bloodPressureEnabled ||
+                        !healthSettings.bloodPressureReminderEnabled ||
+                        AlarmScheduler.parseBloodPressureHourMinuteOrNull(healthSettings.bloodPressureReminderTime) == null
+                    )
+            ) {
+                TaskTonePreviewPlayer.stopAllAudio(context, dismissRingingNotification = true)
+                AlarmScheduler.cancelBloodPressureDailyReminder(context)
+                AlarmScheduler.cancelPendingBroadcastById(context, notificationId)
+                return
+            }
+
+            if ((isInsulinAlarm || insulinConfigId.isNotBlank()) && !healthSettings.diabetesEnabled) {
+                TaskTonePreviewPlayer.stopAllAudio(context, dismissRingingNotification = true)
+                if (insulinConfigId.isNotBlank()) {
+                    AlarmScheduler.cancelInsulinScheduleAlarm(context, insulinConfigId)
                 }
+                AlarmScheduler.cancelPendingBroadcastById(context, notificationId)
+                return
+            }
+
+            if (isGlucoseAlarm && !healthSettings.diabetesEnabled) {
+                TaskTonePreviewPlayer.stopAllAudio(context, dismissRingingNotification = true)
+                AlarmScheduler.cancelPostMealGlucoseAlarm(context)
+                AlarmScheduler.cancelPendingBroadcastById(context, notificationId)
+                return
             }
 
             TaskTonePreviewPlayer.stopAllAudio(context, dismissRingingNotification = true)
@@ -97,22 +126,68 @@ class TaskAndBillAlarmReceiver : BroadcastReceiver() {
         val message = intent.getStringExtra(EXTRA_MESSAGE) ?: "Você tem uma tarefa, conta ou medição agendada para agora."
         val isBillReminder = intent.getBooleanExtra(EXTRA_IS_BILL, false)
         val openGlucoseSlot = intent.getStringExtra(EXTRA_OPEN_GLUCOSE_SLOT).orEmpty()
-        val isInsulinAlarm = intent.getBooleanExtra(EXTRA_IS_INSULIN_ALARM, false)
+        val isInsulinAlarm = intent.getBooleanExtra(EXTRA_IS_INSULIN_ALARM, false) ||
+            title.contains("Hora da Insulina", ignoreCase = true)
         val insulinConfigId = intent.getStringExtra(EXTRA_INSULIN_CONFIG_ID).orEmpty()
         val isBloodPressureAlarm = notificationId == BLOOD_PRESSURE_NOTIFICATION_ID ||
-            intent.getBooleanExtra(EXTRA_IS_BLOOD_PRESSURE_ALARM, false)
+            intent.getBooleanExtra(EXTRA_IS_BLOOD_PRESSURE_ALARM, false) ||
+            title.contains("Pressão Arterial", ignoreCase = true)
+        val isGlucoseAlarm = notificationId == POST_MEAL_GLUCOSE_NOTIFICATION_ID ||
+            openGlucoseSlot.isNotBlank() ||
+            title.contains("Medir sua Glicemia", ignoreCase = true)
 
-        val customRepo = CustomizationRepository(context)
+        val appContext = context.applicationContext
+        val customRepo = CustomizationRepository(appContext)
         val config = customRepo.configFlow.value
+        val currentUid = AlarmScheduler.resolveCurrentAuthenticatedMemberUid(appContext, config)
+        val currentName = AlarmScheduler.resolveCurrentAuthenticatedMemberName(appContext, config, currentUid)
+        val healthSettings = customRepo.healthSettingsForMember(currentUid)
 
+        // KILL-SWITCH 1: Pressão Arterial
         if (isBloodPressureAlarm && (
-                !config.bloodPressureEnabled ||
-                    !config.bloodPressureReminderEnabled ||
-                    AlarmScheduler.parseBloodPressureHourMinuteOrNull(config.bloodPressureReminderTime) == null
+                !healthSettings.bloodPressureEnabled ||
+                    !healthSettings.bloodPressureReminderEnabled ||
+                    AlarmScheduler.parseBloodPressureHourMinuteOrNull(healthSettings.bloodPressureReminderTime) == null
                 )
         ) {
             TaskTonePreviewPlayer.stopAllAudio(context, dismissRingingNotification = true)
             AlarmScheduler.cancelBloodPressureDailyReminder(context)
+            AlarmScheduler.cancelPendingBroadcastById(context, notificationId)
+            return
+        }
+
+        // KILL-SWITCH 2: Insulina (módulo desligado, horário inexistente/desativado ou pertencente a outro membro)
+        if (isInsulinAlarm || insulinConfigId.isNotBlank()) {
+            val healthRepo = HealthRepository(appContext)
+            val matchedConfig = healthRepo.stateFlow.value.insulinConfigs.firstOrNull { cfg ->
+                (insulinConfigId.isNotBlank() && cfg.id == insulinConfigId) ||
+                    ("insulin_${cfg.id}").hashCode() == notificationId
+            }
+            val isValidForCurrentMember = healthSettings.diabetesEnabled &&
+                matchedConfig != null &&
+                matchedConfig.alarmEnabled &&
+                AlarmScheduler.isInsulinConfigOwnedByCurrentMember(
+                    context = appContext,
+                    config = matchedConfig,
+                    currentUid = currentUid,
+                    currentName = currentName
+                )
+            if (!isValidForCurrentMember) {
+                TaskTonePreviewPlayer.stopAllAudio(context, dismissRingingNotification = true)
+                if (insulinConfigId.isNotBlank()) {
+                    AlarmScheduler.cancelInsulinScheduleAlarm(context, insulinConfigId)
+                }
+                matchedConfig?.let { AlarmScheduler.cancelInsulinScheduleAlarm(context, it.id) }
+                AlarmScheduler.cancelPendingBroadcastById(context, notificationId)
+                return
+            }
+        }
+
+        // KILL-SWITCH 3: Glicemia / Cronômetro 1h Pós-Refeição
+        if (isGlucoseAlarm && !healthSettings.diabetesEnabled) {
+            TaskTonePreviewPlayer.stopAllAudio(context, dismissRingingNotification = true)
+            AlarmScheduler.cancelPostMealGlucoseAlarm(context)
+            AlarmScheduler.cancelPendingBroadcastById(context, notificationId)
             return
         }
 
@@ -123,9 +198,9 @@ class TaskAndBillAlarmReceiver : BroadcastReceiver() {
             if (isBillReminder) config.billVibrateEnabled else config.taskVibrateEnabled
         )
 
-        if (notificationId == 7701) {
+        if (notificationId == POST_MEAL_GLUCOSE_NOTIFICATION_ID) {
             runCatching {
-                HealthRepository(context.applicationContext).markPostMealTimerFinished()
+                HealthRepository(appContext).markPostMealTimerFinished()
             }
         }
 
@@ -149,7 +224,7 @@ class TaskAndBillAlarmReceiver : BroadcastReceiver() {
             openGlucoseSlot = openGlucoseSlot
         )
 
-        // Automatically re-schedule recurring daily reminders for the next day
+        // Automatically re-schedule recurring daily reminders for the next day ONLY if module & reminder remain active
         if (notificationId == 7799 && config.morningSummaryEnabled) {
             runCatching {
                 AlarmScheduler.scheduleMorningSummary(
@@ -158,21 +233,27 @@ class TaskAndBillAlarmReceiver : BroadcastReceiver() {
                     minute = config.morningSummaryMinute
                 )
             }
-        } else if (isBloodPressureAlarm && config.bloodPressureEnabled && config.bloodPressureReminderEnabled) {
+        } else if (isBloodPressureAlarm && healthSettings.bloodPressureEnabled && healthSettings.bloodPressureReminderEnabled) {
             runCatching {
                 AlarmScheduler.scheduleBloodPressureDailyReminder(
                     context = context,
                     enabled = true,
-                    reminderTimeRaw = config.bloodPressureReminderTime,
+                    reminderTimeRaw = healthSettings.bloodPressureReminderTime,
                     reminderEnabled = true
                 )
             }
-        } else if (isInsulinAlarm && insulinConfigId.isNotBlank()) {
+        } else if ((isInsulinAlarm || insulinConfigId.isNotBlank()) && healthSettings.diabetesEnabled) {
             runCatching {
-                val healthRepo = HealthRepository(context.applicationContext)
-                val cfg = healthRepo.stateFlow.value.insulinConfigs.firstOrNull { it.id == insulinConfigId }
-                if (cfg != null && cfg.alarmEnabled) {
-                    AlarmScheduler.scheduleSingleInsulinAlarm(context.applicationContext, cfg)
+                val healthRepo = HealthRepository(appContext)
+                val cfg = healthRepo.stateFlow.value.insulinConfigs.firstOrNull {
+                    (insulinConfigId.isNotBlank() && it.id == insulinConfigId) ||
+                        ("insulin_${it.id}").hashCode() == notificationId
+                }
+                if (cfg != null &&
+                    cfg.alarmEnabled &&
+                    AlarmScheduler.isInsulinConfigOwnedByCurrentMember(appContext, cfg, currentUid, currentName)
+                ) {
+                    AlarmScheduler.scheduleSingleInsulinAlarm(appContext, cfg)
                 }
             }
         }
@@ -180,6 +261,7 @@ class TaskAndBillAlarmReceiver : BroadcastReceiver() {
 
     companion object {
         const val BLOOD_PRESSURE_NOTIFICATION_ID = 7788
+        const val POST_MEAL_GLUCOSE_NOTIFICATION_ID = 7701
         const val ACTION_STOP_ALARM = "com.auramanager.app.ACTION_STOP_ALARM"
         const val ACTION_SNOOZE_ALARM = "com.auramanager.app.ACTION_SNOOZE_ALARM"
         const val EXTRA_TITLE = "extra_alarm_title"
@@ -644,15 +726,157 @@ object AlarmScheduler {
         alarmManager.cancel(pendingIntent)
     }
 
+    private const val SCHEDULER_PREFS_NAME = "aura_alarm_scheduler_prefs"
+    private const val KEY_TRACKED_INSULIN_IDS = "tracked_insulin_config_ids"
+
+    private fun isPlaceholderIdentity(raw: String): Boolean {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return true
+        return clean.equals("local_offline_user", ignoreCase = true) ||
+            clean.equals("default", ignoreCase = true) ||
+            clean.equals("Você", ignoreCase = true) ||
+            clean.equals("Voce", ignoreCase = true) ||
+            clean.equals("VO", ignoreCase = true) ||
+            clean.equals("Família Omni", ignoreCase = true) ||
+            clean.equals("Membro", ignoreCase = true) ||
+            clean.equals("member_admin", ignoreCase = true)
+    }
+
+    fun resolveCurrentAuthenticatedMemberUid(
+        context: Context,
+        config: com.example.data.AppCustomizationConfig = CustomizationRepository(context.applicationContext).configFlow.value
+    ): String {
+        val authUid = runCatching {
+            com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
+        }.getOrDefault("").trim()
+        if (authUid.isNotBlank()) return authUid
+        if (config.activeMemberUserId.isNotBlank()) return config.activeMemberUserId.trim()
+        val profileUid = runCatching {
+            LocalOfflineStore(context.applicationContext).userProfileFlow.value.uid.trim()
+        }.getOrDefault("")
+        return profileUid
+    }
+
+    fun resolveCurrentAuthenticatedMemberName(
+        context: Context,
+        config: com.example.data.AppCustomizationConfig = CustomizationRepository(context.applicationContext).configFlow.value,
+        currentUid: String = resolveCurrentAuthenticatedMemberUid(context, config)
+    ): String {
+        val authName = runCatching {
+            com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.displayName.orEmpty()
+        }.getOrDefault("").trim()
+        if (authName.isNotBlank() && !isPlaceholderIdentity(authName)) return authName
+        if (config.profileName.isNotBlank() && !isPlaceholderIdentity(config.profileName)) {
+            return config.profileName.trim()
+        }
+        val store = runCatching { LocalOfflineStore(context.applicationContext) }.getOrNull()
+        if (currentUid.isNotBlank()) {
+            val badgeName = store?.householdFlow?.value?.members
+                ?.firstOrNull { it.userId == currentUid }
+                ?.displayName?.trim().orEmpty()
+            if (badgeName.isNotBlank() && !isPlaceholderIdentity(badgeName)) return badgeName
+        }
+        val profileName = store?.userProfileFlow?.value?.displayName?.trim().orEmpty()
+        return if (!isPlaceholderIdentity(profileName)) profileName else ""
+    }
+
+    fun isInsulinConfigOwnedByCurrentMember(
+        context: Context,
+        config: InsulinScheduleConfig,
+        currentUid: String = resolveCurrentAuthenticatedMemberUid(context),
+        currentName: String = resolveCurrentAuthenticatedMemberName(context, currentUid = currentUid)
+    ): Boolean {
+        val cfgUid = config.memberId.trim()
+        val cfgName = config.memberName.trim()
+        val hasExplicitOwnerId = cfgUid.isNotBlank() && !isPlaceholderIdentity(cfgUid)
+        val hasExplicitOwnerName = cfgName.isNotBlank() && !isPlaceholderIdentity(cfgName)
+
+        if (!hasExplicitOwnerId && !hasExplicitOwnerName) {
+            return true
+        }
+
+        val cleanCurrentUid = currentUid.trim().takeIf { !isPlaceholderIdentity(it) }.orEmpty()
+        val cleanCurrentName = currentName.trim().takeIf { !isPlaceholderIdentity(it) }.orEmpty()
+
+        if (cleanCurrentUid.isNotBlank() && (
+                cfgUid.equals(cleanCurrentUid, ignoreCase = true) ||
+                    cfgName.equals(cleanCurrentUid, ignoreCase = true)
+                )
+        ) {
+            return true
+        }
+        if (cleanCurrentName.isNotBlank() && (
+                cfgName.equals(cleanCurrentName, ignoreCase = true) ||
+                    cfgUid.equals(cleanCurrentName, ignoreCase = true)
+                )
+        ) {
+            return true
+        }
+        return false
+    }
+
+    fun cancelPendingBroadcastById(context: Context, notificationId: Int) {
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(notificationId)
+        }
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val intent = Intent(context, TaskAndBillAlarmReceiver::class.java)
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            notificationId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        alarmManager.cancel(pendingIntent)
+        PendingIntent.getBroadcast(
+            context,
+            notificationId,
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )?.let { existing ->
+            alarmManager.cancel(existing)
+            runCatching { existing.cancel() }
+        }
+    }
+
+    private fun getTrackedInsulinConfigIds(context: Context): Set<String> {
+        val prefs = context.applicationContext.getSharedPreferences(SCHEDULER_PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getStringSet(KEY_TRACKED_INSULIN_IDS, emptySet())?.toSet().orEmpty()
+    }
+
+    private fun recordTrackedInsulinConfigId(context: Context, configId: String) {
+        if (configId.isBlank()) return
+        val prefs = context.applicationContext.getSharedPreferences(SCHEDULER_PREFS_NAME, Context.MODE_PRIVATE)
+        val updated = getTrackedInsulinConfigIds(context).toMutableSet().apply { add(configId) }
+        prefs.edit().putStringSet(KEY_TRACKED_INSULIN_IDS, updated).apply()
+    }
+
+    private fun removeTrackedInsulinConfigId(context: Context, configId: String) {
+        if (configId.isBlank()) return
+        val prefs = context.applicationContext.getSharedPreferences(SCHEDULER_PREFS_NAME, Context.MODE_PRIVATE)
+        val current = getTrackedInsulinConfigIds(context)
+        if (configId in current) {
+            val updated = current.toMutableSet().apply { remove(configId) }
+            prefs.edit().putStringSet(KEY_TRACKED_INSULIN_IDS, updated).apply()
+        }
+    }
+
     fun schedulePostMealGlucoseAlarm(
         context: Context,
         triggerAtMillis: Long,
         mealLabel: String
     ): Boolean {
+        val customRepo = CustomizationRepository(context.applicationContext)
+        val currentUid = resolveCurrentAuthenticatedMemberUid(context, customRepo.configFlow.value)
+        val healthSettings = customRepo.healthSettingsForMember(currentUid)
+        if (!healthSettings.diabetesEnabled || triggerAtMillis <= System.currentTimeMillis()) {
+            cancelPostMealGlucoseAlarm(context)
+            return false
+        }
         ensureNotificationChannel(context)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
-        val config = CustomizationRepository(context).configFlow.value
-        val notificationId = 7701
+        val config = customRepo.configFlow.value
+        val notificationId = TaskAndBillAlarmReceiver.POST_MEAL_GLUCOSE_NOTIFICATION_ID
         val normalizedSlot = DiabetesSlotCatalog.slotForPostMealTimer(mealLabel, 3600)
         val intent = Intent(context, TaskAndBillAlarmReceiver::class.java).apply {
             putExtra(TaskAndBillAlarmReceiver.EXTRA_TITLE, "🩸 Omni • Hora de Medir sua Glicemia ($normalizedSlot)!")
@@ -681,27 +905,38 @@ object AlarmScheduler {
     }
 
     fun cancelPostMealGlucoseAlarm(context: Context) {
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        val notificationId = 7701
-        val intent = Intent(context, TaskAndBillAlarmReceiver::class.java)
-        val pendingIntent = PendingIntent.getBroadcast(
-            context,
-            notificationId,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        alarmManager.cancel(pendingIntent)
+        cancelPendingBroadcastById(context, TaskAndBillAlarmReceiver.POST_MEAL_GLUCOSE_NOTIFICATION_ID)
     }
 
     fun syncInsulinScheduleAlarms(
         context: Context,
         configs: List<InsulinScheduleConfig>
     ) {
+        val appContext = context.applicationContext
+        val customRepo = CustomizationRepository(appContext)
+        val appConfig = customRepo.configFlow.value
+        val currentUid = resolveCurrentAuthenticatedMemberUid(appContext, appConfig)
+        val currentName = resolveCurrentAuthenticatedMemberName(appContext, appConfig, currentUid)
+        val healthSettings = customRepo.healthSettingsForMember(currentUid)
+
+        val currentIds = configs.map { it.id }.toSet()
+        val staleIds = getTrackedInsulinConfigIds(appContext) - currentIds
+        staleIds.forEach { staleId ->
+            cancelInsulinScheduleAlarm(appContext, staleId)
+        }
+
+        if (!healthSettings.diabetesEnabled) {
+            configs.forEach { cfg ->
+                cancelInsulinScheduleAlarm(appContext, cfg.id)
+            }
+            return
+        }
+
         for (cfg in configs) {
-            if (cfg.alarmEnabled) {
-                scheduleSingleInsulinAlarm(context, cfg)
+            if (cfg.alarmEnabled && isInsulinConfigOwnedByCurrentMember(appContext, cfg, currentUid, currentName)) {
+                scheduleSingleInsulinAlarm(appContext, cfg)
             } else {
-                cancelInsulinScheduleAlarm(context, cfg.id)
+                cancelInsulinScheduleAlarm(appContext, cfg.id)
             }
         }
     }
@@ -710,13 +945,22 @@ object AlarmScheduler {
         context: Context,
         config: InsulinScheduleConfig
     ): Boolean {
-        if (!config.alarmEnabled) {
+        val appContext = context.applicationContext
+        val customRepo = CustomizationRepository(appContext)
+        val appConfig = customRepo.configFlow.value
+        val currentUid = resolveCurrentAuthenticatedMemberUid(appContext, appConfig)
+        val currentName = resolveCurrentAuthenticatedMemberName(appContext, appConfig, currentUid)
+        val healthSettings = customRepo.healthSettingsForMember(currentUid)
+
+        if (!healthSettings.diabetesEnabled ||
+            !config.alarmEnabled ||
+            !isInsulinConfigOwnedByCurrentMember(appContext, config, currentUid, currentName)
+        ) {
             cancelInsulinScheduleAlarm(context, config.id)
             return false
         }
         ensureNotificationChannel(context)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
-        val appConfig = CustomizationRepository(context).configFlow.value
         val notificationId = ("insulin_${config.id}").hashCode()
 
         val todayEpoch = DateCalendarUtils.todayEpochDay()
@@ -728,7 +972,8 @@ object AlarmScheduler {
         }
 
         val timeFormatted = DateCalendarUtils.formatTime(hour, minute)
-        val memberPart = config.memberId.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+        val ownerLabel = config.memberName.ifBlank { config.memberId }
+        val memberPart = ownerLabel.takeIf { it.isNotBlank() && !isPlaceholderIdentity(it) }?.let { " • $it" }.orEmpty()
         val intent = Intent(context, TaskAndBillAlarmReceiver::class.java).apply {
             putExtra(
                 TaskAndBillAlarmReceiver.EXTRA_TITLE,
@@ -753,6 +998,7 @@ object AlarmScheduler {
         )
         return try {
             scheduleExactOrFallback(alarmManager, triggerAtMillis, pendingIntent)
+            recordTrackedInsulinConfigId(appContext, config.id)
             true
         } catch (_: Exception) {
             false
@@ -760,16 +1006,9 @@ object AlarmScheduler {
     }
 
     fun cancelInsulinScheduleAlarm(context: Context, configId: String) {
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val notificationId = ("insulin_$configId").hashCode()
-        val intent = Intent(context, TaskAndBillAlarmReceiver::class.java)
-        val pendingIntent = PendingIntent.getBroadcast(
-            context,
-            notificationId,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        alarmManager.cancel(pendingIntent)
+        cancelPendingBroadcastById(context, notificationId)
+        removeTrackedInsulinConfigId(context, configId)
     }
 
     fun scheduleSubscriptionReminder(
@@ -997,23 +1236,101 @@ object AlarmScheduler {
             cancelMorningSummary(appContext)
         }
 
-        scheduleBloodPressureDailyReminder(
-            context = appContext,
-            enabled = config.bloodPressureEnabled,
-            reminderTimeRaw = config.bloodPressureReminderTime,
-            reminderEnabled = config.bloodPressureReminderEnabled
-        )
+        reconcileAndPurgeHealthAlarms(appContext)
+    }
 
+    /**
+     * Varredura ativa de limpeza (Purge Sweep) e reconciliação de alarmes de Saúde.
+     * Cancela explicitamente no AlarmManager todos os PendingIntents de Pressão Arterial (7788),
+     * Glicemia Pós-Refeição (7701) e Insulina que não estejam ativos ou cujos módulos estejam
+     * desligados para o membro autenticado neste aparelho, reagendando APENAS alarmes válidos
+     * criados pelo próprio membro com o módulo ativo.
+     */
+    fun reconcileAndPurgeHealthAlarms(context: Context) {
+        val appContext = context.applicationContext
+        val customRepo = CustomizationRepository(appContext)
+        val appConfig = customRepo.configFlow.value
+        val currentUid = resolveCurrentAuthenticatedMemberUid(appContext, appConfig)
+        val currentName = resolveCurrentAuthenticatedMemberName(appContext, appConfig, currentUid)
+        val healthSettings = customRepo.healthSettingsForMember(currentUid)
+        val healthRepo = HealthRepository(appContext)
         val healthState = healthRepo.stateFlow.value
-        val timer = healthState.postMealTimer
-        if (timer.isRunning && !timer.isPaused && timer.targetEndEpochMillis > nowMs) {
-            schedulePostMealGlucoseAlarm(
+
+        // 1. Limpeza de requestCodes legados / fixos de Pressão Arterial
+        val legacyBpRequestCodes = listOf(
+            TaskAndBillAlarmReceiver.BLOOD_PRESSURE_NOTIFICATION_ID,
+            ("bp_reminder").hashCode(),
+            ("bp_daily").hashCode(),
+            ("bp_2130").hashCode(),
+            ("blood_pressure_daily").hashCode()
+        )
+        val hasValidBpAlarm = healthSettings.bloodPressureEnabled &&
+            healthSettings.bloodPressureReminderEnabled &&
+            parseBloodPressureHourMinuteOrNull(healthSettings.bloodPressureReminderTime) != null
+
+        if (!hasValidBpAlarm) {
+            cancelBloodPressureDailyReminder(appContext)
+            legacyBpRequestCodes.forEach { code ->
+                cancelPendingBroadcastById(appContext, code)
+            }
+        } else {
+            legacyBpRequestCodes
+                .filter { it != TaskAndBillAlarmReceiver.BLOOD_PRESSURE_NOTIFICATION_ID }
+                .forEach { code -> cancelPendingBroadcastById(appContext, code) }
+            scheduleBloodPressureDailyReminder(
                 context = appContext,
-                triggerAtMillis = timer.targetEndEpochMillis,
-                mealLabel = timer.mealLabel
+                enabled = true,
+                reminderTimeRaw = healthSettings.bloodPressureReminderTime,
+                reminderEnabled = true
             )
         }
-        syncInsulinScheduleAlarms(appContext, healthState.insulinConfigs)
+
+        // 2. Limpeza e reconciliação de Diabetes (Cronômetro 1h Glicemia + Horários de Insulina)
+        val legacyInsulinConfigIds = listOf(
+            "default",
+            "basal",
+            "bolus",
+            "ins_default",
+            "inscfg_default",
+            "insulin_default",
+            "ins_basal",
+            "ins_bolus"
+        )
+        val allKnownInsulinIds = (
+            healthState.insulinConfigs.map { it.id } +
+                getTrackedInsulinConfigIds(appContext) +
+                legacyInsulinConfigIds
+            ).filter { it.isNotBlank() }.distinct()
+
+        if (!healthSettings.diabetesEnabled) {
+            cancelPostMealGlucoseAlarm(appContext)
+            allKnownInsulinIds.forEach { cfgId ->
+                cancelInsulinScheduleAlarm(appContext, cfgId)
+            }
+        } else {
+            val timer = healthState.postMealTimer
+            if (timer.isRunning && !timer.isPaused && timer.targetEndEpochMillis > System.currentTimeMillis()) {
+                schedulePostMealGlucoseAlarm(
+                    context = appContext,
+                    triggerAtMillis = timer.targetEndEpochMillis,
+                    mealLabel = timer.mealLabel
+                )
+            } else {
+                cancelPostMealGlucoseAlarm(appContext)
+            }
+
+            val validCurrentIds = healthState.insulinConfigs.map { it.id }.toSet()
+            (allKnownInsulinIds - validCurrentIds).forEach { staleId ->
+                cancelInsulinScheduleAlarm(appContext, staleId)
+            }
+            for (cfg in healthState.insulinConfigs) {
+                if (cfg.alarmEnabled && isInsulinConfigOwnedByCurrentMember(appContext, cfg, currentUid, currentName)) {
+                    scheduleSingleInsulinAlarm(appContext, cfg)
+                } else {
+                    cancelInsulinScheduleAlarm(appContext, cfg.id)
+                }
+            }
+        }
     }
 
     fun scheduleMorningSummary(

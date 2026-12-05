@@ -22,8 +22,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,7 +81,8 @@ fun FinanceUltraCompactTopBar(
     onSelectScope: (String) -> Unit,
     isSoloHousehold: Boolean,
     onOpenExportMonth: () -> Unit,
-    onOpenAiImport: (() -> Unit)? = null
+    onOpenAiImport: (() -> Unit)? = null,
+    onOpenAnalyzeMonthWithAi: (() -> Unit)? = null
 ) {
     var showScopeMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
@@ -244,6 +247,21 @@ fun FinanceUltraCompactTopBar(
                                 showMoreMenu = false
                                 onOpenAiImport()
                             }
+                        )
+                    }
+                    if (onOpenAnalyzeMonthWithAi != null) {
+                        DropdownMenuItem(
+                            text = {
+                                Text("Analisar Mês com IA ✨", fontWeight = FontWeight.SemiBold)
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = Color(0xFF10B981))
+                            },
+                            onClick = {
+                                showMoreMenu = false
+                                onOpenAnalyzeMonthWithAi()
+                            },
+                            modifier = Modifier.testTag("analyze_month_ai_menu_item")
                         )
                     }
                 }
@@ -522,14 +540,18 @@ fun FinanceAiImportBar(
     var isAnalyzing by remember { mutableStateOf(false) }
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
 
-    fun analyzePages(pages: List<StagedDocumentPage>) {
+    fun analyzePages(pages: List<StagedDocumentPage>, isPdfSource: Boolean = false) {
         if (pages.isEmpty()) {
             Toast.makeText(context, "Não foi possível processar o arquivo selecionado.", Toast.LENGTH_SHORT).show()
             return
         }
         isAnalyzing = true
         scope.launch {
-            val result = GeminiFinanceExtractor.analyzeFinancePages(context, pages)
+            val result = GeminiFinanceExtractor.analyzeFinancePages(
+                context = context,
+                pages = pages,
+                isPdfSource = isPdfSource
+            )
             isAnalyzing = false
             result.onSuccess { extracted ->
                 onResult(extracted)
@@ -614,7 +636,7 @@ fun FinanceAiImportBar(
                     MedicalDocumentImageProcessor.renderPdfUriToPages(context, uri, maxPages = 10)
                 }
                 if (pages.isNotEmpty()) {
-                    analyzePages(pages)
+                    analyzePages(pages, isPdfSource = true)
                 } else {
                     isAnalyzing = false
                     Toast.makeText(context, "Não foi possível renderizar o PDF selecionado.", Toast.LENGTH_SHORT).show()
@@ -1046,3 +1068,542 @@ fun MonthlyExportDialog(
         }
     )
 }
+
+/**
+ * Reusable 1-tap copy bar for Barcode (`digitableLine`) and Pix (`pixCode`).
+ * When both exist on the same bill, displays BOTH independent buttons side-by-side.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun BillCodesCopyBar(
+    digitableLine: String,
+    pixCode: String,
+    modifier: Modifier = Modifier
+) {
+    val cleanBarcode = digitableLine.trim()
+    val cleanPix = pixCode.trim()
+    if (cleanBarcode.isEmpty() && cleanPix.isEmpty()) return
+
+    val clipboardManager = LocalClipboardManager.current
+    val context = LocalContext.current
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (cleanBarcode.isNotEmpty()) {
+                FilledTonalButton(
+                    onClick = {
+                        clipboardManager.setText(AnnotatedString(cleanBarcode))
+                        Toast.makeText(context, "Código de Barras copiado!", Toast.LENGTH_SHORT).show()
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.testTag("copy_barcode_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ContentCopy,
+                        contentDescription = "Copiar Código de Barras",
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "Copiar Código de Barras",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            if (cleanPix.isNotEmpty()) {
+                FilledTonalButton(
+                    onClick = {
+                        clipboardManager.setText(AnnotatedString(cleanPix))
+                        Toast.makeText(context, "Código Pix copiado!", Toast.LENGTH_SHORT).show()
+                    },
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = Color(0xFF10B981).copy(alpha = 0.16f),
+                        contentColor = Color(0xFF059669)
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.testTag("copy_pix_code_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.QrCode2,
+                        contentDescription = "Copiar Pix",
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "Copiar Pix",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * On-demand Monthly Financial Analysis Modal powered by GeminiTaskTier.COMPLEX (`gemini-4-neon`).
+ */
+@Composable
+fun MonthlyFinanceAiAnalysisDialog(
+    yearMonth: String,
+    scopeLabel: String,
+    transactions: List<FinanceTransaction>,
+    subscriptions: List<SubscriptionBill>,
+    bankAccounts: List<BankAccount>,
+    loans: List<LoanRecord>,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var isLoading by remember { mutableStateOf(true) }
+    var analysisResult by remember { mutableStateOf<MonthlyFinanceAiAnalysisResult?>(null) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var retryTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(yearMonth, scopeLabel, retryTick) {
+        isLoading = true
+        errorMessage = null
+        val res = GeminiFinanceExtractor.analyzeMonthlyFinancesWithAi(
+            context = context,
+            yearMonth = yearMonth,
+            scopeLabel = scopeLabel,
+            transactions = transactions,
+            subscriptions = subscriptions,
+            bankAccounts = bankAccounts,
+            loans = loans
+        )
+        isLoading = false
+        res.onSuccess { analysisResult = it }
+            .onFailure { err -> errorMessage = err.localizedMessage ?: "Não foi possível gerar a análise do mês." }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.AutoAwesome,
+                    contentDescription = null,
+                    tint = Color(0xFF10B981)
+                )
+                Column {
+                    Text(
+                        text = "Análise do Mês com IA ✨",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = "${formatShortYearMonthPtBr(yearMonth)} • Escopo: $scopeLabel",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        text = {
+            when {
+                isLoading -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(color = Color(0xFF10B981))
+                        Text(
+                            text = "Analisando gastos reais, fatura aberta, parcelas futuras e regra 60/20/20...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                errorMessage != null -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = errorMessage.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        OutlinedButton(
+                            onClick = { retryTick++ },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Tentar novamente")
+                        }
+                    }
+                }
+                analysisResult != null -> {
+                    val data = analysisResult!!
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFF10B981).copy(alpha = 0.12f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = data.headline,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFF059669)
+                                )
+                                Text(
+                                    text = "Gasto Real: ${formatProjectionCurrency(data.realSpentBrl)} • Fatura Aberta: ${formatProjectionCurrency(data.openCreditInvoiceBrl)} • Parcelas Futuras: ${formatProjectionCurrency(data.futureInstallmentsBrl)} • Saldo Livre: ${formatProjectionCurrency(data.freeRealBalanceBrl)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        data.insights.forEachIndexed { idx, insight ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Text(
+                                        text = "${idx + 1}.",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFF6366F1)
+                                    )
+                                    Text(
+                                        text = insight,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Fechar")
+            }
+        }
+    )
+}
+
+/**
+ * Compact modal displayed while Omni reads an incoming shared PDF, image, or text from Android's Share menu.
+ */
+@Composable
+fun SharedBillProcessingDialog(
+    statusMessage: String = "Lendo fatura/comprovante compartilhado..."
+) {
+    AlertDialog(
+        onDismissRequest = {},
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.5.dp,
+                    color = Color(0xFF10B981)
+                )
+                Text(
+                    text = "Compartilhar → Omni",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("shared_bill_processing_dialog"),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = statusMessage,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Extraindo valor, vencimento, Código de Barras e Pix automaticamente para salvar em Finanças.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {}
+    )
+}
+
+/**
+ * Confirmation bottom sheet / modal shown immediately after a shared invoice, boleto, or receipt
+ * is automatically saved in Finanças. Includes 1-tap actions:
+ * - Copiar Pix (when captured)
+ * - Copiar Código de Barras (when captured)
+ * - Editar (opens AddTransactionDialog to adjust account/category/etc.)
+ * - Desfazer (deletes the newly created transaction in 1 tap)
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun SharedBillAutoSavedConfirmationSheet(
+    summary: AutoSavedSharedBillSummary,
+    onEdit: () -> Unit,
+    onUndo: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val formattedDate = remember(summary.dateEpochDay) {
+        DateCalendarUtils.formatEpochDayPt(summary.dateEpochDay)
+    }
+    val statusBadgeLabel = when {
+        summary.type == "INCOME" -> "Receita Recebida ✓"
+        summary.isPendingBill || !summary.isPaid -> "⏳ Pendente (Ainda vou pagar)"
+        else -> "✅ Pago / Comprovante"
+    }
+    val statusBadgeColor = when {
+        summary.type == "INCOME" -> Color(0xFF10B981)
+        summary.isPendingBill || !summary.isPaid -> Color(0xFFF59E0B)
+        else -> Color(0xFF10B981)
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp)
+                .testTag("shared_bill_autosaved_sheet"),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color(0xFF10B981).copy(alpha = 0.16f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = null,
+                        tint = Color(0xFF10B981),
+                        modifier = Modifier
+                            .padding(8.dp)
+                            .size(22.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Salvo automaticamente em Finanças ✓",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF059669)
+                    )
+                    Text(
+                        text = if (summary.accountName.isNotBlank()) {
+                            "Conta vinculada: ${summary.accountName} • ${summary.category}"
+                        } else {
+                            "Categoria: ${summary.category}"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = summary.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = formatProjectionCurrency(summary.amountBrl),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (summary.type == "INCOME") Color(0xFF10B981) else MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = statusBadgeColor.copy(alpha = 0.15f)
+                        ) {
+                            Text(
+                                text = statusBadgeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = statusBadgeColor,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surface
+                        ) {
+                            Text(
+                                text = if (summary.isPendingBill) "📅 Vencimento: $formattedDate" else "📅 Data: $formattedDate",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (summary.pixCode.isNotBlank() || summary.digitableLine.isNotBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (summary.pixCode.isNotBlank()) {
+                        Button(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(summary.pixCode.trim()))
+                                Toast.makeText(
+                                    context,
+                                    "Código Pix copiado para a área de transferência!",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0D9488)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("shared_bill_copy_pix_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.QrCode2,
+                                contentDescription = "Copiar Pix",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Copiar Pix", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    if (summary.digitableLine.isNotBlank()) {
+                        FilledTonalButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(summary.digitableLine.trim()))
+                                Toast.makeText(
+                                    context,
+                                    "Código de barras copiado para a área de transferência!",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("shared_bill_copy_barcode_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ContentCopy,
+                                contentDescription = "Copiar Código de Barras",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Copiar Código de Barras", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onEdit,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("shared_bill_edit_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "Editar lançamento",
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Editar", fontWeight = FontWeight.Bold)
+                }
+
+                OutlinedButton(
+                    onClick = onUndo,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("shared_bill_undo_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Undo,
+                        contentDescription = "Desfazer lançamento",
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Desfazer", fontWeight = FontWeight.Bold)
+                }
+
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("shared_bill_done_btn")
+                ) {
+                    Text("Concluir", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+

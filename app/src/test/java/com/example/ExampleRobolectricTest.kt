@@ -1172,4 +1172,552 @@ class ExampleRobolectricTest {
         }
         assertFalse(hasBpAlarmAfterBoot)
     }
+
+    @Test
+    fun `verify Insulin and Glucose ghost alarms are blocked in onReceive and purged by reconcileAndPurgeHealthAlarms`() {
+        val prefs = context.getSharedPreferences("aura_customization_prefs", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val shadowAlarmManager = Shadows.shadowOf(alarmManager)
+        val notifManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val shadowNotifManager = Shadows.shadowOf(notifManager)
+        Shadows.shadowOf(context.applicationContext as Application)
+            .grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+
+        val customRepo = CustomizationRepository(context)
+        val healthRepo = HealthRepository(context)
+
+        // Bind current member "uid_spouse_no_diabetes" with diabetesEnabled = false & bloodPressureEnabled = false
+        customRepo.bindActiveMemberAndSyncHealthSettings(
+            userId = "uid_spouse_no_diabetes",
+            remoteMemberSettings = mapOf(
+                "diabetesEnabled" to false,
+                "bloodPressureEnabled" to false,
+                "bloodPressureReminderEnabled" to false
+            )
+        )
+        assertFalse(customRepo.healthSettingsForMember("uid_spouse_no_diabetes").diabetesEnabled)
+        assertFalse(customRepo.healthSettingsForMember("uid_spouse_no_diabetes").bloodPressureEnabled)
+
+        // 1. Simulate remote household syncing an insulin schedule from another family member ("uid_diabetic_partner")
+        val partnerInsulinCfg = InsulinScheduleConfig(
+            id = "inscfg_partner_0800",
+            insulinType = "Basal (Lenta)",
+            defaultDoseUnits = 18,
+            fixedTimeHHmm = "08:00",
+            alarmEnabled = true,
+            memberId = "uid_diabetic_partner",
+            memberName = "Carlos"
+        )
+        healthRepo.syncInsulinConfigsFromRemoteHousehold(listOf(partnerInsulinCfg))
+        assertTrue(shadowAlarmManager.scheduledAlarms.isEmpty())
+
+        // 2. Even if a pre-existing PendingIntent for Insulin or 1h Glucose or BP 7788 fires in onReceive(),
+        // it must abort silently without showing notification or rescheduling
+        val staleInsulinNotifId = ("insulin_${partnerInsulinCfg.id}").hashCode()
+        val staleInsulinIntent = Intent(context, TaskAndBillAlarmReceiver::class.java).apply {
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_NOTIFICATION_ID, staleInsulinNotifId)
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_TITLE, "💉 Omni • Hora da Insulina: Basal (18 UI)")
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_IS_INSULIN_ALARM, true)
+            putExtra(TaskAndBillAlarmReceiver.EXTRA_INSULIN_CONFIG_ID, partnerInsulinCfg.id)
+        }
+        val staleInsulinPi = PendingIntent.getBroadcast(
+            context,
+            staleInsulinNotifId,
+            staleInsulinIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 60_000L, staleInsulinPi)
+        assertEquals(1, shadowAlarmManager.scheduledAlarms.size)
+
+        val receiver = TaskAndBillAlarmReceiver()
+        receiver.onReceive(context, staleInsulinIntent)
+        assertTrue(shadowNotifManager.allNotifications.isEmpty())
+        assertTrue(shadowAlarmManager.scheduledAlarms.isEmpty())
+
+        // 3. Also test reconcileAndPurgeHealthAlarms cancelling raw PendingIntents for BP (7788), Glucose (7701), and Insulin
+        val rawBpPi = PendingIntent.getBroadcast(
+            context,
+            TaskAndBillAlarmReceiver.BLOOD_PRESSURE_NOTIFICATION_ID,
+            Intent(context, TaskAndBillAlarmReceiver::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val rawGlucosePi = PendingIntent.getBroadcast(
+            context,
+            TaskAndBillAlarmReceiver.POST_MEAL_GLUCOSE_NOTIFICATION_ID,
+            Intent(context, TaskAndBillAlarmReceiver::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 120_000L, rawBpPi)
+        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 120_000L, rawGlucosePi)
+        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 120_000L, staleInsulinPi)
+        assertEquals(3, shadowAlarmManager.scheduledAlarms.size)
+
+        AlarmScheduler.reconcileAndPurgeHealthAlarms(context)
+        assertTrue(shadowAlarmManager.scheduledAlarms.isEmpty())
+
+        // 4. Even if diabetesEnabled is turned ON for "uid_spouse_no_diabetes", partner's insulin config ("uid_diabetic_partner")
+        // must NOT schedule an alarm on this member's phone, whereas an insulin config owned by "uid_spouse_no_diabetes" WILL schedule!
+        customRepo.updateDiabetesModule(enabled = true)
+        assertTrue(shadowAlarmManager.scheduledAlarms.isEmpty())
+
+        val ownInsulinCfg = InsulinScheduleConfig(
+            id = "inscfg_own_2200",
+            insulinType = "Basal (Lenta)",
+            defaultDoseUnits = 12,
+            fixedTimeHHmm = "22:00",
+            alarmEnabled = true,
+            memberId = "uid_spouse_no_diabetes",
+            memberName = "Ana"
+        )
+        healthRepo.syncInsulinConfigsFromRemoteHousehold(listOf(partnerInsulinCfg, ownInsulinCfg))
+        assertEquals(1, shadowAlarmManager.scheduledAlarms.size)
+        val scheduledReqCode = Shadows.shadowOf(shadowAlarmManager.scheduledAlarms.first().operation).requestCode
+        assertEquals(("insulin_${ownInsulinCfg.id}").hashCode(), scheduledReqCode)
+
+        // Turning diabetesEnabled OFF immediately purges the member's own insulin alarm too
+        customRepo.updateDiabetesModule(enabled = false)
+        assertTrue(shadowAlarmManager.scheduledAlarms.isEmpty())
+    }
+
+    @Test
+    fun `verify AppUpdateManager formatReleaseNotesForUser strips VERSION_CODE and formats bullets cleanly`() {
+        val rawReleaseBody = """
+            VERSION_CODE:36
+            Atualização oficial OTA do aplicativo Omni (v1.14.5).
+            - Fim dos alarmes fantasmas de Pressão Arterial (21:30) e Insulina em aparelhos com os módulos desligados.
+            * Isolamento por membro da família nos lembretes de saúde.
+            • Notas reais da versão exibidas automaticamente na janela de atualização.
+        """.trimIndent()
+
+        val formatted = com.example.data.AppUpdateManager.formatReleaseNotesForUser(rawReleaseBody)
+        assertFalse(formatted.contains("VERSION_CODE", ignoreCase = true))
+        assertFalse(formatted.contains("Atualização oficial OTA do aplicativo Omni", ignoreCase = true))
+        val lines = formatted.lines()
+        assertEquals(3, lines.size)
+        assertTrue(lines[0].startsWith("• Fim dos alarmes fantasmas"))
+        assertTrue(lines[1].startsWith("• Isolamento por membro"))
+        assertTrue(lines[2].startsWith("• Notas reais da versão"))
+
+        // If raw body only has VERSION_CODE and the old generic phrase, it falls back to DEFAULT_RELEASE_NOTES
+        val legacyOnlyBody = "VERSION_CODE:35\nAtualização oficial OTA do aplicativo Omni (Organização Familiar & Finanças)."
+        val fallbackFormatted = com.example.data.AppUpdateManager.formatReleaseNotesForUser(legacyOnlyBody)
+        assertEquals(com.example.data.AppReleaseMetadata.DEFAULT_RELEASE_NOTES, fallbackFormatted)
+        assertFalse(fallbackFormatted.contains("VERSION_CODE"))
+    }
+
+    @Test
+    fun geminiResilientClient_routesComplexStartingAtNeonAndFastStartingAtHydrogen() = kotlinx.coroutines.runBlocking {
+        com.example.data.GeminiResilientClient.clearCooldownsForTesting()
+
+        assertEquals(8, com.example.data.GeminiResilientClient.GEMINI_COMPLEX_CASCADE.size)
+        assertEquals("gemini-4-neon", com.example.data.GeminiResilientClient.GEMINI_COMPLEX_CASCADE.first())
+        assertEquals("gemini-4-hydrogen", com.example.data.GeminiResilientClient.GEMINI_COMPLEX_CASCADE[1])
+
+        assertEquals(7, com.example.data.GeminiResilientClient.GEMINI_FAST_CASCADE.size)
+        assertEquals("gemini-4-hydrogen", com.example.data.GeminiResilientClient.GEMINI_FAST_CASCADE.first())
+        assertFalse(com.example.data.GeminiResilientClient.GEMINI_FAST_CASCADE.contains("gemini-4-neon"))
+
+        val complexAttempted = mutableListOf<String>()
+        val complexResult = com.example.data.GeminiResilientClient.generateContentInternal(
+            apiKey = "AIzaSyValidTestKey_TierCheck123",
+            requestJsonBody = """{"contents":[{"parts":[{"text":"Extrair exame clínico"}]}]}""",
+            tier = com.example.data.GeminiTaskTier.COMPLEX,
+            attemptExecutor = com.example.data.GeminiResilientClient.AttemptExecutor { _, model, _, _, _ ->
+                complexAttempted.add(model)
+                com.example.data.GeminiResilientClient.GeminiHttpResult(
+                    isSuccess = true,
+                    statusCode = 200,
+                    responseBody = """{"candidates":[{"content":{"parts":[{"text":"Exame extraído com Neon"}]}}]}""",
+                    usedModel = model
+                )
+            },
+            delayBetweenModelsFn = {}
+        )
+        assertTrue(complexResult.isSuccess)
+        assertEquals(listOf("gemini-4-neon"), complexAttempted)
+
+        val fastAttempted = mutableListOf<String>()
+        val fastResult = com.example.data.GeminiResilientClient.generateContentInternal(
+            apiKey = "AIzaSyValidTestKey_TierCheck123",
+            requestJsonBody = """{"contents":[{"parts":[{"text":"Cotar preço do leite"}]}]}""",
+            tier = com.example.data.GeminiTaskTier.FAST,
+            attemptExecutor = com.example.data.GeminiResilientClient.AttemptExecutor { _, model, _, _, _ ->
+                fastAttempted.add(model)
+                com.example.data.GeminiResilientClient.GeminiHttpResult(
+                    isSuccess = true,
+                    statusCode = 200,
+                    responseBody = """{"candidates":[{"content":{"parts":[{"text":"Leite R$ 5,49"}]}}]}""",
+                    usedModel = model
+                )
+            },
+            delayBetweenModelsFn = {}
+        )
+        assertTrue(fastResult.isSuccess)
+        assertEquals(listOf("gemini-4-hydrogen"), fastAttempted)
+        assertFalse(fastAttempted.contains("gemini-4-neon"))
+    }
+
+    @Test
+    fun geminiResilientClient_advancesFromNeonToHydrogenOn403_404_429_503AndAppliesCooldown() = kotlinx.coroutines.runBlocking {
+        for (errorCode in listOf(403, 404, 429, 503)) {
+            com.example.data.GeminiResilientClient.clearCooldownsForTesting()
+            var fakeClock = 50_000L
+            com.example.data.GeminiResilientClient.clockMsProvider = { fakeClock }
+            val attempted = mutableListOf<String>()
+
+            val result = com.example.data.GeminiResilientClient.generateContentInternal(
+                apiKey = "AIzaSyValidTestKey_FailoverCheck123",
+                requestJsonBody = """{"contents":[{"parts":[{"text":"Analisar fatura PDF"}]}]}""",
+                tier = com.example.data.GeminiTaskTier.COMPLEX,
+                attemptExecutor = com.example.data.GeminiResilientClient.AttemptExecutor { _, model, _, _, _ ->
+                    attempted.add(model)
+                    if (model == "gemini-4-neon") {
+                        com.example.data.GeminiResilientClient.GeminiHttpResult(
+                            isSuccess = false,
+                            statusCode = errorCode,
+                            errorBody = """{"error":{"code":$errorCode,"message":"Model $model error $errorCode"}}""",
+                            rawErrorMessage = "Model $model error $errorCode",
+                            usedModel = model,
+                            isHighDemandError = errorCode == 429 || errorCode == 503
+                        )
+                    } else {
+                        com.example.data.GeminiResilientClient.GeminiHttpResult(
+                            isSuccess = true,
+                            statusCode = 200,
+                            responseBody = """{"candidates":[{"content":{"parts":[{"text":"Fallback ok em $model"}]}}]}""",
+                            usedModel = model
+                        )
+                    }
+                },
+                delayBetweenModelsFn = { fakeClock += 350L }
+            )
+
+            assertTrue("Falha inesperada para HTTP $errorCode", result.isSuccess)
+            assertEquals("gemini-4-hydrogen", result.usedModel)
+            assertEquals(listOf("gemini-4-neon", "gemini-4-hydrogen"), attempted)
+            assertTrue(
+                "Modelo gemini-4-neon deveria entrar em cooldown após HTTP $errorCode",
+                com.example.data.GeminiResilientClient.isModelInCooldown("gemini-4-neon", fakeClock + 1_000L)
+            )
+            if (errorCode == 403 || errorCode == 404) {
+                assertTrue(
+                    "HTTP $errorCode deve aplicar cooldown de 15 minutos",
+                    com.example.data.GeminiResilientClient.isModelInCooldown("gemini-4-neon", fakeClock + 600_000L)
+                )
+            }
+        }
+    }
+
+    @Test
+    fun geminiResilientClient_extractsGroundingChunksAndStripsResponseMimeTypeWhenToolsPresent() {
+        val rawRequestWithTools = """
+            {
+              "contents": [{"parts": [{"text": "Laboratório no Rio"}]}],
+              "tools": [{"google_maps": {}}],
+              "generationConfig": {
+                "temperature": 0.2,
+                "maxOutputTokens": 512,
+                "responseMimeType": "application/json"
+              }
+            }
+        """.trimIndent()
+
+        val normalizedJson = com.example.data.GeminiResilientClient.ensureMinimumMaxOutputTokens(
+            requestJsonBody = rawRequestWithTools
+        )
+        assertFalse(
+            "responseMimeType deve ser removido automaticamente quando tools estiver presente",
+            normalizedJson.contains("responseMimeType")
+        )
+        assertTrue(normalizedJson.contains("google_maps"))
+
+        val rawResponseWithGrounding = """
+            {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [{"text": "Laboratório Bronstein Copacabana - Av. Nossa Sra. de Copacabana, 540"}]
+                  },
+                  "groundingMetadata": {
+                    "groundingChunks": [
+                      {
+                        "maps": {
+                          "title": "Laboratório Bronstein - Copacabana",
+                          "uri": "https://maps.google.com/?cid=123456789",
+                          "placeId": "ChIJ123456789"
+                        }
+                      },
+                      {
+                        "web": {
+                          "title": "Bronstein Medicina Diagnóstica",
+                          "uri": "https://bronstein.com.br/unidades"
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val chunks = com.example.data.GeminiResilientClient.extractGroundingChunks(rawResponseWithGrounding)
+        assertEquals(2, chunks.size)
+        assertEquals("maps", chunks[0].sourceType)
+        assertEquals("Laboratório Bronstein - Copacabana", chunks[0].title)
+        assertEquals("https://maps.google.com/?cid=123456789", chunks[0].uri)
+        assertEquals("ChIJ123456789", chunks[0].placeId)
+        assertEquals("web", chunks[1].sourceType)
+        assertEquals("https://bronstein.com.br/unidades", chunks[1].uri)
+    }
+
+    @Test
+    fun financeDualExtraction_extractsAndPersistsBothBarcodeAndPixAcrossPdfAndQrCode() {
+        // 1. Tier resolution: multi-page or PDF uses COMPLEX (Neon), single photo uses FAST (Hydrogen)
+        assertEquals(
+            com.example.data.GeminiTaskTier.COMPLEX,
+            com.example.data.GeminiFinanceExtractor.resolveFinanceExtractionTier(pagesCount = 1, isPdfSource = true)
+        )
+        assertEquals(
+            com.example.data.GeminiTaskTier.COMPLEX,
+            com.example.data.GeminiFinanceExtractor.resolveFinanceExtractionTier(pagesCount = 2, isPdfSource = false)
+        )
+        assertEquals(
+            com.example.data.GeminiTaskTier.FAST,
+            com.example.data.GeminiFinanceExtractor.resolveFinanceExtractionTier(pagesCount = 1, isPdfSource = false)
+        )
+
+        // 2. Local ZXing QR Code Pix decode round-trip (100% fidelity without hallucination)
+        val samplePixPayload = "00020126580014br.gov.bcb.pix0136123e4567-e89b-12d3-a456-4266141740005204000053039865406149.905802BR5913ENERGIA LIGHT6014RIO DE JANEIRO62070503***63041D3D"
+        val qrBitmap = com.example.data.LocalPixAndBarcodeScanner.generateQrCodeBitmap(samplePixPayload, sizePx = 320)
+        val decodedLocal = com.example.data.LocalPixAndBarcodeScanner.decodeFromBitmap(qrBitmap)
+        assertEquals(samplePixPayload, decodedLocal.pixCode)
+
+        // 3. Merge AI digitableLine + local QR Code Pix so BOTH are preserved simultaneously
+        val sampleDigitableLine = "83640000001149900138000910101202612050012345678"
+        val merged = com.example.data.GeminiFinanceExtractor.mergeExtractedBillCodes(
+            aiDigitableLineRaw = sampleDigitableLine,
+            aiPixCodeRaw = "",
+            localScanned = decodedLocal
+        )
+        assertEquals(sampleDigitableLine, merged.first)
+        assertEquals(samplePixPayload, merged.second)
+        assertTrue(merged.first.isNotBlank() && merged.second.isNotBlank())
+
+        // 4. Persistence in FinanceTransaction, SubscriptionBill, and LocalOfflineStore
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = com.example.data.LocalOfflineStore(context)
+        val txId = store.addTransaction(
+            householdId = "FAM_OMNI_LOCAL",
+            title = "Conta de Luz Light",
+            amountOriginal = 149.90,
+            currency = "BRL",
+            exchangeRateToBrl = 1.0,
+            type = "EXPENSE",
+            budgetBucket = "NEEDS",
+            category = "Moradia",
+            dateEpochDay = 20150L,
+            digitableLine = merged.first,
+            pixCode = merged.second
+        )
+        val subId = store.addSubscriptionBill(
+            householdId = "FAM_OMNI_LOCAL",
+            title = "Internet Fibra",
+            amountOriginal = 119.90,
+            currency = "BRL",
+            exchangeRateToBrl = 1.0,
+            category = "Contas",
+            budgetBucket = "NEEDS",
+            dueDayOfMonth = 10,
+            reminderDaysBefore = 2,
+            autoPostEnabled = false,
+            syncDueDayToCalendar = false,
+            digitableLine = merged.first,
+            pixCode = merged.second
+        )
+
+        val reloadedStore = com.example.data.LocalOfflineStore(context)
+        val loadedTx = reloadedStore.transactionsFlow.value.first { it.id == txId }
+        val loadedSub = reloadedStore.subscriptionsFlow.value.first { it.id == subId }
+        assertEquals(sampleDigitableLine, loadedTx.digitableLine)
+        assertEquals(samplePixPayload, loadedTx.pixCode)
+        assertEquals(sampleDigitableLine, loadedSub.digitableLine)
+        assertEquals(samplePixPayload, loadedSub.pixCode)
+    }
+
+    @Test
+    fun placesMapsAiService_fallsBackGracefullyWhenGroundingUnavailableAndGeneratesValidMapsUrl() = kotlinx.coroutines.runBlocking {
+        com.example.data.GeminiResilientClient.clearCooldownsForTesting()
+        val seenRequests = mutableListOf<String>()
+
+        val result = com.example.data.PlacesMapsAiService.searchPlacesWithClient(
+            apiKey = "AIzaSyValidTestKey_MapsFallback123",
+            query = "Pediatra Dra. Ana",
+            cityContext = "Niterói - RJ",
+            generateFn = { _, bodyJson ->
+                seenRequests.add(bodyJson)
+                if (bodyJson.contains("google_maps") || bodyJson.contains("google_search")) {
+                    // Simulate grounding tool not supported / 400 so service falls back to tier 3 text response
+                    com.example.data.GeminiResilientClient.GeminiHttpResult(
+                        isSuccess = false,
+                        statusCode = 400,
+                        errorBody = """{"error":{"code":400,"message":"Tool not supported on this endpoint"}}""",
+                        rawErrorMessage = "Tool not supported on this endpoint"
+                    )
+                } else {
+                    com.example.data.GeminiResilientClient.GeminiHttpResult(
+                        isSuccess = true,
+                        statusCode = 200,
+                        responseBody = """{"candidates":[{"content":{"parts":[{"text":"Consultório Dra. Ana — Rua Moreira César, 229, Icaraí, Niterói - RJ"}]}}]}"""
+                    )
+                }
+            }
+        ).getOrThrow()
+
+        assertTrue(result.suggestions.isNotEmpty())
+        val firstPlace = result.suggestions.first()
+        assertTrue(firstPlace.formattedAddress.contains("Icaraí") || firstPlace.formattedAddress.contains("Niterói"))
+        assertTrue(
+            "URL do Google Maps deve usar o formato oficial https://www.google.com/maps/search/?api=1&query=",
+            firstPlace.mapsUrl.startsWith("https://www.google.com/maps/search/?api=1&query=")
+        )
+        assertTrue(firstPlace.mapsUrl.contains("Niter%C3%B3i") || firstPlace.mapsUrl.contains("Icara%C3%AD"))
+    }
+
+    @Test
+    fun sharedFinanceIntentCapture_extractsPdfImageAndTextAndPreventsDuplicateReprocessing() {
+        val samplePdfFile = java.io.File(context.cacheDir, "fatura_teste_share.pdf").apply {
+            writeBytes("%PDF-1.4\n%Fake PDF invoice content for test".toByteArray(Charsets.UTF_8))
+        }
+        val pdfIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(android.content.Intent.EXTRA_STREAM, android.net.Uri.fromFile(samplePdfFile))
+            putExtra(
+                android.content.Intent.EXTRA_TEXT,
+                "Fatura Energia R$ 189,50\n34191.79001 01043.510047 91020.150008 5 99990000018950"
+            )
+        }
+
+        // 1. First extraction copies the file into cacheDir/omni_shared_fin and extracts text
+        val payload = com.example.data.SharedFinanceIntentCapture.extractAndCacheFromIntent(context, pdfIntent)
+        org.junit.Assert.assertNotNull(payload)
+        assertTrue(payload!!.isPdfSource)
+        assertEquals(1, payload.cachedFiles.size)
+        assertTrue(payload.cachedFiles.first().exists())
+        assertTrue(payload.sharedText.contains("189,50"))
+
+        // 2. Re-invoking on the same Intent (e.g., screen rotation) must return null and never reprocess
+        val secondAttempt = com.example.data.SharedFinanceIntentCapture.extractAndCacheFromIntent(context, pdfIntent)
+        org.junit.Assert.assertNull(secondAttempt)
+
+        // 3. Cleanup deletes the temporary cached file
+        val cachedCopy = payload.cachedFiles.first()
+        payload.cleanupCachedFiles()
+        assertFalse(cachedCopy.exists())
+        samplePdfFile.delete()
+
+        // 4. Plain text ACTION_SEND with Pix Copia e Cola + barcode also extracts cleanly once
+        val textIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(
+                android.content.Intent.EXTRA_TEXT,
+                "Boleto Condomínio R$ 640,00\n00020126580014br.gov.bcb.pix0136123e4567-e89b-12d3-a456-4266141740005204000053039865406640.005802BR5913CONDOMINIO6009SAO PAULO62070503***6304ABCD"
+            )
+        }
+        val textPayload = com.example.data.SharedFinanceIntentCapture.extractAndCacheFromIntent(context, textIntent)
+        org.junit.Assert.assertNotNull(textPayload)
+        assertTrue(textPayload!!.cachedFiles.isEmpty())
+        assertTrue(textPayload.sharedText.contains("00020126"))
+        org.junit.Assert.assertNull(
+            com.example.data.SharedFinanceIntentCapture.extractAndCacheFromIntent(context, textIntent)
+        )
+    }
+
+    @Test
+    fun sharedBillDecision_autoSavesValidBillAndFallsBackToReviewOnMissingAmountOrDuplicate() {
+        val samplePix = "00020126580014br.gov.bcb.pix0136123e4567-e89b-12d3-a456-4266141740005204000053039865406245.905802BR5913CLARO FIBRA6009SAO PAULO62070503***63041A2B"
+        val sampleBarcode = "8467000000245900138000910101202612050012345678"
+
+        val validExtraction = com.example.data.FinanceAiExtractionResult(
+            mode = "SINGLE_RECEIPT",
+            institutionHint = "Nubank",
+            singleReceipt = com.example.data.ExtractedSingleReceipt(
+                title = "Fatura Claro Fibra",
+                amountBrl = 245.90,
+                dateEpochDay = 20150L,
+                dueDateEpochDay = 20165L,
+                suggestedCategory = "Contas Fixas",
+                paymentMethod = "BOLETO",
+                isCreditCard = false,
+                transactionType = "EXPENSE",
+                digitableLine = sampleBarcode,
+                pixCode = samplePix,
+                isFutureBoleto = true,
+                documentKind = "BOLETO"
+            )
+        )
+
+        // 1. Valid bill with amount > 0, valid title, API key present, and no duplicates -> AUTO_SAVE
+        val autoSaveEval = com.example.data.GeminiFinanceExtractor.evaluateSharedBillDecision(
+            extractionResult = validExtraction,
+            existingTransactions = emptyList(),
+            hasValidApiKey = true
+        )
+        assertEquals(
+            com.example.data.SharedBillAutoSaveDecision.AUTO_SAVE,
+            autoSaveEval.decision
+        )
+
+        // 2. Missing amount (amountBrl <= 0) -> FALLBACK_REVIEW_MISSING_AMOUNT_OR_TITLE (never saves blindly)
+        val missingAmountExtraction = validExtraction.copy(
+            singleReceipt = validExtraction.singleReceipt!!.copy(amountBrl = 0.0)
+        )
+        val missingAmountEval = com.example.data.GeminiFinanceExtractor.evaluateSharedBillDecision(
+            extractionResult = missingAmountExtraction,
+            existingTransactions = emptyList(),
+            hasValidApiKey = true
+        )
+        assertEquals(
+            com.example.data.SharedBillAutoSaveDecision.FALLBACK_REVIEW_MISSING_AMOUNT_OR_TITLE,
+            missingAmountEval.decision
+        )
+        assertTrue(missingAmountEval.fallbackReasonPt.isNotBlank())
+
+        // 3. Duplicate transaction (same amount + same barcode/Pix OR same date + title) -> FALLBACK_REVIEW_DUPLICATE
+        val existingTx = com.example.data.FinanceTransaction(
+            id = "tx_existing_1",
+            title = "Conta de Internet",
+            amountOriginal = 245.90,
+            amountBrl = 245.90,
+            type = "EXPENSE",
+            dateEpochDay = 20165L,
+            digitableLine = sampleBarcode,
+            pixCode = samplePix,
+            isPaid = false
+        )
+        val duplicateEval = com.example.data.GeminiFinanceExtractor.evaluateSharedBillDecision(
+            extractionResult = validExtraction,
+            existingTransactions = listOf(existingTx),
+            hasValidApiKey = true
+        )
+        assertEquals(
+            com.example.data.SharedBillAutoSaveDecision.FALLBACK_REVIEW_DUPLICATE,
+            duplicateEval.decision
+        )
+
+        // 4. Missing API key without complete deterministic data -> FALLBACK_REVIEW_MISSING_API_KEY
+        val noKeyEval = com.example.data.GeminiFinanceExtractor.evaluateSharedBillDecision(
+            extractionResult = null,
+            existingTransactions = emptyList(),
+            hasValidApiKey = false
+        )
+        assertEquals(
+            com.example.data.SharedBillAutoSaveDecision.FALLBACK_REVIEW_MISSING_API_KEY,
+            noKeyEval.decision
+        )
+    }
 }
+
+
+

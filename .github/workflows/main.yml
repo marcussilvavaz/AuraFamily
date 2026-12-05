@@ -248,16 +248,45 @@ jobs:
           name: Omni-v${{ env.VERSION_NAME }}-b${{ env.VERSION_CODE }}
           path: ${{ github.workspace }}/Omni.apk
 
+      - name: Prepare Release Notes
+        run: |
+          BODY_FILE="${GITHUB_WORKSPACE}/release_body.txt"
+          echo "VERSION_CODE:${VERSION_CODE}" > "$BODY_FILE"
+          NOTES_CONTENT=""
+          if [ -s "${GITHUB_WORKSPACE}/RELEASE_NOTES.md" ]; then
+            NOTES_CONTENT=$(sed '/^[[:space:]]*$/d' "${GITHUB_WORKSPACE}/RELEASE_NOTES.md")
+          fi
+          if [ -z "$NOTES_CONTENT" ] && [ -f "${GITHUB_WORKSPACE}/app/src/main/java/com/example/data/AppUpdateManager.kt" ]; then
+            NOTES_CONTENT=$(python3 -c '
+          import re, pathlib
+          p = pathlib.Path("app/src/main/java/com/example/data/AppUpdateManager.kt")
+          text = p.read_text(encoding="utf-8")
+          m = re.search(r"const\s+val\s+RELEASE_NOTES_SIMPLE\s*=\s*((?:\"[^\"]*\"\s*\+?\s*)+)", text)
+          if m:
+              parts = re.findall(r"\"((?:\\.|[^\"\\])*)\"", m.group(1))
+              joined = "".join(parts).replace("\\n", "\n").strip()
+              print(joined)
+          ' 2>/dev/null || true)
+          fi
+          if [ -z "$NOTES_CONTENT" ]; then
+            NOTES_CONTENT=$(git log -n 5 --pretty=format:"- %s" 2>/dev/null || true)
+          fi
+          if [ -z "$NOTES_CONTENT" ]; then
+            NOTES_CONTENT="• Melhorias gerais de estabilidade e desempenho no Omni."
+          fi
+          printf "%s\n" "$NOTES_CONTENT" >> "$BODY_FILE"
+          echo "=== Conteúdo gerado para GitHub Release ==="
+          cat "$BODY_FILE"
+
       - name: Publish GitHub Release (OTA)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: "v${{ env.VERSION_NAME }}"
           name: "Omni v${{ env.VERSION_NAME }} (Build ${{ env.VERSION_CODE }})"
-          body: |
-            VERSION_CODE:${{ env.VERSION_CODE }}
-            Atualização oficial OTA do aplicativo Omni (v${{ env.VERSION_NAME }}).
+          body_path: ${{ github.workspace }}/release_body.txt
           files: ${{ github.workspace }}/Omni.apk
           make_latest: true
           overwrite: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+

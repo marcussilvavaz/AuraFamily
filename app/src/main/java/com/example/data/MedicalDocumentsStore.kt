@@ -348,41 +348,54 @@ object MedicalDocumentImageProcessor {
                 return@runCatching emptyList<StagedDocumentPage>()
             }
             try {
-                val pages = mutableListOf<StagedDocumentPage>()
-                ParcelFileDescriptor.open(tempPdf, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                    PdfRenderer(pfd).use { renderer ->
-                        val count = renderer.pageCount.coerceAtMost(maxPages)
-                        for (i in 0 until count) {
-                            renderer.openPage(i).use { pdfPage ->
-                                val srcW = pdfPage.width.coerceAtLeast(1)
-                                val srcH = pdfPage.height.coerceAtLeast(1)
-                                val scale = minOf(
-                                    TARGET_MAX_DIMENSION_PX.toFloat() / srcW.toFloat(),
-                                    TARGET_MAX_DIMENSION_PX.toFloat() / srcH.toFloat()
-                                ).coerceAtLeast(0.5f)
-                                val targetW = (srcW * scale).toInt().coerceIn(300, TARGET_MAX_DIMENSION_PX)
-                                val targetH = (srcH * scale).toInt().coerceIn(300, TARGET_MAX_DIMENSION_PX)
+                renderPdfFileToPages(tempPdf, startIndex = startIndex, maxPages = maxPages)
+            } finally {
+                runCatching { tempPdf.delete() }
+            }
+        }.getOrElse { emptyList() }
+    }
 
-                                val bitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
-                                try {
-                                    val canvas = Canvas(bitmap)
-                                    canvas.drawColor(AndroidColor.WHITE)
-                                    pdfPage.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+    fun renderPdfFileToPages(
+        pdfFile: File,
+        startIndex: Int = 0,
+        maxPages: Int = 10
+    ): List<StagedDocumentPage> {
+        return runCatching {
+            if (!pdfFile.exists() || pdfFile.length() == 0L) {
+                return emptyList()
+            }
+            val pages = mutableListOf<StagedDocumentPage>()
+            ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    val count = renderer.pageCount.coerceAtMost(maxPages)
+                    for (i in 0 until count) {
+                        renderer.openPage(i).use { pdfPage ->
+                            val srcW = pdfPage.width.coerceAtLeast(1)
+                            val srcH = pdfPage.height.coerceAtLeast(1)
+                            val scale = minOf(
+                                TARGET_MAX_DIMENSION_PX.toFloat() / srcW.toFloat(),
+                                TARGET_MAX_DIMENSION_PX.toFloat() / srcH.toFloat()
+                            ).coerceAtLeast(0.5f)
+                            val targetW = (srcW * scale).toInt().coerceIn(300, TARGET_MAX_DIMENSION_PX)
+                            val targetH = (srcH * scale).toInt().coerceIn(300, TARGET_MAX_DIMENSION_PX)
 
-                                    pages.add(compressBitmapToStagedPage(bitmap, startIndex + i))
-                                } finally {
-                                    if (!bitmap.isRecycled) {
-                                        bitmap.recycle()
-                                    }
+                            val bitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                            try {
+                                val canvas = Canvas(bitmap)
+                                canvas.drawColor(AndroidColor.WHITE)
+                                pdfPage.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+
+                                pages.add(compressBitmapToStagedPage(bitmap, startIndex + i))
+                            } finally {
+                                if (!bitmap.isRecycled) {
+                                    bitmap.recycle()
                                 }
                             }
                         }
                     }
                 }
-                pages
-            } finally {
-                runCatching { tempPdf.delete() }
             }
+            pages
         }.getOrElse { emptyList() }
     }
 
@@ -593,7 +606,8 @@ object GeminiMedicalExtractor {
 
             val httpResult = GeminiResilientClient.generateContent(
                 apiKey = cleanKey,
-                requestJsonBody = requestBody
+                requestJsonBody = requestBody,
+                tier = GeminiTaskTier.COMPLEX
             )
             if (!httpResult.isSuccess) {
                 throw IllegalStateException(httpResult.userFriendlyErrorMessage)

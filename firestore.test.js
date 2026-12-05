@@ -276,6 +276,7 @@ test("Transactions, Subscriptions, and SavingsGoals CRUD and subcollection list 
       isRecurring: false,
       paymentMethod: "PIX",
       digitableLine: "23793381286008301352856000063307789840000011600",
+      pixCode: "00020126580014BR.GOV.BCB.PIX0136123e4567-e12b-12d1-a456-4266554400005204000053039865802BR5913CONCESSIONARIA6009SAO PAULO62070503***6304ABCD",
       isCreditCard: false,
       installmentCount: 1,
       installmentIndex: 1,
@@ -286,18 +287,19 @@ test("Transactions, Subscriptions, and SavingsGoals CRUD and subcollection list 
     })
   );
 
-  // Update transaction including paymentMethod and digitableLine
+  // Update transaction including paymentMethod, digitableLine, and pixCode
   await assertSucceeds(
     houseRef.collection("transactions").doc("tx_1").update({
       paymentMethod: "DEBIT",
-      digitableLine: "",
+      digitableLine: "34191790010104351004791020150008291070026000",
+      pixCode: "00020126360014BR.GOV.BCB.PIX0114+5521999999999",
       updatedAt: new Date(Date.now() - 500),
     })
   );
 
   await assertSucceeds(houseRef.collection("transactions").get());
 
-  // Create recurring subscription bill
+  // Create recurring subscription bill with digitableLine and pixCode
   await assertSucceeds(
     houseRef.collection("subscriptions").doc("sub_1").set({
       userId: ALICE_UID,
@@ -314,8 +316,18 @@ test("Transactions, Subscriptions, and SavingsGoals CRUD and subcollection list 
       autoPostEnabled: true,
       lastPostedYearMonth: "2026-11",
       active: true,
+      digitableLine: "23793381286008301352856000063307789840000005990",
+      pixCode: "00020126580014BR.GOV.BCB.PIX0136netflix-pix-key",
       createdAt: now,
       updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    houseRef.collection("subscriptions").doc("sub_1").update({
+      digitableLine: "23793381286008301352856000063307789840000006990",
+      pixCode: "00020126580014BR.GOV.BCB.PIX0136netflix-updated-pix",
+      updatedAt: new Date(Date.now() - 500),
     })
   );
 

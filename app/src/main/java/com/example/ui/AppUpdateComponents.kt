@@ -11,11 +11,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -37,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -205,7 +209,9 @@ fun AppUpdateAvailableDialog(
     val remote = updateState.remoteRelease ?: return
     if (!updateState.showUpdateDialog || !updateState.canTriggerUpdate) return
 
-    val simpleNotes = remote.releaseNotes.ifBlank { AppReleaseMetadata.RELEASE_NOTES_SIMPLE }
+    val simpleNotes = remember(remote.releaseNotes) {
+        AppUpdateManager.formatReleaseNotesForUser(remote.releaseNotes)
+    }
 
     AlertDialog(
         onDismissRequest = {
@@ -265,7 +271,12 @@ fun AppUpdateAvailableDialog(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .padding(12.dp)
+                            .heightIn(max = 240.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
                         Text(
                             text = "Novidades da versão:",
                             style = MaterialTheme.typography.labelMedium,
@@ -275,7 +286,8 @@ fun AppUpdateAvailableDialog(
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = simpleNotes,
-                            style = MaterialTheme.typography.bodySmall
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -426,13 +438,19 @@ fun AppUpdateControlCenterCard(
 
             // Show release notes and "Baixar atualização" ONLY when a newer version with Omni.apk is available on GitHub Releases
             if (updateState.canTriggerUpdate && remote != null) {
+                val formattedNotes = remember(remote.releaseNotes) {
+                    AppUpdateManager.formatReleaseNotesForUser(remote.releaseNotes)
+                }
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier
+                            .padding(14.dp)
+                            .heightIn(max = 220.dp)
+                            .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
@@ -442,7 +460,7 @@ fun AppUpdateControlCenterCard(
                             color = IncomeEmerald
                         )
                         Text(
-                            text = remote.releaseNotes.ifBlank { AppReleaseMetadata.RELEASE_NOTES_SIMPLE },
+                            text = formattedNotes,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )

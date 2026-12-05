@@ -63,12 +63,21 @@ data class AppReleaseMetadata(
         const val GITHUB_LATEST_RELEASE_API_URL = "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
         const val GITHUB_DEFAULT_APK_DOWNLOAD_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/latest/download/$OMNI_APK_ASSET_NAME"
 
+        const val LEGACY_GENERIC_OTA_PHRASE =
+            "Atualização oficial OTA do aplicativo Omni (Organização Familiar & Finanças)."
+
         const val RELEASE_NOTES_SIMPLE =
-            "• Pressão Arterial sob Controle (v1.14.4): Removido o lembrete automático padrão de 21:30 (Antes de dormir) que podia disparar mesmo sem ativação do usuário.\n" +
-            "• Opt-in Explícito & Bloqueio Estrito no Alarme: Novo seletor dedicado de Lembrete Diário em Saúde e no Perfil; alarmes de pressão só são agendados ou disparados quando Pressão Arterial e Lembrete Diário estiverem explicitamente ligados para o membro ativo.\n" +
-            "• Limpeza Automática de Pendências: Alarmes residuais antigos e preferências legadas de pressão desativada são cancelados automaticamente ao abrir o app ou alternar perfis."
+            "• Fim dos alarmes fantasmas de Pressão Arterial e Insulina para módulos desligados, com isolamento completo por membro da família.\n" +
+            "• Compartilhe faturas, boletos ou comprovantes (PDF, foto ou print) direto do app do banco para o Omni e salve automaticamente em Finanças.\n" +
+            "• Leitura e salvamento duplo de Código de Barras + Pix (inclusive QR Code) com botões independentes para copiar em 1 toque.\n" +
+            "• Inteligência Artificial atualizada com roteamento inteligente (Neon para análises/PDFs complexos e Hydrogen para tarefas rápidas) e proteção contra alta demanda.\n" +
+            "• Busca de endereços com Google Maps nas tarefas, consultas médicas e vacinas, além de refinamento de voz e análise mensal com IA em Finanças.\n" +
+            "• Novo visual mais limpo no Hub, Perfil estilo Ajustes, Finanças sem repetições, Lista de Compras/Recados com acesso rápido e Diário redesenhado como caderno pessoal."
 
         const val DEFAULT_RELEASE_NOTES = RELEASE_NOTES_SIMPLE
+
+        fun formatReleaseNotesForUser(rawBody: String?): String =
+            AppUpdateManager.formatReleaseNotesForUser(rawBody)
     }
 }
 
@@ -902,12 +911,7 @@ class AppUpdateManager(
                     }
                 }
 
-                val cleanNotes = releaseBody
-                    .lines()
-                    .filterNot { it.trim().startsWith("VERSION_CODE:", ignoreCase = true) }
-                    .joinToString("\n")
-                    .trim()
-                    .ifBlank { AppReleaseMetadata.DEFAULT_RELEASE_NOTES }
+                val cleanNotes = formatReleaseNotesForUser(releaseBody)
 
                 AppReleaseMetadata(
                     buildRevision = remoteVersionCode.toLong(),
@@ -924,6 +928,53 @@ class AppUpdateManager(
                     buildTimestampMs = System.currentTimeMillis()
                 )
             }.getOrNull()
+        }
+
+        /**
+         * Formata o corpo bruto da GitHub Release para exibição amigável ao usuário:
+         * remove linhas técnicas como `VERSION_CODE:...`, remove a frase genérica antiga de OTA
+         * quando isolada ou misturada, normaliza marcadores (`- ` / `* ` -> `• `) e faz fallback
+         * para `DEFAULT_RELEASE_NOTES` apenas se o texto resultante ficar vazio.
+         */
+        fun formatReleaseNotesForUser(rawBody: String?): String {
+            if (rawBody.isNullOrBlank()) {
+                return AppReleaseMetadata.DEFAULT_RELEASE_NOTES
+            }
+            val cleanedLines = rawBody
+                .replace("\r\n", "\n")
+                .lines()
+                .map { it.trim() }
+                .filterNot { line ->
+                    line.startsWith("VERSION_CODE:", ignoreCase = true) ||
+                        line.matches(Regex("""^VERSION_CODE\s*:.*$""", RegexOption.IGNORE_CASE)) ||
+                        line.equals(AppReleaseMetadata.LEGACY_GENERIC_OTA_PHRASE, ignoreCase = true) ||
+                        line.startsWith("Atualização oficial OTA do aplicativo Omni", ignoreCase = true)
+                }
+                .map { line ->
+                    when {
+                        line.startsWith("- ") -> "• " + line.removePrefix("- ").trim()
+                        line.startsWith("* ") -> "• " + line.removePrefix("* ").trim()
+                        line.startsWith("•") && !line.startsWith("• ") -> "• " + line.removePrefix("•").trim()
+                        else -> line
+                    }
+                }
+
+            val collapsed = buildList {
+                var previousBlank = true
+                for (line in cleanedLines) {
+                    if (line.isBlank()) {
+                        if (!previousBlank) {
+                            add("")
+                            previousBlank = true
+                        }
+                    } else {
+                        add(line)
+                        previousBlank = false
+                    }
+                }
+            }.joinToString("\n").trim()
+
+            return collapsed.ifBlank { AppReleaseMetadata.DEFAULT_RELEASE_NOTES }
         }
 
         fun computeLocalApkSizeLabel(context: Context): String {

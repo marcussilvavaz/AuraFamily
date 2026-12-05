@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -79,11 +80,24 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.data.BankAccount
 import com.example.data.BankAccountCatalog
+import com.example.data.CustomizationRepository
 import com.example.data.DateCalendarUtils
+import com.example.data.GeminiResilientClient
+import com.example.data.GeminiTaskTier
+import com.example.data.ParsedVoiceExpenseItem
 import com.example.data.PrivacyScope
 import com.example.data.PrivateDiaryCatalog
 import com.example.data.VoiceCommandInterpreter
 import com.example.data.VoiceIntentType
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.time.LocalDate
 import java.time.LocalTime
 import java.util.Locale
@@ -256,6 +270,15 @@ fun GlobalVoiceCommandBottomSheet(
 
     var isListening by remember { mutableStateOf(false) }
     var isManualTypingActive by remember { mutableStateOf(false) }
+    var isRefiningWithAi by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
+    val hasConfiguredGeminiKey = remember(context) {
+        runCatching {
+            !GeminiResilientClient.isPlaceholderOrBlankKey(
+                CustomizationRepository(context).getEffectiveGeminiApiKey()
+            )
+        }.getOrDefault(false)
+    }
     var recognizerStatusText by remember {
         mutableStateOf("Toque no microfone para falar em português (pt-BR) ou digite abaixo.")
     }
@@ -702,6 +725,113 @@ fun GlobalVoiceCommandBottomSheet(
                     }
                     .testTag("input_voice_transcript")
             )
+
+            // Chip opcional "Refinar com IA ✨" (exibido quando há texto e chave Gemini configurada)
+            if (transcriptText.isNotBlank() && hasConfiguredGeminiKey) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AssistChip(
+                        onClick = {
+                            if (isRefiningWithAi) return@AssistChip
+                            stopSpeechListening(forManualTyping = true)
+                            isRefiningWithAi = true
+                            recognizerStatusText = "✨ Refinando interpretação multi-intenção com IA (Neon)..."
+                            coroutineScope.launch {
+                                val res = VoiceCommandAiRefiner.refineTranscriptWithAi(
+                                    context = context,
+                                    transcript = transcriptText,
+                                    availableAccounts = availableAccounts,
+                                    referenceEpochDay = referenceEpochDay
+                                )
+                                isRefiningWithAi = false
+                                res.onSuccess { refined ->
+                                    selectedIntent = refined.detectedIntent
+                                    sendTaskToFamilyMural = refined.sendToShoppingListOrMural
+                                    privacyScope = refined.privacyScope
+                                    if (refined.matchedAccountId.isNotBlank()) {
+                                        selectedAccountId = refined.matchedAccountId
+                                    }
+                                    if (refined.expenseItems.isNotEmpty()) {
+                                        expenseDrafts.clear()
+                                        refined.expenseItems.forEachIndexed { index, item ->
+                                            expenseDrafts.add(
+                                                EditableVoiceExpenseDraft(
+                                                    id = "exp_ai_${index}_${System.nanoTime()}",
+                                                    title = item.title,
+                                                    amountInput = String.format(Locale.US, "%.2f", item.amountBrl),
+                                                    category = item.category
+                                                )
+                                            )
+                                        }
+                                    }
+                                    // Regra crítica: gasto já realizado ("Comprei", "Paguei", "Gastei") debita APENAS em Finanças (expenseIsPending = false)
+                                    expenseIsPending = refined.expenseIsPending
+                                    expensePendingEpochDay = refined.expensePendingEpochDay
+                                    expensePendingHour = refined.expensePendingHour
+                                    expensePendingMinute = refined.expensePendingMinute
+
+                                    if (refined.incomeTitle.isNotBlank()) {
+                                        incomeTitle = refined.incomeTitle
+                                    }
+                                    if (refined.incomeAmountBrl > 0.0) {
+                                        incomeAmountInput = String.format(Locale.US, "%.2f", refined.incomeAmountBrl)
+                                    }
+                                    incomeCategory = refined.incomeCategory
+                                    incomeIsRecurring = refined.incomeIsRecurring
+
+                                    if (refined.taskTitle.isNotBlank()) {
+                                        taskTitle = refined.taskTitle
+                                    }
+                                    taskEpochDay = refined.taskEpochDay
+                                    taskHour = refined.taskHour
+                                    taskMinute = refined.taskMinute
+                                    taskCategory = refined.taskCategory
+                                    taskIsEssential = refined.taskIsEssential
+
+                                    diaryMoodId = refined.diaryMoodId
+                                    if (refined.diarySymptoms.isNotEmpty()) {
+                                        diarySymptoms.clear()
+                                        diarySymptoms.addAll(refined.diarySymptoms)
+                                    }
+                                    if (refined.diaryFreeText.isNotBlank()) {
+                                        diaryFreeText = refined.diaryFreeText
+                                    }
+                                    recognizerStatusText = "✨ Comando refinado com IA (${refined.modelUsed})! Revise e confirme."
+                                }.onFailure { err ->
+                                    recognizerStatusText = err.localizedMessage ?: "Mantida a interpretação instantânea offline."
+                                }
+                            }
+                        },
+                        enabled = !isRefiningWithAi,
+                        leadingIcon = {
+                            if (isRefiningWithAi) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.AutoAwesome,
+                                    contentDescription = "Refinar com IA",
+                                    tint = Color(0xFF6366F1),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        },
+                        label = {
+                            Text(
+                                text = if (isRefiningWithAi) "Refinando..." else "Refinar com IA ✨",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        },
+                        modifier = Modifier.testTag("voice_refine_with_ai_chip")
+                    )
+                }
+            }
 
             HorizontalDivider()
 
@@ -1504,3 +1634,204 @@ fun GlobalVoiceCommandBottomSheet(
         }
     }
 }
+
+data class RefinedVoiceCommandResult(
+    val detectedIntent: VoiceIntentType,
+    val sendToShoppingListOrMural: Boolean,
+    val privacyScope: String,
+    val matchedAccountId: String,
+    val expenseItems: List<ParsedVoiceExpenseItem>,
+    val expenseIsPending: Boolean,
+    val expensePendingEpochDay: Long,
+    val expensePendingHour: Int,
+    val expensePendingMinute: Int,
+    val incomeTitle: String,
+    val incomeAmountBrl: Double,
+    val incomeCategory: String,
+    val incomeIsRecurring: Boolean,
+    val taskTitle: String,
+    val taskEpochDay: Long,
+    val taskHour: Int,
+    val taskMinute: Int,
+    val taskCategory: String,
+    val taskIsEssential: Boolean,
+    val diaryMoodId: String,
+    val diarySymptoms: List<String>,
+    val diaryFreeText: String,
+    val modelUsed: String
+)
+
+/**
+ * Refinamento opcional de frases longas ou multi-intenção no Comando de Voz
+ * usando `GeminiTaskTier.COMPLEX` (`gemini-4-neon` + cascata).
+ * Preserva o parser local instantâneo como padrão e garante que gastos já pagos debitem apenas em Finanças.
+ */
+object VoiceCommandAiRefiner {
+
+    suspend fun refineTranscriptWithAi(
+        context: Context,
+        transcript: String,
+        availableAccounts: List<BankAccount>,
+        referenceEpochDay: Long = DateCalendarUtils.todayEpochDay(),
+        apiKeyOverride: String? = null
+    ): Result<RefinedVoiceCommandResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanTranscript = transcript.trim()
+            require(cleanTranscript.isNotEmpty()) { "Digite ou fale um comando antes de refinar." }
+
+            val apiKey = (apiKeyOverride ?: runCatching {
+                CustomizationRepository(context).getEffectiveGeminiApiKey()
+            }.getOrDefault("")).trim()
+            if (GeminiResilientClient.isPlaceholderOrBlankKey(apiKey)) {
+                throw IllegalStateException(GeminiResilientClient.FRIENDLY_MISSING_KEY_MESSAGE_PT)
+            }
+
+            val baseline = VoiceCommandInterpreter.parseTranscript(cleanTranscript, referenceEpochDay)
+            val todayBr = DateCalendarUtils.formatEpochDayPt(referenceEpochDay)
+            val accountsList = availableAccounts.joinToString(", ") { "${it.name} (${it.institution})" }
+
+            val prompt = """
+                Você é o motor de NLU do aplicativo familiar Omni em português do Brasil (pt-BR).
+                Data de referência hoje: $todayBr.
+                Contas bancárias cadastradas: [$accountsList].
+
+                Analise a frase falada pelo usuário:
+                "$cleanTranscript"
+
+                REGRA DE OURO CRÍTICA:
+                - Se a pessoa fala de uma compra ou gasto JÁ REALIZADO (ex: "Comprei", "Gastei", "Paguei", "Custou", "Fiz uma compra"), classifique como "EXPENSE" com "expenseIsPending": false (debita APENAS em Finanças, sem criar tarefa duplicada na Agenda).
+                - Só marque "expenseIsPending": true se for explicitamente uma conta futura a pagar ("preciso pagar amanhã", "boleto que vence dia...").
+                - Se houver múltiplos gastos na mesma frase (ex: "23 na padaria e 45 no mercado"), separe todos na lista "expenseItems".
+
+                Retorne EXCLUSIVAMENTE um objeto JSON válido (sem markdown) neste formato:
+                {
+                  "intent": "EXPENSE | INCOME | TASK | DIARY",
+                  "sendToShoppingListOrMural": false,
+                  "privacyScope": "PERSONAL | FAMILY",
+                  "accountHint": "Nome do banco citado ou vazio",
+                  "expenseIsPending": false,
+                  "expenseItems": [
+                    {
+                      "title": "Descrição limpa",
+                      "amountBrl": 25.00,
+                      "category": "Alimentação | Supermercado | Farmácia | Moradia | Transporte | Lazer | Saúde | Outros"
+                    }
+                  ],
+                  "incomeTitle": "Salário",
+                  "incomeAmountBrl": 0.0,
+                  "incomeCategory": "Salário | Extra | Vendas | Reembolso | Outros",
+                  "incomeIsRecurring": false,
+                  "taskTitle": "Título da tarefa ou itens separados por vírgula",
+                  "taskDateBr": "$todayBr",
+                  "taskHour": 10,
+                  "taskMinute": 0,
+                  "taskCategory": "Rotina | Contas | Família | Saúde | Mercado",
+                  "taskIsEssential": true,
+                  "diaryMoodId": "FOCUSED | HAPPY | CALM | TIRED | ANXIOUS",
+                  "diarySymptoms": ["Sem dores"],
+                  "diaryFreeText": "Relato para o diário"
+                }
+            """.trimIndent()
+
+            val partsArray = JSONArray().put(JSONObject().put("text", prompt))
+            val contentsArray = JSONArray().put(JSONObject().put("parts", partsArray))
+            val generationConfig = JSONObject()
+                .put("temperature", 0.1)
+                .put("maxOutputTokens", GeminiResilientClient.MIN_OUTPUT_TOKENS)
+                .put("responseMimeType", "application/json")
+            val requestBody = JSONObject()
+                .put("contents", contentsArray)
+                .put("generationConfig", generationConfig)
+                .toString()
+
+            val httpResult = GeminiResilientClient.generateContent(
+                apiKey = apiKey,
+                requestJsonBody = requestBody,
+                tier = GeminiTaskTier.COMPLEX
+            )
+            if (!httpResult.isSuccess) {
+                throw IllegalStateException(httpResult.userFriendlyErrorMessage)
+            }
+
+            val rawText = GeminiResilientClient.extractResponseText(httpResult.responseBody)
+            val cleanJson = rawText.replace("```json", "").replace("```", "").trim()
+            val firstBrace = cleanJson.indexOf('{')
+            val lastBrace = cleanJson.lastIndexOf('}')
+            if (firstBrace < 0 || lastBrace <= firstBrace) {
+                throw IllegalStateException("Não foi possível interpretar o refinamento da IA.")
+            }
+            val obj = JSONObject(cleanJson.substring(firstBrace, lastBrace + 1))
+
+            val intentStr = obj.optString("intent", baseline.detectedIntent.name).uppercase(Locale.ROOT)
+            val resolvedIntent = runCatching { VoiceIntentType.valueOf(intentStr) }
+                .getOrDefault(baseline.detectedIntent)
+
+            val accountHint = obj.optString("accountHint", baseline.detectedBankHint).trim()
+            val matchedAccId = if (accountHint.isNotBlank()) {
+                availableAccounts.firstOrNull { acc ->
+                    acc.name.contains(accountHint, ignoreCase = true) ||
+                        acc.institution.contains(accountHint, ignoreCase = true)
+                }?.id.orEmpty()
+            } else ""
+
+            val aiExpenseItems = buildList {
+                val arr = obj.optJSONArray("expenseItems") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val itemObj = arr.optJSONObject(i) ?: continue
+                    val title = itemObj.optString("title", "").trim()
+                    val amt = itemObj.optDouble("amountBrl", 0.0)
+                    val cat = itemObj.optString("category", "Outros").trim().ifBlank { "Outros" }
+                    if (title.isNotBlank() && amt > 0.0) {
+                        add(ParsedVoiceExpenseItem(title = title, amountBrl = amt, category = cat))
+                    }
+                }
+            }.ifEmpty { baseline.expenseItems }
+
+            // Garante a regra: se a frase indica gasto já pago (baseline.expenseIsPending == false e não menciona vencimento futuro), mantém false
+            val aiPending = obj.optBoolean("expenseIsPending", baseline.expenseIsPending)
+            val finalExpenseIsPending = baseline.expenseIsPending && aiPending
+
+            val taskDateBr = obj.optString("taskDateBr", "").trim()
+            val taskEpoch = DateCalendarUtils.parseIsoOrBrDateToEpochDay(taskDateBr) ?: baseline.taskEpochDay
+
+            val symptomsList = buildList {
+                val arr = obj.optJSONArray("diarySymptoms") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val s = arr.optString(i, "").trim()
+                    if (s.isNotBlank()) add(s)
+                }
+            }.ifEmpty { baseline.diarySymptoms }
+
+            RefinedVoiceCommandResult(
+                detectedIntent = resolvedIntent,
+                sendToShoppingListOrMural = obj.optBoolean("sendToShoppingListOrMural", false),
+                privacyScope = if (obj.optString("privacyScope", "").equals("FAMILY", ignoreCase = true)) {
+                    PrivacyScope.FAMILY
+                } else {
+                    baseline.privacyScope
+                },
+                matchedAccountId = matchedAccId,
+                expenseItems = aiExpenseItems,
+                expenseIsPending = finalExpenseIsPending,
+                expensePendingEpochDay = baseline.expensePendingEpochDay,
+                expensePendingHour = baseline.expensePendingHour,
+                expensePendingMinute = baseline.expensePendingMinute,
+                incomeTitle = obj.optString("incomeTitle", baseline.incomeTitle).trim().ifBlank { baseline.incomeTitle },
+                incomeAmountBrl = obj.optDouble("incomeAmountBrl", baseline.incomeAmountBrl).takeIf { it > 0.0 } ?: baseline.incomeAmountBrl,
+                incomeCategory = obj.optString("incomeCategory", baseline.incomeCategory).trim().ifBlank { baseline.incomeCategory },
+                incomeIsRecurring = obj.optBoolean("incomeIsRecurring", baseline.incomeIsRecurring),
+                taskTitle = obj.optString("taskTitle", baseline.taskTitle).trim().ifBlank { baseline.taskTitle },
+                taskEpochDay = taskEpoch,
+                taskHour = obj.optInt("taskHour", baseline.taskHour).coerceIn(0, 23),
+                taskMinute = obj.optInt("taskMinute", baseline.taskMinute).coerceIn(0, 59),
+                taskCategory = obj.optString("taskCategory", baseline.taskCategory).trim().ifBlank { baseline.taskCategory },
+                taskIsEssential = obj.optBoolean("taskIsEssential", baseline.taskIsEssential),
+                diaryMoodId = obj.optString("diaryMoodId", baseline.diaryMoodId).trim().ifBlank { baseline.diaryMoodId },
+                diarySymptoms = symptomsList,
+                diaryFreeText = obj.optString("diaryFreeText", baseline.diaryFreeText).trim().ifBlank { baseline.diaryFreeText },
+                modelUsed = httpResult.modelUsed
+            )
+        }
+    }
+}
+

@@ -719,6 +719,17 @@ object CustomizationCatalog {
     fun textSwatchesForMode(mode: String): List<Pair<String, Long>> = textSwatches
 }
 
+data class MemberHealthSettings(
+    val memberUid: String = "",
+    val bloodPressureEnabled: Boolean = false,
+    val bloodPressureReminderEnabled: Boolean = false,
+    val bloodPressureReminderTime: String = "",
+    val diabetesEnabled: Boolean = false,
+    val pregnancyEnabled: Boolean = false,
+    val waterGoalEnabled: Boolean = false,
+    val chronicPainFatigueEnabled: Boolean = false
+)
+
 class CustomizationRepository(context: Context) {
 
     private val appContext = context.applicationContext
@@ -734,6 +745,72 @@ class CustomizationRepository(context: Context) {
                 com.example.alarm.AlarmScheduler.cancelBloodPressureDailyReminder(appContext)
             }
         }
+        if (!initial.diabetesEnabled) {
+            runCatching {
+                com.example.alarm.AlarmScheduler.cancelPostMealGlucoseAlarm(appContext)
+            }
+        }
+    }
+
+    fun healthSettingsForMember(memberUid: String = ""): MemberHealthSettings {
+        val current = _configFlow.value
+        val authUid = runCatching {
+            com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
+        }.getOrDefault("").trim()
+        val storedActiveUid = (prefs.getString(KEY_ACTIVE_MEMBER_UID, "") ?: "").trim()
+        val targetUid = memberUid.trim()
+            .ifBlank { authUid }
+            .ifBlank { storedActiveUid }
+            .ifBlank { current.activeMemberUserId.trim() }
+
+        val isDifferentMemberFromLoaded = targetUid.isNotBlank() &&
+            current.activeMemberUserId.isNotBlank() &&
+            current.activeMemberUserId.trim() != targetUid
+
+        val hasScopedKeysForTarget = targetUid.isNotBlank() && (
+            prefs.contains("${KEY_PREGNANCY_ENABLED}_$targetUid") ||
+                prefs.contains("${KEY_DIABETES_ENABLED}_$targetUid") ||
+                prefs.contains("${KEY_BP_ENABLED}_$targetUid") ||
+                prefs.contains("${KEY_BP_REMINDER_ENABLED}_$targetUid") ||
+                prefs.contains("${KEY_PAIN_FATIGUE_ENABLED}_$targetUid") ||
+                prefs.contains("${KEY_WATER_GOAL_ENABLED}_$targetUid")
+            )
+
+        fun resolveBool(baseKey: String, loadedValue: Boolean): Boolean {
+            if (targetUid.isNotBlank()) {
+                val scopedKey = "${baseKey}_$targetUid"
+                if (prefs.contains(scopedKey)) {
+                    return prefs.getBoolean(scopedKey, false)
+                }
+                if (hasScopedKeysForTarget || isDifferentMemberFromLoaded) {
+                    return false
+                }
+            }
+            return loadedValue
+        }
+
+        val bpEnabled = resolveBool(KEY_BP_ENABLED, current.bloodPressureEnabled)
+        val rawBpTime = when {
+            targetUid.isNotBlank() && prefs.contains("${KEY_BP_REMINDER_TIME}_$targetUid") ->
+                (prefs.getString("${KEY_BP_REMINDER_TIME}_$targetUid", "") ?: "").trim()
+            hasScopedKeysForTarget || isDifferentMemberFromLoaded -> ""
+            else -> current.bloodPressureReminderTime.trim()
+        }
+        val bpReminderEnabledRaw = resolveBool(KEY_BP_REMINDER_ENABLED, current.bloodPressureReminderEnabled)
+        val bpReminderEnabled = bpEnabled && bpReminderEnabledRaw &&
+            com.example.alarm.AlarmScheduler.parseBloodPressureHourMinuteOrNull(rawBpTime) != null
+        val bpReminderTime = if (bpReminderEnabled) rawBpTime else ""
+
+        return MemberHealthSettings(
+            memberUid = targetUid,
+            bloodPressureEnabled = bpEnabled,
+            bloodPressureReminderEnabled = bpReminderEnabled,
+            bloodPressureReminderTime = bpReminderTime,
+            diabetesEnabled = resolveBool(KEY_DIABETES_ENABLED, current.diabetesEnabled),
+            pregnancyEnabled = resolveBool(KEY_PREGNANCY_ENABLED, current.pregnancyEnabled),
+            waterGoalEnabled = resolveBool(KEY_WATER_GOAL_ENABLED, current.waterGoalEnabled),
+            chronicPainFatigueEnabled = resolveBool(KEY_PAIN_FATIGUE_ENABLED, current.chronicPainFatigueEnabled)
+        )
     }
 
     private fun scopedProfileKey(uid: String, mode: String, field: String): String {
@@ -1500,8 +1577,8 @@ class CustomizationRepository(context: Context) {
             current.chronicPainFatigueEnabled == nextPain &&
             current.threeShiftQuotesEnabled == nextQuotes
         ) {
-            if (!nextBp || !nextBpReminderEnabled) {
-                com.example.alarm.AlarmScheduler.cancelBloodPressureDailyReminder(appContext)
+            runCatching {
+                com.example.alarm.AlarmScheduler.reconcileAndPurgeHealthAlarms(appContext)
             }
             return
         }
@@ -1525,8 +1602,8 @@ class CustomizationRepository(context: Context) {
                 threeShiftQuotesEnabled = nextQuotes
             )
         )
-        if (!nextBp || !nextBpReminderEnabled) {
-            com.example.alarm.AlarmScheduler.cancelBloodPressureDailyReminder(appContext)
+        runCatching {
+            com.example.alarm.AlarmScheduler.reconcileAndPurgeHealthAlarms(appContext)
         }
     }
 
@@ -1699,6 +1776,9 @@ class CustomizationRepository(context: Context) {
                 babyGender = normalizeBabyGender(babyGender)
             )
         )
+        runCatching {
+            com.example.alarm.AlarmScheduler.reconcileAndPurgeHealthAlarms(appContext)
+        }
     }
 
     fun updateBabyIdentity(
@@ -1901,8 +1981,8 @@ class CustomizationRepository(context: Context) {
             current.amoledProfile == memberAmoled &&
             current.themeMode == memberThemeMode
         ) {
-            if (!nextBp || !nextBpReminderEnabled) {
-                com.example.alarm.AlarmScheduler.cancelBloodPressureDailyReminder(appContext)
+            runCatching {
+                com.example.alarm.AlarmScheduler.reconcileAndPurgeHealthAlarms(appContext)
             }
             return
         }
@@ -1927,8 +2007,8 @@ class CustomizationRepository(context: Context) {
                 amoledProfile = memberAmoled
             )
         )
-        if (!nextBp || !nextBpReminderEnabled) {
-            com.example.alarm.AlarmScheduler.cancelBloodPressureDailyReminder(appContext)
+        runCatching {
+            com.example.alarm.AlarmScheduler.reconcileAndPurgeHealthAlarms(appContext)
         }
     }
 
@@ -1967,6 +2047,9 @@ class CustomizationRepository(context: Context) {
                 diabetesSlots = slots
             )
         )
+        runCatching {
+            com.example.alarm.AlarmScheduler.reconcileAndPurgeHealthAlarms(appContext)
+        }
     }
 
     fun toggleDiabetesSlot(slot: String) {
@@ -1997,15 +2080,8 @@ class CustomizationRepository(context: Context) {
                 bloodPressureReminderTime = cleanReminderTime
             )
         )
-        if (!enabled || !effectiveReminderEnabled) {
-            com.example.alarm.AlarmScheduler.cancelBloodPressureDailyReminder(appContext)
-        } else {
-            com.example.alarm.AlarmScheduler.scheduleBloodPressureDailyReminder(
-                context = appContext,
-                enabled = true,
-                reminderEnabled = true,
-                reminderTimeRaw = cleanReminderTime
-            )
+        runCatching {
+            com.example.alarm.AlarmScheduler.reconcileAndPurgeHealthAlarms(appContext)
         }
     }
 

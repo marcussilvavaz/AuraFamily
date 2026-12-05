@@ -1922,6 +1922,15 @@ private fun ConfirmOrEditMedicalDocumentDialog(
                     )
                 }
 
+                com.example.data.MapsPlaceSearchHelper(
+                    query = clinicOrLab,
+                    defaultFallbackQuery = title.ifBlank { "Laboratório de exames" },
+                    onSelectSuggestion = { formattedLocation, _ ->
+                        clinicOrLab = formattedLocation
+                    },
+                    buttonTestTag = "med_doc_editor_search_maps_btn"
+                )
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = doctorName,
@@ -2382,23 +2391,14 @@ private fun ScheduleMedicalOrderDialog(
                     placeholder = { Text("Ex: Fleury, Sabin, Dasa, Hospital...") }
                 )
 
-                OutlinedButton(
-                    onClick = { openMedicalLocationInGoogleMaps(context, locationInput.ifBlank { "Laboratório de exames" }) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Map,
-                        contentDescription = "Abrir no Google Maps",
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "📍 Abrir / Verificar no Google Maps",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                com.example.data.MapsPlaceSearchHelper(
+                    query = locationInput,
+                    defaultFallbackQuery = orderDoc.clinicOrLab.ifBlank { "Laboratório de exames" },
+                    onSelectSuggestion = { formattedLocation, _ ->
+                        locationInput = formattedLocation
+                    },
+                    buttonTestTag = "med_order_schedule_search_maps_btn"
+                )
             }
         },
         confirmButton = {

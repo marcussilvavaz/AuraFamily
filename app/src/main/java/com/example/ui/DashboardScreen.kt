@@ -248,6 +248,8 @@ fun DashboardScreen(
             .sortedByDescending { it.dateEpochDay }
     }
 
+    var showMonthlyAiAnalysisDialog by remember { mutableStateOf(false) }
+
     if (showMonthlyExportDialog) {
         val parsedYm = try {
             java.time.YearMonth.parse(selectedYearMonth)
@@ -262,6 +264,23 @@ fun DashboardScreen(
             savingsGoals = savingsGoals,
             loans = scopedLoans,
             onDismiss = { showMonthlyExportDialog = false }
+        )
+    }
+
+    if (showMonthlyAiAnalysisDialog) {
+        val activeScopeLabel = when (selectedFinanceScopeFilter) {
+            PrivacyScope.FAMILY -> "Familiar"
+            PrivacyScope.PERSONAL -> "Individual"
+            else -> "Tudo"
+        }
+        MonthlyFinanceAiAnalysisDialog(
+            yearMonth = selectedYearMonth,
+            scopeLabel = activeScopeLabel,
+            transactions = filteredAllTransactions,
+            subscriptions = scopedSubscriptions,
+            bankAccounts = bankAccountsWithBalance,
+            loans = scopedLoans,
+            onDismiss = { showMonthlyAiAnalysisDialog = false }
         )
     }
 
@@ -424,7 +443,8 @@ fun DashboardScreen(
                 onSelectScope = { selectedFinanceScopeFilter = it },
                 isSoloHousehold = isSoloHousehold,
                 onOpenExportMonth = { showMonthlyExportDialog = true },
-                onOpenAiImport = onOpenNewTransactionDialog
+                onOpenAiImport = onOpenNewTransactionDialog,
+                onOpenAnalyzeMonthWithAi = { showMonthlyAiAnalysisDialog = true }
             )
         }
 

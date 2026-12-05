@@ -1018,7 +1018,8 @@ class AuraViewModel(
         installmentCount: Int = 1,
         isPaid: Boolean = !isCreditCard,
         paymentMethod: String = "",
-        digitableLine: String = ""
+        digitableLine: String = "",
+        pixCode: String = ""
     ) {
         viewModelScope.launch {
             val knownAccounts = currentHousehold()?.bankAccounts.orEmpty()
@@ -1065,6 +1066,7 @@ class AuraViewModel(
                 accountClosingDay = closingDay,
                 paymentMethod = paymentMethod,
                 digitableLine = digitableLine,
+                pixCode = pixCode,
                 knownAccounts = knownAccounts
             )
             _isBusy.value = false
@@ -1175,7 +1177,8 @@ class AuraViewModel(
         isCreditCard: Boolean = false,
         isPaid: Boolean = !isCreditCard,
         paymentMethod: String = "",
-        digitableLine: String = ""
+        digitableLine: String = "",
+        pixCode: String = ""
     ) {
         viewModelScope.launch {
             val knownAccounts = currentHousehold()?.bankAccounts.orEmpty()
@@ -1207,6 +1210,7 @@ class AuraViewModel(
                 isPaid = isPaid,
                 paymentMethod = paymentMethod,
                 digitableLine = digitableLine,
+                pixCode = pixCode,
                 knownAccounts = knownAccounts
             )
             _isBusy.value = false
@@ -1350,6 +1354,145 @@ class AuraViewModel(
         }
     }
 
+    suspend fun autoSaveSharedBillReceipt(
+        receipt: com.example.data.ExtractedSingleReceipt,
+        institutionHint: String = "",
+        overrideMemberColorHex: Long? = null
+    ): Result<com.example.data.AutoSavedSharedBillSummary> {
+        val knownAccounts = currentHousehold()?.bankAccounts.orEmpty()
+        val matchedAcc = knownAccounts.firstOrNull { acc ->
+            institutionHint.isNotBlank() && (
+                acc.name.contains(institutionHint, ignoreCase = true) ||
+                    acc.institution.contains(institutionHint, ignoreCase = true)
+                )
+        } ?: knownAccounts.firstOrNull()
+        val targetAccId = matchedAcc?.id.orEmpty()
+        val targetAccName = matchedAcc?.name.orEmpty()
+        val effectiveScope = FinanceScopeResolver.resolveTransactionScope(
+            requestedScope = matchedAcc?.privacyScope ?: PrivacyScope.FAMILY,
+            accountId = targetAccId,
+            destinationAccountId = "",
+            accounts = knownAccounts
+        )
+        val scopeMemberName = if (effectiveScope == PrivacyScope.PERSONAL) "Só Meu (${currentUserName()})" else currentUserName()
+        val scopeEmoji = if (effectiveScope == PrivacyScope.PERSONAL) "🔒" else "🌿"
+        val memberColor = overrideMemberColorHex ?: currentMemberColorHex()
+        val closingDay = (matchedAcc?.closingDay ?: 25).coerceIn(1, 31)
+        val isPendingBill = receipt.transactionType == "EXPENSE" && (receipt.isFutureBoleto || receipt.documentKind == "BOLETO")
+        val targetEpochDay = if (isPendingBill && receipt.dueDateEpochDay > 0L) {
+            receipt.dueDateEpochDay
+        } else {
+            receipt.dateEpochDay.takeIf { it > 0L } ?: DateCalendarUtils.todayEpochDay()
+        }
+        val effectiveCredit = receipt.transactionType == "EXPENSE" && receipt.isCreditCard && !isPendingBill
+        val effectivePaid = if (receipt.transactionType == "EXPENSE") {
+            !isPendingBill && !effectiveCredit
+        } else {
+            true
+        }
+        val existingIds = ((transactionsState.value as? UiState.Success)?.data.orEmpty())
+            .map { it.id }
+            .toSet()
+
+        _isBusy.value = true
+        val res = repository.addTransaction(
+            householdId = currentHouseholdId(),
+            title = receipt.title.trim(),
+            amountOriginal = receipt.amountBrl,
+            currency = "BRL",
+            exchangeRateToBrl = 1.0,
+            type = receipt.transactionType,
+            budgetBucket = "NEEDS",
+            category = receipt.suggestedCategory.ifBlank { "Contas Fixas" },
+            dateEpochDay = targetEpochDay,
+            createdByName = scopeMemberName,
+            createdByColorHex = memberColor,
+            createdByEmoji = scopeEmoji,
+            privacyScope = effectiveScope,
+            responsibleMemberName = scopeMemberName,
+            responsibleMemberColorHex = memberColor,
+            responsibleMemberEmoji = scopeEmoji,
+            generateCalendarTask = isPendingBill,
+            accountId = targetAccId,
+            accountName = targetAccName,
+            destinationAccountId = "",
+            destinationAccountName = "",
+            isRecurring = false,
+            isCreditCard = effectiveCredit,
+            installmentCount = 1,
+            isPaid = effectivePaid,
+            accountClosingDay = closingDay,
+            paymentMethod = receipt.paymentMethod.ifBlank {
+                when {
+                    isPendingBill -> "BOLETO"
+                    effectiveCredit -> "CREDIT"
+                    else -> "PIX"
+                }
+            },
+            digitableLine = receipt.digitableLine,
+            pixCode = receipt.pixCode,
+            knownAccounts = knownAccounts
+        )
+        _isBusy.value = false
+
+        return res.map {
+            val currentList = (transactionsState.value as? UiState.Success)?.data.orEmpty()
+            val createdTx = currentList.firstOrNull { it.id !in existingIds }
+                ?: currentList.firstOrNull {
+                    it.title.equals(receipt.title.trim(), ignoreCase = true) &&
+                        kotlin.math.abs(it.amountBrl - receipt.amountBrl) < 0.01 &&
+                        it.dateEpochDay == targetEpochDay
+                }
+            _statusBannerMessage.value = "Salvo automaticamente em Finanças ✓"
+            com.example.data.AutoSavedSharedBillSummary(
+                transactionId = createdTx?.id.orEmpty(),
+                linkedTaskId = createdTx?.linkedTaskId.orEmpty(),
+                title = receipt.title.trim(),
+                amountBrl = receipt.amountBrl,
+                dateEpochDay = targetEpochDay,
+                dateBr = DateCalendarUtils.formatEpochDayPt(targetEpochDay),
+                category = receipt.suggestedCategory.ifBlank { "Contas Fixas" },
+                accountId = targetAccId,
+                accountName = targetAccName,
+                isPaid = effectivePaid,
+                isFutureBoleto = isPendingBill,
+                digitableLine = receipt.digitableLine,
+                pixCode = receipt.pixCode,
+                transactionType = receipt.transactionType,
+                privacyScope = effectiveScope,
+                paymentMethod = receipt.paymentMethod
+            )
+        }
+    }
+
+    fun undoAutoSavedSharedBill(
+        context: Context,
+        summary: com.example.data.AutoSavedSharedBillSummary
+    ) {
+        viewModelScope.launch {
+            val houseId = currentHouseholdId()
+            if (summary.transactionId.isNotBlank()) {
+                repository.deleteTransaction(houseId, summary.transactionId)
+            } else {
+                val fallbackMatch = ((transactionsState.value as? UiState.Success)?.data.orEmpty())
+                    .firstOrNull {
+                        it.title.equals(summary.title, ignoreCase = true) &&
+                            kotlin.math.abs(it.amountBrl - summary.amountBrl) < 0.01 &&
+                            it.dateEpochDay == summary.dateEpochDay
+                    }
+                if (fallbackMatch != null) {
+                    repository.deleteTransaction(houseId, fallbackMatch.id)
+                }
+            }
+            if (summary.linkedTaskId.isNotBlank()) {
+                AlarmScheduler.cancelTaskAlarm(context, summary.linkedTaskId)
+                repository.deleteTask(houseId, summary.linkedTaskId)
+            }
+            com.example.widget.OmniHomeWidgetProvider.requestUpdate(context)
+            _statusBannerMessage.value = "Lançamento automático desfeito."
+        }
+    }
+
     fun createSubscriptionBill(
         context: Context,
         title: String,
@@ -1362,7 +1505,9 @@ class AuraViewModel(
         autoPostEnabled: Boolean,
         privacyScope: String = PrivacyScope.FAMILY,
         syncDueDayToCalendar: Boolean = true,
-        overrideMemberColorHex: Long? = null
+        overrideMemberColorHex: Long? = null,
+        digitableLine: String = "",
+        pixCode: String = ""
     ) {
         viewModelScope.launch {
             val scopeMemberName = if (privacyScope == PrivacyScope.PERSONAL) "Só Meu (${currentUserName()})" else currentUserName()
@@ -1385,7 +1530,9 @@ class AuraViewModel(
                 responsibleMemberColorHex = memberColor,
                 responsibleMemberEmoji = scopeEmoji,
                 syncDueDayToCalendar = syncDueDayToCalendar,
-                targetYearMonth = _selectedYearMonth.value
+                targetYearMonth = _selectedYearMonth.value,
+                digitableLine = digitableLine,
+                pixCode = pixCode
             )
             _isBusy.value = false
             result.onSuccess { subId ->
@@ -1420,7 +1567,9 @@ class AuraViewModel(
         dueDayOfMonth: Int,
         reminderDaysBefore: Int,
         autoPostEnabled: Boolean,
-        privacyScope: String
+        privacyScope: String,
+        digitableLine: String = "",
+        pixCode: String = ""
     ) {
         viewModelScope.launch {
             _isBusy.value = true
@@ -1436,7 +1585,9 @@ class AuraViewModel(
                 dueDayOfMonth = dueDayOfMonth,
                 reminderDaysBefore = reminderDaysBefore,
                 autoPostEnabled = autoPostEnabled,
-                privacyScope = privacyScope
+                privacyScope = privacyScope,
+                digitableLine = digitableLine,
+                pixCode = pixCode
             )
             _isBusy.value = false
             result.onSuccess {

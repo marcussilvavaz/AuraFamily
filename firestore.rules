@@ -167,6 +167,8 @@ service cloud.firestore {
              data.yearMonth is string && data.yearMonth.size() == 7 &&
              data.recurringSourceId is string && data.recurringSourceId.size() <= 128 &&
              data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80 &&
+             (!('digitableLine' in data) || (data.digitableLine is string && data.digitableLine.size() <= 200)) &&
+             (!('pixCode' in data) || (data.pixCode is string && data.pixCode.size() <= 800)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -187,6 +189,8 @@ service cloud.firestore {
              data.autoPostEnabled is bool &&
              data.lastPostedYearMonth is string && data.lastPostedYearMonth.size() <= 7 &&
              data.active is bool &&
+             (!('digitableLine' in data) || (data.digitableLine is string && data.digitableLine.size() <= 200)) &&
+             (!('pixCode' in data) || (data.pixCode is string && data.pixCode.size() <= 800)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -346,7 +350,7 @@ service cloud.firestore {
                            'responsibleMemberColorHex', 'responsibleMemberEmoji', 'splitMode', 'splitWithMemberIds',
                            'splitShares', 'splitSharesMap', 'linkedTaskId', 'generateCalendarTask',
                            'accountId', 'accountName', 'destinationAccountId', 'destinationAccountName',
-                           'isRecurring', 'paymentMethod', 'digitableLine',
+                           'isRecurring', 'paymentMethod', 'digitableLine', 'pixCode',
                            'isCreditCard', 'installmentCount', 'installmentIndex',
                            'parentTransactionId', 'isPaid',
                            'createdAt', 'updatedAt'
@@ -369,7 +373,7 @@ service cloud.firestore {
                            'responsibleMemberColorHex', 'responsibleMemberEmoji', 'splitMode', 'splitWithMemberIds',
                            'splitShares', 'splitSharesMap', 'linkedTaskId', 'generateCalendarTask',
                            'accountId', 'accountName', 'destinationAccountId', 'destinationAccountName',
-                           'isRecurring', 'paymentMethod', 'digitableLine',
+                           'isRecurring', 'paymentMethod', 'digitableLine', 'pixCode',
                            'isCreditCard', 'installmentCount', 'installmentIndex',
                            'parentTransactionId', 'isPaid',
                            'updatedAt'
@@ -395,7 +399,7 @@ service cloud.firestore {
                            'privacyScope', 'visibleToMemberIds', 'responsibleMemberId', 'responsibleMemberName',
                            'responsibleMemberColorHex', 'responsibleMemberEmoji', 'splitMode', 'splitWithMemberIds',
                            'splitShares', 'splitSharesMap', 'syncDueDayToCalendar', 'linkedTaskId',
-                           'ringtoneCategory', 'createdAt', 'updatedAt'
+                           'ringtoneCategory', 'digitableLine', 'pixCode', 'createdAt', 'updatedAt'
                          ]) &&
                          isValidSubscriptionBill(incoming()) &&
                          isHouseholdMember(householdId);
@@ -414,7 +418,7 @@ service cloud.firestore {
                            'privacyScope', 'visibleToMemberIds', 'responsibleMemberId', 'responsibleMemberName',
                            'responsibleMemberColorHex', 'responsibleMemberEmoji', 'splitMode', 'splitWithMemberIds',
                            'splitShares', 'splitSharesMap', 'syncDueDayToCalendar', 'linkedTaskId',
-                           'ringtoneCategory', 'updatedAt'
+                           'ringtoneCategory', 'digitableLine', 'pixCode', 'updatedAt'
                          ]);
 
         allow delete: if isSignedIn() && isValidId(subscriptionId) && isHouseholdMember(householdId);

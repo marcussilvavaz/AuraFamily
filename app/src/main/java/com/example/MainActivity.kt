@@ -59,23 +59,31 @@ import com.google.firebase.auth.auth
 
 import android.content.Intent
 import com.example.alarm.TaskAndBillAlarmReceiver
+import com.example.data.SharedFinanceIncomingPayload
+import com.example.data.SharedFinanceIntentCapture
 import com.example.widget.OmniHomeWidgetProvider
 
 class MainActivity : ComponentActivity() {
     private val pendingWidgetActionState = mutableStateOf<String?>(null)
     private val pendingGlucoseSlotState = mutableStateOf<String?>(null)
+    private val pendingSharedFinancePayloadState = mutableStateOf<SharedFinanceIncomingPayload?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         AlarmScheduler.ensureNotificationChannel(this)
+        runCatching {
+            AlarmScheduler.reconcileAndPurgeHealthAlarms(applicationContext)
+        }
         extractWidgetAction(intent)
         setContent {
             AuraAppRoot(
                 pendingWidgetAction = pendingWidgetActionState.value,
                 onConsumeWidgetAction = { pendingWidgetActionState.value = null },
                 pendingGlucoseSlot = pendingGlucoseSlotState.value,
-                onConsumeGlucoseSlot = { pendingGlucoseSlotState.value = null }
+                onConsumeGlucoseSlot = { pendingGlucoseSlotState.value = null },
+                pendingSharedFinancePayload = pendingSharedFinancePayloadState.value,
+                onConsumeSharedFinancePayload = { pendingSharedFinancePayloadState.value = null }
             )
         }
     }
@@ -100,6 +108,10 @@ class MainActivity : ComponentActivity() {
             }
             intent.removeExtra(TaskAndBillAlarmReceiver.EXTRA_OPEN_GLUCOSE_SLOT)
         }
+        SharedFinanceIntentCapture.extractAndCacheFromIntent(this, intent)?.let { payload ->
+            pendingSharedFinancePayloadState.value?.cleanupCachedFiles()
+            pendingSharedFinancePayloadState.value = payload
+        }
     }
 }
 
@@ -108,7 +120,9 @@ fun AuraAppRoot(
     pendingWidgetAction: String? = null,
     onConsumeWidgetAction: () -> Unit = {},
     pendingGlucoseSlot: String? = null,
-    onConsumeGlucoseSlot: () -> Unit = {}
+    onConsumeGlucoseSlot: () -> Unit = {},
+    pendingSharedFinancePayload: SharedFinanceIncomingPayload? = null,
+    onConsumeSharedFinancePayload: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -119,12 +133,19 @@ fun AuraAppRoot(
     val updateState by updateManager.uiState.collectAsStateWithLifecycle()
 
     var showSplash by rememberSaveable {
-        mutableStateOf(pendingWidgetAction.isNullOrBlank() && pendingGlucoseSlot.isNullOrBlank())
+        mutableStateOf(
+            pendingWidgetAction.isNullOrBlank() &&
+                pendingGlucoseSlot.isNullOrBlank() &&
+                pendingSharedFinancePayload == null
+        )
     }
     var hasRequestedInitialPermissions by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(pendingWidgetAction, pendingGlucoseSlot) {
-        if (!pendingWidgetAction.isNullOrBlank() || !pendingGlucoseSlot.isNullOrBlank()) {
+    LaunchedEffect(pendingWidgetAction, pendingGlucoseSlot, pendingSharedFinancePayload) {
+        if (!pendingWidgetAction.isNullOrBlank() ||
+            !pendingGlucoseSlot.isNullOrBlank() ||
+            pendingSharedFinancePayload != null
+        ) {
             showSplash = false
         }
     }
@@ -133,7 +154,7 @@ fun AuraAppRoot(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ -> }
 
-    if (showSplash && pendingWidgetAction.isNullOrBlank()) {
+    if (showSplash && pendingWidgetAction.isNullOrBlank() && pendingSharedFinancePayload == null) {
         OmniSplashScreen(
             onSplashFinished = {
                 showSplash = false
@@ -187,7 +208,8 @@ fun AuraAppRoot(
     val shouldShowAuthScreen = user == null &&
         (!hasSkippedGoogleLogin || showOptionalLoginScreen) &&
         pendingWidgetAction.isNullOrBlank() &&
-        pendingGlucoseSlot.isNullOrBlank()
+        pendingGlucoseSlot.isNullOrBlank() &&
+        pendingSharedFinancePayload == null
 
     if (shouldShowAuthScreen) {
         BackHandler {
@@ -299,7 +321,9 @@ fun AuraAppRoot(
                     pendingWidgetAction = pendingWidgetAction,
                     onConsumeWidgetAction = onConsumeWidgetAction,
                     pendingGlucoseSlot = pendingGlucoseSlot,
-                    onConsumeGlucoseSlot = onConsumeGlucoseSlot
+                    onConsumeGlucoseSlot = onConsumeGlucoseSlot,
+                    pendingSharedFinancePayload = pendingSharedFinancePayload,
+                    onConsumeSharedFinancePayload = onConsumeSharedFinancePayload
                 )
             }
         }

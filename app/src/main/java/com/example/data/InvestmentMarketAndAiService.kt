@@ -274,7 +274,11 @@ object InvestmentMarketAndAiService {
             useGoogleSearchGrounding = useGoogleSearchGrounding,
             allowFallbackWithoutGrounding = true,
             generateFn = { key, body ->
-                GeminiResilientClient.generateContent(apiKey = key, requestJsonBody = body)
+                GeminiResilientClient.generateContent(
+                    apiKey = key,
+                    requestJsonBody = body,
+                    tier = GeminiTaskTier.FAST
+                )
             }
         )
     }

@@ -156,7 +156,8 @@ object BabyVaccineAiService {
 
             val httpResult = GeminiResilientClient.generateContent(
                 apiKey = apiKey,
-                requestJsonBody = bodyJson.toString()
+                requestJsonBody = bodyJson.toString(),
+                tier = GeminiTaskTier.FAST
             )
             if (!httpResult.isSuccess) {
                 return@withContext BabyVaccineAiOutcome.Error(httpResult.userFriendlyErrorMessage)
@@ -252,4 +253,100 @@ object BabyVaccineAiService {
                 .thenBy { it.name }
         )
     }
+
+    /**
+     * Lê foto ou print da caderneta de vacinação infantil via `GeminiTaskTier.FAST` (`gemini-4-hydrogen`).
+     * Executa estritamente sob demanda quando o usuário envia a imagem.
+     */
+    suspend fun analyzeVaccineCardWithAi(
+        context: Context,
+        page: StagedDocumentPage,
+        householdId: String,
+        userId: String,
+        babyName: String,
+        referenceDateBr: String,
+        existingVaccines: List<BabyVaccineRecord>
+    ): BabyVaccineAiOutcome = withContext(Dispatchers.IO) {
+        val apiKey = GeminiMedicalExtractor.resolveConfiguredGeminiApiKey(context).trim()
+        if (apiKey.isBlank()) {
+            return@withContext BabyVaccineAiOutcome.Error(
+                "Configure sua chave da API Gemini no Perfil para ler a caderneta de vacinação por foto."
+            )
+        }
+        val parsedRefEpoch = DateCalendarUtils.parseIsoOrBrDateToEpochDay(referenceDateBr)
+            ?: DateCalendarUtils.todayEpochDay()
+        val existingKeys = existingVaccines
+            .map { "${it.name.trim().lowercase(Locale.ROOT)}_${it.doseLabel.trim().lowercase(Locale.ROOT)}" }
+            .toSet()
+
+        val prompt = """
+            Você é um especialista em leitura de caderneta de vacinação infantil brasileira (PNI / SBP).
+            Analise a imagem da caderneta de vacinação e extraia as vacinas identificadas (aplicadas ou agendadas).
+            Retorne SOMENTE JSON válido exatamente neste formato:
+            {
+              "vaccines": [
+                {
+                  "name": "Nome da vacina (ex: Pentavalente, BCG, VIP, Rotavírus)",
+                  "protectionInfo": "Resumo curto do que protege",
+                  "doseLabel": "1ª dose | 2ª dose | Dose única | Reforço",
+                  "recommendedAgeLabel": "Ao nascer | 2 meses | 4 meses",
+                  "recommendedAgeMonths": 2,
+                  "notes": "Lote/data/posto se visível na caderneta"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        try {
+            val partsArray = JSONArray()
+                .put(JSONObject().put("text", prompt))
+                .put(
+                    JSONObject().put(
+                        "inline_data",
+                        JSONObject()
+                            .put("mime_type", "image/jpeg")
+                            .put("data", page.base64Jpeg)
+                    )
+                )
+            val contentsArray = JSONArray().put(JSONObject().put("parts", partsArray))
+            val generationConfig = JSONObject()
+                .put("temperature", 0.15)
+                .put("maxOutputTokens", 8192)
+                .put("responseMimeType", "application/json")
+            val bodyJson = JSONObject()
+                .put("contents", contentsArray)
+                .put("generationConfig", generationConfig)
+
+            val httpResult = GeminiResilientClient.generateContent(
+                apiKey = apiKey,
+                requestJsonBody = bodyJson.toString(),
+                tier = GeminiTaskTier.FAST
+            )
+            if (!httpResult.isSuccess) {
+                return@withContext BabyVaccineAiOutcome.Error(httpResult.userFriendlyErrorMessage)
+            }
+            val parsed = parseAiVaccinesResponse(
+                responseBody = httpResult.responseBody,
+                householdId = householdId,
+                userId = userId,
+                referenceEpochDay = parsedRefEpoch,
+                babyName = babyName,
+                existingKeys = existingKeys
+            )
+            if (parsed.isEmpty()) {
+                return@withContext BabyVaccineAiOutcome.Error(
+                    "Nenhuma nova vacina adicional identificada na imagem enviada."
+                )
+            }
+            BabyVaccineAiOutcome.Success(
+                vaccines = parsed,
+                summaryNote = "✨ ${parsed.size} vacina(s) extraída(s) da caderneta!"
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            BabyVaccineAiOutcome.Error(GeminiResilientClient.FRIENDLY_HIGH_DEMAND_MESSAGE_PT)
+        }
+    }
 }
+

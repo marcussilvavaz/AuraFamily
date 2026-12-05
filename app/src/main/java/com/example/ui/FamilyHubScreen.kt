@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -460,126 +461,134 @@ fun FamilyHubScreen(
         // 1. Compact Top Controls (Month + Dia Corrido + Member filters only if multi-member) + Collapsible Search
         item(key = "hub_slim_top_controls") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // Month Selector Pill
-                    Surface(
-                        shape = organicButtonShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                    item(key = "hub_top_month_selector") {
+                        Surface(
+                            shape = organicButtonShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
                         ) {
-                            IconButton(
-                                onClick = { onShiftMonth(-1) },
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .testTag("prev_month_btn")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                    contentDescription = "Mês anterior"
+                                IconButton(
+                                    onClick = { onShiftMonth(-1) },
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .testTag("prev_month_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                        contentDescription = "Mês anterior"
+                                    )
+                                }
+                                Text(
+                                    text = DateCalendarUtils.formatYearMonthDisplay(selectedYearMonth),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 4.dp)
                                 )
-                            }
-                            Text(
-                                text = DateCalendarUtils.formatYearMonthDisplay(selectedYearMonth),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            )
-                            IconButton(
-                                onClick = { onShiftMonth(1) },
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .testTag("next_month_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                    contentDescription = "Próximo mês"
-                                )
+                                IconButton(
+                                    onClick = { onShiftMonth(1) },
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .testTag("next_month_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = "Próximo mês"
+                                    )
+                                }
                             }
                         }
                     }
 
                     // Discrete "Dia Corrido / Foco" Toggle Pill
-                    Surface(
-                        shape = organicButtonShape,
-                        color = if (busyDayFocusMode) {
-                            ExpenseCoral.copy(alpha = 0.16f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f)
-                        },
-                        border = BorderStroke(
-                            width = if (busyDayFocusMode) 1.dp else 0.75.dp,
-                            color = if (busyDayFocusMode) ExpenseCoral else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                        ),
-                        modifier = Modifier
-                            .clip(organicButtonShape)
-                            .clickable {
-                                customizationRepo?.toggleHubBusyDayFocusMode()
-                                triggerFeedback(
-                                    if (!busyDayFocusMode) "Modo Dia Corrido ativado: foco no que é urgente hoje."
-                                    else "Modo Dia Corrido desativado."
+                    item(key = "hub_top_busy_day_pill") {
+                        Surface(
+                            shape = organicButtonShape,
+                            color = if (busyDayFocusMode) {
+                                ExpenseCoral.copy(alpha = 0.16f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f)
+                            },
+                            border = BorderStroke(
+                                width = if (busyDayFocusMode) 1.dp else 0.75.dp,
+                                color = if (busyDayFocusMode) ExpenseCoral else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                            ),
+                            modifier = Modifier
+                                .clip(organicButtonShape)
+                                .clickable {
+                                    customizationRepo?.toggleHubBusyDayFocusMode()
+                                    triggerFeedback(
+                                        if (!busyDayFocusMode) "Modo Dia Corrido ativado: foco no que é urgente hoje."
+                                        else "Modo Dia Corrido desativado."
+                                    )
+                                }
+                                .testTag("hub_busy_day_focus_toggle")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Bolt,
+                                    contentDescription = null,
+                                    tint = if (busyDayFocusMode) ExpenseCoral else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = if (busyDayFocusMode) "Foco Ativo" else "Dia Corrido",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (busyDayFocusMode) ExpenseCoral else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
-                            .testTag("hub_busy_day_focus_toggle")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Bolt,
-                                contentDescription = null,
-                                tint = if (busyDayFocusMode) ExpenseCoral else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = if (busyDayFocusMode) "Foco Ativo" else "Dia Corrido",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (busyDayFocusMode) ExpenseCoral else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false
-                            )
                         }
                     }
 
                     // Multi-member filter pills (hidden in Solo mode)
                     if (isMultiMemberFamily) {
-                        Surface(
-                            shape = organicButtonShape,
-                            color = if (selectedMemberColorFilter == null) hubAccentColor.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f),
-                            border = BorderStroke(
-                                width = if (selectedMemberColorFilter == null) 1.dp else 0.75.dp,
-                                color = if (selectedMemberColorFilter == null) hubAccentColor else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                            ),
-                            modifier = Modifier
-                                .clip(organicButtonShape)
-                                .clickable { selectedMemberColorFilter = null }
-                                .testTag("hub_member_avatar_filter_all")
-                        ) {
-                            Text(
-                                text = "Família",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (selectedMemberColorFilter == null) hubAccentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
-                            )
+                        item(key = "hub_member_filter_all") {
+                            Surface(
+                                shape = organicButtonShape,
+                                color = if (selectedMemberColorFilter == null) hubAccentColor.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f),
+                                border = BorderStroke(
+                                    width = if (selectedMemberColorFilter == null) 1.dp else 0.75.dp,
+                                    color = if (selectedMemberColorFilter == null) hubAccentColor else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                ),
+                                modifier = Modifier
+                                    .clip(organicButtonShape)
+                                    .clickable { selectedMemberColorFilter = null }
+                                    .testTag("hub_member_avatar_filter_all")
+                            ) {
+                                Text(
+                                    text = "Família",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selectedMemberColorFilter == null) hubAccentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                                )
+                            }
                         }
 
-                        memberColorOptions.forEach { option ->
+                        items(
+                            items = memberColorOptions,
+                            key = { "hub_member_opt_${it.label}_${it.colorHex}" }
+                        ) { option ->
                             val isSelected = selectedMemberColorFilter == option.colorHex
                             val memberCol = Color(option.colorHex.toInt())
                             Surface(

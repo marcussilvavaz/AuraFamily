@@ -984,7 +984,8 @@ class PrivateDiaryRepository(
 
         val httpResult = GeminiResilientClient.generateContent(
             apiKey = apiKey,
-            requestJsonBody = payload.toString()
+            requestJsonBody = payload.toString(),
+            tier = GeminiTaskTier.COMPLEX
         )
         if (!httpResult.isSuccess) {
             return "" to httpResult.userFriendlyErrorMessage

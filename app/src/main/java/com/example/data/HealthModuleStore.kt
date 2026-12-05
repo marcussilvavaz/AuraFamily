@@ -681,12 +681,11 @@ class HealthRepository(context: Context) {
     }
 
     fun syncInsulinConfigsFromRemoteHousehold(remoteConfigs: List<InsulinScheduleConfig>) {
-        if (remoteConfigs.isEmpty()) return
         val current = sharedStateFlow?.value ?: loadStateFromPrefs(appContext)
-        if (current.insulinConfigs != remoteConfigs) {
+        if (remoteConfigs.isNotEmpty() && current.insulinConfigs != remoteConfigs) {
             saveState(current.copy(insulinConfigs = remoteConfigs))
-            AlarmScheduler.syncInsulinScheduleAlarms(appContext, remoteConfigs)
         }
+        AlarmScheduler.reconcileAndPurgeHealthAlarms(appContext)
     }
 
     fun replaceWithCloudHealthPull(
@@ -732,9 +731,7 @@ class HealthRepository(context: Context) {
                 babyVaccines = mergedVaccines
             )
         )
-        if (resolvedConfigs.isNotEmpty()) {
-            AlarmScheduler.syncInsulinScheduleAlarms(appContext, resolvedConfigs)
-        }
+        AlarmScheduler.reconcileAndPurgeHealthAlarms(appContext)
         val resolvedHouseId = householdId.ifBlank { getActiveHouseholdId() }
         if (resolvedHouseId.isNotBlank()) {
             pushAllLocalHealthAndInsulinToFirestore(resolvedHouseId)
@@ -1201,14 +1198,20 @@ class HealthRepository(context: Context) {
         val resolvedTime = fixedTimeHHmm.trim().ifBlank {
             String.format(Locale.ROOT, "%02d:%02d", alarmHour.coerceIn(0, 23), alarmMinute.coerceIn(0, 59))
         }
+        val resolvedOwnerUid = memberId.trim().ifBlank {
+            AlarmScheduler.resolveCurrentAuthenticatedMemberUid(appContext)
+        }
+        val resolvedOwnerName = memberName.trim().ifBlank {
+            AlarmScheduler.resolveCurrentAuthenticatedMemberName(appContext, currentUid = resolvedOwnerUid)
+        }
         val newConfig = InsulinScheduleConfig(
             id = resolvedId,
             insulinType = insulinType.trim().ifBlank { InsulinTypeCatalog.BASAL },
             defaultDoseUnits = resolvedDose.coerceIn(1, 300),
             fixedTimeHHmm = resolvedTime,
             alarmEnabled = alarmEnabled,
-            memberId = memberId,
-            memberName = memberName
+            memberId = resolvedOwnerUid,
+            memberName = resolvedOwnerName
         )
         val updatedConfigs = if (current.insulinConfigs.any { it.id == resolvedId }) {
             current.insulinConfigs.map { if (it.id == resolvedId) newConfig else it }
@@ -1217,7 +1220,7 @@ class HealthRepository(context: Context) {
         }
         saveState(current.copy(insulinConfigs = updatedConfigs))
         pushInsulinConfigsToHouseholdFirestore(updatedConfigs)
-        AlarmScheduler.syncInsulinScheduleAlarms(appContext, updatedConfigs)
+        AlarmScheduler.reconcileAndPurgeHealthAlarms(appContext)
     }
 
     fun deleteInsulinScheduleConfig(configId: String) {
