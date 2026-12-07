@@ -67,12 +67,10 @@ data class AppReleaseMetadata(
             "Atualização oficial OTA do aplicativo Omni (Organização Familiar & Finanças)."
 
         const val RELEASE_NOTES_SIMPLE =
-            "• Fim dos alarmes fantasmas de Pressão Arterial e Insulina para módulos desligados, com isolamento completo por membro da família.\n" +
-            "• Compartilhe faturas, boletos ou comprovantes (PDF, foto ou print) direto do app do banco para o Omni e salve automaticamente em Finanças.\n" +
-            "• Leitura e salvamento duplo de Código de Barras + Pix (inclusive QR Code) com botões independentes para copiar em 1 toque.\n" +
-            "• Inteligência Artificial atualizada com roteamento inteligente (Neon para análises/PDFs complexos e Hydrogen para tarefas rápidas) e proteção contra alta demanda.\n" +
-            "• Busca de endereços com Google Maps nas tarefas, consultas médicas e vacinas, além de refinamento de voz e análise mensal com IA em Finanças.\n" +
-            "• Novo visual mais limpo no Hub, Perfil estilo Ajustes, Finanças sem repetições, Lista de Compras/Recados com acesso rápido e Diário redesenhado como caderno pessoal."
+            "• Novo Assistente Universal Omni no botão de microfone: faz perguntas sobre seus gastos, saldo, agenda e compras ou executa uma ou várias ações na mesma fala, com resposta em voz alta (TTS em pt-BR, 1.0x/1.25x), desfazer rápido e privacidade total do Diário.\n" +
+            "• Aba \"Compras\" agora abre direto na Lista de Compras sem exigir PIN; o bloqueio por PIN/Biometria fica isolado exclusivamente na aba \"Diário\".\n" +
+            "• Detecção inteligente de itens repetidos na Lista de Compras (manual e por voz): avisa se o produto já está pendente ou marcado no carrinho, preservando os demais itens da mesma fala.\n" +
+            "• Novo menu \"+\" redesenhado em grade limpa de 2 colunas com atalhos diretos para Tarefa, Gasto/Receita, Item na Lista, Recado, Nota no Diário (respeitando PIN) e Assistente de Voz."
 
         const val DEFAULT_RELEASE_NOTES = RELEASE_NOTES_SIMPLE
 

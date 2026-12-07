@@ -1717,6 +1717,202 @@ class ExampleRobolectricTest {
             noKeyEval.decision
         )
     }
+
+    @Test
+    fun shoppingDuplicateDetector_detectsPendingAndInCartMatchesAndPreservesNonDuplicatesInVoiceBatch() {
+        // 1. Normalization handles accents, uppercase, extra whitespace, and leading quantity prefixes
+        assertEquals("cafe", com.example.data.ShoppingDuplicateDetector.normalizeProductName("  Café  "))
+        assertEquals("cafe", com.example.data.ShoppingDuplicateDetector.normalizeProductName("2 un café"))
+        assertEquals("arroz", com.example.data.ShoppingDuplicateDetector.normalizeProductName("5kg de Arroz"))
+
+        val existingItems = listOf(
+            com.example.data.FamilyMuralItem(
+                id = "shop_pending_arroz",
+                title = "Arroz",
+                category = "Mercado",
+                quantity = "5 kg",
+                completed = false,
+                isNote = false
+            ),
+            com.example.data.FamilyMuralItem(
+                id = "shop_cart_cafe",
+                title = "Café",
+                category = "Mercado",
+                quantity = "500 g",
+                completed = true, // Já marcado como comprado (no carrinho)
+                isNote = false
+            ),
+            com.example.data.FamilyMuralItem(
+                id = "note_feijao",
+                title = "Feijão",
+                category = "Recados",
+                completed = false,
+                isNote = true // Recado do mural NÃO deve disparar duplicidade de compras
+            )
+        )
+
+        // 2. Detects pending item ("arroz") and shows pending status label
+        val arrozMatch = com.example.data.ShoppingDuplicateDetector.findExistingMatch("ARROZ", existingItems)
+        org.junit.Assert.assertNotNull(arrozMatch)
+        assertEquals("shop_pending_arroz", arrozMatch!!.id)
+        assertTrue(
+            com.example.data.ShoppingDuplicateDetector.formatExistingStatusLabelPt(arrozMatch)
+                .contains("Pendente", ignoreCase = true)
+        )
+
+        // 3. Detects already checked ("no carrinho") item ("cafe") and shows in-cart status label
+        val cafeMatch = com.example.data.ShoppingDuplicateDetector.findExistingMatch("cafe", existingItems)
+        org.junit.Assert.assertNotNull(cafeMatch)
+        assertEquals("shop_cart_cafe", cafeMatch!!.id)
+        assertTrue(
+            com.example.data.ShoppingDuplicateDetector.formatExistingStatusLabelPt(cafeMatch)
+                .contains("no carrinho", ignoreCase = true)
+        )
+
+        // 4. Family note with same title does NOT trigger shopping duplicate
+        org.junit.Assert.assertNull(
+            com.example.data.ShoppingDuplicateDetector.findExistingMatch("Feijão", existingItems)
+        )
+
+        // 5. Multi-item voice batch ("Coloca arroz, feijão e café na lista") preserves "Feijão"
+        //    as non-duplicate while isolating both "Arroz" (pending) and "Café" (in-cart) as duplicates
+        val partition = com.example.data.ShoppingDuplicateDetector.partitionTitles(
+            candidateTitles = listOf("arroz", "Feijão", "cafe"),
+            existingMuralItems = existingItems,
+            defaultCategory = "Mercado"
+        )
+        assertEquals(1, partition.nonDuplicateItems.size)
+        assertEquals("Feijão", partition.nonDuplicateItems.first().first)
+        assertEquals(2, partition.duplicateCandidates.size)
+        assertEquals(
+            setOf("shop_pending_arroz", "shop_cart_cafe"),
+            partition.duplicateCandidates.map { it.existingItem.id }.toSet()
+        )
+    }
+
+    @Test
+    fun universalAssistantEngine_classifiesQuestionsVsActionsAnswersOfflineRespectsPrivacyAndExtractsMultiAction() {
+        // 1. Question vs Action classification
+        assertTrue(com.example.data.OmniUniversalAssistantEngine.isQuestionPhrase("Quanto gastei hoje?"))
+        assertTrue(com.example.data.OmniUniversalAssistantEngine.isQuestionPhrase("Qual meu saldo livre"))
+        assertTrue(com.example.data.OmniUniversalAssistantEngine.isQuestionPhrase("O que tem na agenda amanhã?"))
+        assertTrue(com.example.data.OmniUniversalAssistantEngine.isQuestionPhrase("O que falta na lista de compras"))
+        assertFalse(com.example.data.OmniUniversalAssistantEngine.isQuestionPhrase("Coloca arroz e feijão na lista de compras"))
+        assertFalse(com.example.data.OmniUniversalAssistantEngine.isQuestionPhrase("Gastei 45 reais na farmácia"))
+        assertFalse(com.example.data.OmniUniversalAssistantEngine.isQuestionPhrase("Lembrar de pagar internet amanhã às 10h"))
+
+        // 2. Snapshot building & strict privacy boundary (NEVER includes Private Diary)
+        val today = 20500L
+        val ym = com.example.data.DateCalendarUtils.yearMonthFromEpochDay(today)
+        val txs = listOf(
+            com.example.data.FinanceTransaction(
+                id = "tx_inc_1",
+                title = "Salário",
+                amountOriginal = 5000.0,
+                amountBrl = 5000.0,
+                type = "INCOME",
+                category = "Salário",
+                dateEpochDay = today - 2L,
+                yearMonth = ym
+            ),
+            com.example.data.FinanceTransaction(
+                id = "tx_exp_today",
+                title = "Padaria Central",
+                amountOriginal = 42.50,
+                amountBrl = 42.50,
+                type = "EXPENSE",
+                category = "Alimentação",
+                dateEpochDay = today,
+                yearMonth = ym
+            ),
+            com.example.data.FinanceTransaction(
+                id = "tx_exp_big",
+                title = "Aluguel Casa",
+                amountOriginal = 1800.0,
+                amountBrl = 1800.0,
+                type = "EXPENSE",
+                category = "Moradia",
+                dateEpochDay = today - 1L,
+                yearMonth = ym
+            )
+        )
+        val tasks = listOf(
+            com.example.data.TaskItem(
+                id = "task_today",
+                title = "Consulta Pediatra",
+                dateEpochDay = today,
+                alarmHour = 15,
+                alarmMinute = 30
+            ),
+            com.example.data.TaskItem(
+                id = "task_tomorrow",
+                title = "Buscar exames",
+                dateEpochDay = today + 1L,
+                alarmHour = 9,
+                alarmMinute = 0
+            )
+        )
+        val muralItems = listOf(
+            com.example.data.FamilyMuralItem(id = "m1", title = "Leite", completed = false, isNote = false),
+            com.example.data.FamilyMuralItem(id = "m2", title = "Pão", completed = true, isNote = false)
+        )
+
+        val snapshot = com.example.data.OmniAssistantDataSnapshot.buildFromAppState(
+            referenceEpochDay = today,
+            transactions = txs,
+            tasks = tasks,
+            muralItems = muralItems
+        )
+        assertEquals(42.50, snapshot.todayExpensesTotalBrl, 0.01)
+        assertEquals(1842.50, snapshot.monthExpensesTotalBrl, 0.01)
+        assertEquals(3157.50, snapshot.freeMonthBalanceBrl, 0.01)
+        assertEquals("Aluguel Casa", snapshot.largestMonthExpenseTitle)
+        assertEquals(1, snapshot.todayTasks.size)
+        assertEquals(1, snapshot.tomorrowTasks.size)
+        assertEquals(listOf("Leite"), snapshot.pendingShoppingItems)
+        assertEquals(listOf("Pão"), snapshot.checkedShoppingItems)
+
+        val compactPrompt = snapshot.toCompactPromptContext()
+        assertFalse(
+            "Snapshot do Assistente nunca deve conter ou referenciar dados do Diário Privado",
+            compactPrompt.contains("diário", ignoreCase = true) || compactPrompt.contains("diary", ignoreCase = true)
+        )
+
+        // 3. Offline natural Portuguese answers
+        val todaySpendAnswer = com.example.data.OmniUniversalAssistantEngine.answerQuestionFromSnapshotOffline(
+            "Quanto gastei hoje?",
+            snapshot
+        )
+        assertTrue(todaySpendAnswer.contains("42,50"))
+        assertTrue(todaySpendAnswer.contains("Padaria Central"))
+
+        val freeBalanceAnswer = com.example.data.OmniUniversalAssistantEngine.answerQuestionFromSnapshotOffline(
+            "Qual meu saldo livre?",
+            snapshot
+        )
+        assertTrue(freeBalanceAnswer.contains("3.157,50") || freeBalanceAnswer.contains("3157,50"))
+
+        val shoppingAnswer = com.example.data.OmniUniversalAssistantEngine.answerQuestionFromSnapshotOffline(
+            "O que falta na lista de compras?",
+            snapshot
+        )
+        assertTrue(shoppingAnswer.contains("Leite"))
+
+        val agendaAnswer = com.example.data.OmniUniversalAssistantEngine.answerQuestionFromSnapshotOffline(
+            "O que tem na agenda hoje?",
+            snapshot
+        )
+        assertTrue(agendaAnswer.contains("Consulta Pediatra"))
+
+        // 4. Multi-action extraction (expense + shopping list in one sentence)
+        val secondary = com.example.data.OmniUniversalAssistantEngine.extractMultiActionSecondary(
+            rawTranscript = "Gastei 30 na padaria e coloca leite e café na lista de compras",
+            primaryIsShopping = false,
+            referenceEpochDay = today
+        )
+        assertTrue(secondary.hasAnySecondaryAction)
+        assertEquals(listOf("leite", "café"), secondary.shoppingItemsToAdd)
+    }
 }
 
 

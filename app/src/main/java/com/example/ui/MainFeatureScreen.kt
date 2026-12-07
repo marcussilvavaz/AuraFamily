@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Book
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.MonitorHeart
+import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -69,6 +72,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -137,12 +141,13 @@ fun MainFeatureScreen(
     var financeSubSection by rememberSaveable { mutableIntStateOf(0) }
     var selectedBankForDetailId by rememberSaveable { mutableStateOf<String?>(null) }
     var presetTransactionAccountId by remember { mutableStateOf<String?>(null) }
-    // Inside Diary Screen (Tab 6): 0 = Meu Diário (Bloqueado), 1 = Mural da Família (Compartilhado)
-    var diaryInitialSubTab by rememberSaveable { mutableIntStateOf(0) }
+    // Inside Compras & Casa Screen (Tab 6): 1 = Compras & Recados (Padrão, sem PIN), 0 = Meu Diário (Bloqueado)
+    var diaryInitialSubTab by rememberSaveable { mutableIntStateOf(1) }
     // Inside Mural (Tab 6, subTab 1): 0 = Lista de Compras, 1 = Recados
     var muralInitialSubTab by rememberSaveable { mutableIntStateOf(0) }
     var hubSearchVisible by rememberSaveable { mutableStateOf(false) }
     var localStudioBanner by remember { mutableStateOf<String?>(null) }
+    var lastVoiceUndoAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     var showAddTaskDialog by remember { mutableStateOf(false) }
     var editingTask by remember { mutableStateOf<TaskItem?>(null) }
@@ -169,6 +174,12 @@ fun MainFeatureScreen(
     var showModularOnboardingModal by rememberSaveable { mutableStateOf(false) }
     var showVoiceCommandSheet by remember { mutableStateOf(false) }
     var startVoiceListeningImmediately by remember { mutableStateOf(true) }
+    var pendingVoiceShoppingDuplicates by remember {
+        mutableStateOf<List<com.example.data.ShoppingDuplicateCandidate>>(emptyList())
+    }
+    var pendingVoiceAlreadySavedTitles by remember {
+        mutableStateOf<List<String>>(emptyList())
+    }
     var showQuickCreateChooserModal by remember { mutableStateOf(false) }
     var showOmniGuideScreen by rememberSaveable { mutableStateOf(false) }
     var guideInitialCategoryId by rememberSaveable { mutableStateOf(com.example.data.OmniGuideCategory.ALL.id) }
@@ -176,7 +187,8 @@ fun MainFeatureScreen(
     var healthTargetSubTab by remember { mutableStateOf<Int?>(null) }
     var healthTargetSubTabTrigger by rememberSaveable { mutableIntStateOf(0) }
     var diarySubTabTrigger by rememberSaveable { mutableIntStateOf(0) }
-    var currentActiveDiarySubTab by rememberSaveable { mutableIntStateOf(0) }
+    var diaryNewEntryTrigger by rememberSaveable { mutableIntStateOf(0) }
+    var currentActiveDiarySubTab by rememberSaveable { mutableIntStateOf(1) }
     var profileExpandSectionIndex by remember { mutableIntStateOf(0) }
     var profileExpandSectionTrigger by rememberSaveable { mutableIntStateOf(0) }
 
@@ -275,12 +287,14 @@ fun MainFeatureScreen(
                 showOmniGuideScreen = false
                 diaryInitialSubTab = 1
                 muralInitialSubTab = 0
+                diaryNewEntryTrigger = 0
                 diarySubTabTrigger++
                 currentTab = 6
             }
             com.example.data.OmniGuideDestination.DIARY -> {
                 showOmniGuideScreen = false
                 diaryInitialSubTab = 0
+                diaryNewEntryTrigger = 0
                 diarySubTabTrigger++
                 currentTab = 6
             }
@@ -818,7 +832,7 @@ fun MainFeatureScreen(
             NavDestination(0, "Hub", Icons.Filled.Home, Icons.Outlined.Home, "nav_tab_dashboard"),
             NavDestination(1, "Agenda", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth, "nav_tab_tasks"),
             NavDestination(5, "Saúde", Icons.Filled.MonitorHeart, Icons.Outlined.MonitorHeart, "nav_tab_health"),
-            NavDestination(6, "Diário", Icons.Filled.Book, Icons.Outlined.Book, "nav_tab_diary"),
+            NavDestination(6, "Compras", Icons.Filled.ShoppingCart, Icons.Outlined.ShoppingCart, "nav_tab_diary"),
             NavDestination(2, "Finanças", Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet, "nav_tab_finances")
         )
     }
@@ -826,29 +840,36 @@ fun MainFeatureScreen(
     val activeBanner = localStudioBanner ?: statusBanner
     val activeRingingAlarm by com.example.alarm.TaskTonePreviewPlayer.activeRingingAlarmFlow.collectAsStateWithLifecycle()
 
-    // Auto-dismiss EVERY top banner after 3 seconds so it never gets stuck
-    LaunchedEffect(activeBanner) {
+    // Auto-dismiss EVERY top banner (longer window when quick Undo is available)
+    LaunchedEffect(activeBanner, lastVoiceUndoAction != null) {
         if (!activeBanner.isNullOrBlank()) {
-            kotlinx.coroutines.delay(3000L)
+            kotlinx.coroutines.delay(if (lastVoiceUndoAction != null) 6500L else 3000L)
             localStudioBanner = null
+            lastVoiceUndoAction = null
             viewModel.clearStatusBanner()
         }
     }
 
-    // Clear top banners immediately whenever the user switches tabs or opens any modal/sheet
+    // Clear top banners immediately whenever the user switches tabs or opens a modal
     LaunchedEffect(
         currentTab,
         showAddTaskDialog,
         editingTask,
         showAddTransactionDialog,
         editingTransaction,
-        showVoiceCommandSheet,
         showModularOnboardingModal,
         showOmniGuideScreen
     ) {
         localStudioBanner = null
+        lastVoiceUndoAction = null
         viewModel.clearStatusBanner()
         updateManager.clearJustUpgradedBanner()
+    }
+    LaunchedEffect(showVoiceCommandSheet) {
+        if (showVoiceCommandSheet) {
+            localStudioBanner = null
+            viewModel.clearStatusBanner()
+        }
     }
 
     val activeModuleAccentColor = when (currentTab) {
@@ -877,7 +898,10 @@ fun MainFeatureScreen(
                         customizationConfig = customizationConfig,
                         onSelect = { tabIdx ->
                             if (tabIdx == 6) {
-                                diaryInitialSubTab = 0
+                                diaryInitialSubTab = 1
+                                muralInitialSubTab = 0
+                                diaryNewEntryTrigger = 0
+                                diarySubTabTrigger++
                             }
                             currentTab = tabIdx
                         }
@@ -897,7 +921,12 @@ fun MainFeatureScreen(
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = {
-                                    if (dest.index == 6) diaryInitialSubTab = 0
+                                    if (dest.index == 6) {
+                                        diaryInitialSubTab = 1
+                                        muralInitialSubTab = 0
+                                        diaryNewEntryTrigger = 0
+                                        diarySubTabTrigger++
+                                    }
                                     currentTab = dest.index
                                 },
                                 icon = {
@@ -974,7 +1003,7 @@ fun MainFeatureScreen(
                                         1 -> "📅 Agenda & Rotina"
                                         2 -> "💳 Finanças & Cartões"
                                         5 -> if (customizationConfig.diabetesEnabled) "🩺 Saúde & Glicemia" else "🩺 Saúde"
-                                        6 -> if (currentActiveDiarySubTab == 1) "📌 Mural da Família" else "📔 Diário & Mural"
+                                        6 -> if (currentActiveDiarySubTab == 0) "🔒 Diário Privado" else "🛒 Compras & Casa"
                                         else -> "Omni"
                                     },
                                     style = MaterialTheme.typography.titleSmall,
@@ -1222,7 +1251,7 @@ fun MainFeatureScreen(
                                     .fillMaxWidth()
                                     .widthIn(max = 760.dp)
                                     .padding(horizontal = 16.dp, vertical = 8.dp),
-                                shape = RoundedCornerShape(50),
+                                shape = RoundedCornerShape(20.dp),
                                 colors = CardDefaults.cardColors(
                                     containerColor = MaterialTheme.colorScheme.secondaryContainer
                                 )
@@ -1230,8 +1259,9 @@ fun MainFeatureScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
                                         text = msg,
@@ -1240,9 +1270,29 @@ fun MainFeatureScreen(
                                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                                         modifier = Modifier.weight(1f)
                                     )
+                                    val undoHandler = lastVoiceUndoAction
+                                    if (undoHandler != null) {
+                                        androidx.compose.material3.TextButton(
+                                            onClick = {
+                                                undoHandler()
+                                                lastVoiceUndoAction = null
+                                                localStudioBanner = "↩️ Última ação por voz desfeita."
+                                            },
+                                            modifier = Modifier.testTag("btn_banner_undo_voice_action")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.Undo,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.size(4.dp))
+                                            Text("Desfazer", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
                                     IconButton(
                                         onClick = {
                                             localStudioBanner = null
+                                            lastVoiceUndoAction = null
                                             viewModel.clearStatusBanner()
                                         }
                                     ) {
@@ -1320,16 +1370,22 @@ fun MainFeatureScreen(
                                 onOpenHealthScreen = { currentTab = 5 },
                                 onOpenDiaryScreen = {
                                     diaryInitialSubTab = 0
+                                    diaryNewEntryTrigger = 0
+                                    diarySubTabTrigger++
                                     currentTab = 6
                                 },
                                 onOpenFamilyMuralScreen = {
                                     diaryInitialSubTab = 1
                                     muralInitialSubTab = 1
+                                    diaryNewEntryTrigger = 0
+                                    diarySubTabTrigger++
                                     currentTab = 6
                                 },
                                 onOpenShoppingListScreen = {
                                     diaryInitialSubTab = 1
                                     muralInitialSubTab = 0
+                                    diaryNewEntryTrigger = 0
+                                    diarySubTabTrigger++
                                     currentTab = 6
                                 },
                                 onShiftMonth = { viewModel.shiftMonth(it) },
@@ -2124,6 +2180,8 @@ fun MainFeatureScreen(
                                 },
                                 onShowBannerMessage = { localStudioBanner = it },
                                 externalSubTabTrigger = diarySubTabTrigger,
+                                requestNewDiaryEntryTrigger = diaryNewEntryTrigger,
+                                onConsumeNewDiaryEntryRequest = { diaryNewEntryTrigger = 0 },
                                 onActiveSubTabChanged = { currentActiveDiarySubTab = it },
                                 firstVisitTipsRefreshTrigger = firstVisitTipsRefreshVersion,
                                 onOpenGuide = openOmniGuide
@@ -2153,14 +2211,43 @@ fun MainFeatureScreen(
         onShowMessage = { localStudioBanner = it }
     )
 
-    // Botão de Microfone no Cabeçalho -> Bottom Sheet Rápido de Confirmação
+    // Botão de Microfone no Cabeçalho -> Assistente Universal Omni (Perguntas + Ações + TTS)
+    val latestTransactionsForUndo by rememberUpdatedState(transactions)
+    val latestTasksForUndo by rememberUpdatedState(tasks)
+    val latestMuralItemsForUndo by rememberUpdatedState(household.muralItems)
+    val latestDiaryEntriesForUndo by rememberUpdatedState(diaryState.entries)
+
     if (showVoiceCommandSheet) {
+        val assistantSnapshot = remember(
+            selectedEpochDay,
+            transactions,
+            visibleBankAccounts,
+            subscriptions,
+            tasks,
+            household.muralItems,
+            household.monthlyIncomeBrl
+        ) {
+            // PRIVACY GUARANTEE: NEVER includes PrivateDiaryRepository / diaryState entries
+            com.example.data.OmniAssistantDataSnapshot.buildFromAppState(
+                referenceEpochDay = selectedEpochDay,
+                transactions = transactions,
+                bankAccounts = visibleBankAccounts,
+                subscriptions = subscriptions,
+                tasks = tasks,
+                muralItems = household.muralItems,
+                householdBaseIncomeBrl = household.monthlyIncomeBrl
+            )
+        }
         GlobalVoiceCommandBottomSheet(
             referenceEpochDay = selectedEpochDay,
             startListeningImmediately = startVoiceListeningImmediately,
             bankAccounts = visibleBankAccounts,
+            assistantSnapshot = assistantSnapshot,
+            existingMuralItems = household.muralItems,
+            onUndoLastAction = lastVoiceUndoAction,
             onDismiss = { showVoiceCommandSheet = false },
             onSaveExpense = { title, amountBrl, category, privacyScope, accountId, accountName ->
+                val prevIds = latestTransactionsForUndo.map { it.id }.toSet()
                 viewModel.createTransaction(
                     title = title,
                     amountOriginal = amountBrl,
@@ -2175,9 +2262,14 @@ fun MainFeatureScreen(
                     accountId = accountId,
                     accountName = accountName
                 )
+                lastVoiceUndoAction = {
+                    val created = latestTransactionsForUndo.filter { it.id !in prevIds }
+                    created.forEach { viewModel.deleteTransaction(it.id) }
+                }
                 localStudioBanner = "💸 Despesa debitada de $accountName: $title (R$ ${String.format(java.util.Locale.US, "%.2f", amountBrl)})!"
             },
             onSavePendingExpenseTask = { title, amountBrl, category, epochDay, hour, minute, privacyScope, accountName ->
+                val prevTaskIds = latestTasksForUndo.map { it.id }.toSet()
                 val cleanBillTitle = if (title.startsWith("Pagar:", ignoreCase = true)) {
                     title.trim()
                 } else {
@@ -2205,9 +2297,14 @@ fun MainFeatureScreen(
                     iconEmoji = "💳",
                     ringtoneCategory = "CONTAS"
                 )
+                lastVoiceUndoAction = {
+                    val created = latestTasksForUndo.filter { it.id !in prevTaskIds }
+                    created.forEach { viewModel.deleteTask(context, it) }
+                }
                 localStudioBanner = "📅 Conta pendente agendada na Agenda: $cleanBillTitle (R$ ${String.format(java.util.Locale.US, "%.2f", amountBrl)}) sem debitar o saldo agora!"
             },
             onSaveIncome = { title, amountBrl, category, privacyScope, accountId, accountName, isRecurring ->
+                val prevIds = latestTransactionsForUndo.map { it.id }.toSet()
                 viewModel.createTransaction(
                     title = title,
                     amountOriginal = amountBrl,
@@ -2223,9 +2320,14 @@ fun MainFeatureScreen(
                     accountName = accountName,
                     isRecurring = isRecurring
                 )
+                lastVoiceUndoAction = {
+                    val created = latestTransactionsForUndo.filter { it.id !in prevIds }
+                    created.forEach { viewModel.deleteTransaction(it.id) }
+                }
                 localStudioBanner = "💰 Receita por voz salva: $title (+ R$ ${String.format(java.util.Locale.US, "%.2f", amountBrl)} em $category)!"
             },
             onSaveTask = { title, epochDay, hour, minute, category, isEssential, privacyScope ->
+                val prevTaskIds = latestTasksForUndo.map { it.id }.toSet()
                 viewModel.createTask(
                     context = context,
                     title = title,
@@ -2244,9 +2346,14 @@ fun MainFeatureScreen(
                     isInbox = false,
                     durationMinutes = 30
                 )
+                lastVoiceUndoAction = {
+                    val created = latestTasksForUndo.filter { it.id !in prevTaskIds }
+                    created.forEach { viewModel.deleteTask(context, it) }
+                }
                 localStudioBanner = "📅 Tarefa por voz agendada: $title às ${String.format(java.util.Locale.US, "%02d:%02d", hour, minute)}!"
             },
             onSaveDiaryEntry = { epochDay, hour, minute, moodId, symptomTags, freeText ->
+                val prevEntryIds = latestDiaryEntriesForUndo.map { it.id }.toSet()
                 diaryRepo.addDiaryEntry(
                     epochDay = epochDay,
                     hour = hour,
@@ -2255,129 +2362,328 @@ fun MainFeatureScreen(
                     symptomTags = symptomTags,
                     freeText = freeText
                 )
+                lastVoiceUndoAction = {
+                    val created = latestDiaryEntriesForUndo.filter { it.id !in prevEntryIds }
+                    created.forEach { diaryRepo.deleteDiaryEntry(it.id) }
+                }
                 localStudioBanner = "📔 Entrada por voz salva no seu Diário Privado!"
             },
             onSaveMuralItems = { items, category ->
-                items.forEach { itemTitle ->
+                val prevMuralIds = latestMuralItemsForUndo.map { it.id }.toSet()
+                val partition = com.example.data.ShoppingDuplicateDetector.partitionTitles(
+                    candidateTitles = items,
+                    existingMuralItems = latestMuralItemsForUndo,
+                    defaultCategory = category
+                )
+                partition.nonDuplicateItems.forEach { (itemTitle, qty, cat) ->
                     viewModel.addMuralItem(
                         context = context,
                         title = itemTitle,
-                        category = category,
+                        category = cat,
+                        quantity = qty,
                         addedBy = customizationConfig.profileName.ifBlank { "Família" },
                         addedByColorHex = customizationConfig.profileColorHex
                     )
                 }
-                localStudioBanner = "🛒 ${items.size} item(ns) adicionado(s) ao Mural da Família ($category)!"
+                if (partition.nonDuplicateItems.isNotEmpty()) {
+                    lastVoiceUndoAction = {
+                        val created = latestMuralItemsForUndo.filter { it.id !in prevMuralIds }
+                        created.forEach { viewModel.deleteMuralItem(context, it.id) }
+                    }
+                }
+                if (partition.duplicateCandidates.isNotEmpty()) {
+                    pendingVoiceAlreadySavedTitles = partition.nonDuplicateItems.map { it.first }
+                    pendingVoiceShoppingDuplicates = partition.duplicateCandidates
+                    if (partition.nonDuplicateItems.isNotEmpty()) {
+                        localStudioBanner = "🛒 ${partition.nonDuplicateItems.size} item(ns) novo(s) salvo(s). Confirme ${partition.duplicateCandidates.size} repetido(s)."
+                    }
+                } else if (partition.nonDuplicateItems.isNotEmpty()) {
+                    localStudioBanner = "🛒 ${partition.nonDuplicateItems.size} item(ns) adicionado(s) em Compras ($category)!"
+                }
             },
             firstVisitTipsRefreshTrigger = firstVisitTipsRefreshVersion,
             onOpenGuide = openOmniGuide
         )
     }
 
-    // Modal Rápido do Botão "+" no Cabeçalho Superior
+    // Alerta de item repetido quando adicionado por Comando de Voz (lote simples ou múltiplo)
+    if (pendingVoiceShoppingDuplicates.isNotEmpty()) {
+        val dupCandidatesSnapshot = pendingVoiceShoppingDuplicates
+        val alreadySavedSnapshot = pendingVoiceAlreadySavedTitles
+        DuplicateShoppingItemConfirmDialog(
+            duplicateCandidates = dupCandidatesSnapshot,
+            alreadySavedBatchTitles = alreadySavedSnapshot,
+            onAddAnyway = {
+                val prevMuralIds = latestMuralItemsForUndo.map { it.id }.toSet()
+                dupCandidatesSnapshot.forEach { cand ->
+                    viewModel.addMuralItem(
+                        context = context,
+                        title = cand.title,
+                        category = cand.category,
+                        quantity = cand.quantity,
+                        addedBy = customizationConfig.profileName.ifBlank { "Família" },
+                        addedByColorHex = customizationConfig.profileColorHex
+                    )
+                }
+                lastVoiceUndoAction = {
+                    val created = latestMuralItemsForUndo.filter { it.id !in prevMuralIds }
+                    created.forEach { viewModel.deleteMuralItem(context, it.id) }
+                }
+                pendingVoiceShoppingDuplicates = emptyList()
+                pendingVoiceAlreadySavedTitles = emptyList()
+                localStudioBanner = "🛒 ${dupCandidatesSnapshot.size} item(ns) adicionado(s) mesmo assim à Lista de Compras!"
+            },
+            onSkip = {
+                val savedCount = alreadySavedSnapshot.size
+                pendingVoiceShoppingDuplicates = emptyList()
+                pendingVoiceAlreadySavedTitles = emptyList()
+                localStudioBanner = if (savedCount > 0) {
+                    "🛒 $savedCount item(ns) inédito(s) mantido(s); repetido(s) ignorado(s)."
+                } else {
+                    "👌 Item repetido não foi duplicado na lista."
+                }
+            }
+        )
+    }
+
+    // Modal Rápido do Botão "+" no Cabeçalho Superior — Grid Clean 2 Colunas
     if (showQuickCreateChooserModal) {
         AlertDialog(
             onDismissRequest = { showQuickCreateChooserModal = false },
             title = {
                 Text(
-                    text = "✨ Criação Rápida Omni",
+                    text = "✨ Criar rápido",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.ExtraBold
                 )
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Dica: Use o botão + no topo para criar itens rapidamente ou toque no ícone de Microfone ao lado para falar com o Comando de Voz.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    FilledTonalButton(
-                        onClick = {
-                            showQuickCreateChooserModal = false
-                            editingTask = null
-                            presetTaskStartHour = 9
-                            presetTaskStartMinute = 0
-                            presetTaskDuration = 30
-                            presetTaskIsInbox = false
-                            presetTaskScope = com.example.data.PrivacyScope.FAMILY
-                            showAddTaskDialog = true
-                        },
-                        shape = com.example.ui.theme.omniOrganicButtonShape(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("quick_chooser_add_task_btn")
+                    @Composable
+                    fun QuickCreateGridTile(
+                        emoji: String,
+                        label: String,
+                        subtitle: String,
+                        accentHex: Long,
+                        testTagName: String,
+                        onClick: () -> Unit,
+                        modifier: Modifier = Modifier
                     ) {
-                        Text("📅 + Nova Tarefa ou Compromisso", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                    }
-                    FilledTonalButton(
-                        onClick = {
-                            showQuickCreateChooserModal = false
-                            editingTransaction = null
-                            showAddTransactionDialog = true
-                        },
-                        shape = com.example.ui.theme.omniOrganicButtonShape(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("quick_chooser_add_tx_btn")
-                    ) {
-                        Text("💳 + Novo Gasto ou Receita", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                    }
-                    FilledTonalButton(
-                        onClick = {
-                            showQuickCreateChooserModal = false
-                            diaryInitialSubTab = 1
-                            muralInitialSubTab = 0
-                            currentTab = 6
-                        },
-                        shape = com.example.ui.theme.omniOrganicButtonShape(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("quick_chooser_open_mural_btn")
-                    ) {
-                        Text("🛒 + Item na Lista de Compras", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                    }
-                    FilledTonalButton(
-                        onClick = {
-                            showQuickCreateChooserModal = false
-                            diaryInitialSubTab = 1
-                            muralInitialSubTab = 1
-                            currentTab = 6
-                        },
-                        shape = com.example.ui.theme.omniOrganicButtonShape(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("quick_chooser_open_notes_btn")
-                    ) {
-                        Text("📌 + Novo Recado no Mural", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                    }
-                    if (customizationConfig.diabetesEnabled) {
-                        FilledTonalButton(
-                            onClick = {
-                                showQuickCreateChooserModal = false
-                                currentTab = 5
-                            },
-                            shape = com.example.ui.theme.omniOrganicButtonShape(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("quick_chooser_open_glucose_btn")
+                        val tileAccent = Color(accentHex)
+                        Surface(
+                            onClick = onClick,
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                            border = BorderStroke(1.dp, tileAccent.copy(alpha = 0.28f)),
+                            modifier = modifier
+                                .height(82.dp)
+                                .testTag(testTagName)
                         ) {
-                            Text("🩸 + Medir Glicemia / Insulina", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = emoji,
+                                    style = MaterialTheme.typography.titleLarge
+                                )
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
-                    FilledTonalButton(
+
+                    // Row 1: Tarefa | Gasto/Receita
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        QuickCreateGridTile(
+                            emoji = "📅",
+                            label = "Tarefa",
+                            subtitle = "Agenda & Alarme",
+                            accentHex = customizationConfig.agendaColorHex,
+                            testTagName = "quick_chooser_add_task_btn",
+                            onClick = {
+                                showQuickCreateChooserModal = false
+                                editingTask = null
+                                presetTaskStartHour = 9
+                                presetTaskStartMinute = 0
+                                presetTaskDuration = 30
+                                presetTaskIsInbox = false
+                                presetTaskScope = com.example.data.PrivacyScope.FAMILY
+                                showAddTaskDialog = true
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuickCreateGridTile(
+                            emoji = "💳",
+                            label = "Gasto / Receita",
+                            subtitle = "Finanças",
+                            accentHex = customizationConfig.financeColorHex,
+                            testTagName = "quick_chooser_add_tx_btn",
+                            onClick = {
+                                showQuickCreateChooserModal = false
+                                editingTransaction = null
+                                showAddTransactionDialog = true
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    // Row 2: Item na Lista | Recado
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        QuickCreateGridTile(
+                            emoji = "🛒",
+                            label = "Item na Lista",
+                            subtitle = "Compras",
+                            accentHex = customizationConfig.diaryColorHex,
+                            testTagName = "quick_chooser_open_mural_btn",
+                            onClick = {
+                                showQuickCreateChooserModal = false
+                                diaryInitialSubTab = 1
+                                muralInitialSubTab = 0
+                                diaryNewEntryTrigger = 0
+                                diarySubTabTrigger++
+                                currentTab = 6
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        QuickCreateGridTile(
+                            emoji = "📌",
+                            label = "Recado",
+                            subtitle = "Mural da Casa",
+                            accentHex = customizationConfig.diaryColorHex,
+                            testTagName = "quick_chooser_open_notes_btn",
+                            onClick = {
+                                showQuickCreateChooserModal = false
+                                diaryInitialSubTab = 1
+                                muralInitialSubTab = 1
+                                diaryNewEntryTrigger = 0
+                                diarySubTabTrigger++
+                                currentTab = 6
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    // Row 3: Nota no Diário (respeita PIN) | Glicemia (ou Saúde)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        QuickCreateGridTile(
+                            emoji = if (customizationConfig.diaryBiometricLockEnabled) "🔒" else "📔",
+                            label = "Nota no Diário",
+                            subtitle = if (customizationConfig.diaryBiometricLockEnabled) "Protegido por PIN" else "Caderno privado",
+                            accentHex = customizationConfig.diaryColorHex,
+                            testTagName = "quick_chooser_open_diary_btn",
+                            onClick = {
+                                showQuickCreateChooserModal = false
+                                diaryInitialSubTab = 0
+                                diarySubTabTrigger++
+                                diaryNewEntryTrigger++
+                                currentTab = 6
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (customizationConfig.diabetesEnabled) {
+                            QuickCreateGridTile(
+                                emoji = "🩸",
+                                label = "Glicemia",
+                                subtitle = "Insulina & Saúde",
+                                accentHex = customizationConfig.healthColorHex,
+                                testTagName = "quick_chooser_open_glucose_btn",
+                                onClick = {
+                                    showQuickCreateChooserModal = false
+                                    currentTab = 5
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            QuickCreateGridTile(
+                                emoji = "🩺",
+                                label = "Saúde",
+                                subtitle = "Rotina & Exames",
+                                accentHex = customizationConfig.healthColorHex,
+                                testTagName = "quick_chooser_open_health_btn",
+                                onClick = {
+                                    showQuickCreateChooserModal = false
+                                    currentTab = 5
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    // Bottom full-width Universal Voice Assistant highlight CTA
+                    Surface(
                         onClick = {
                             showQuickCreateChooserModal = false
                             triggerVoiceCommandInOneTap()
                         },
-                        shape = com.example.ui.theme.omniOrganicButtonShape(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = activeModuleAccentColor.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, activeModuleAccentColor.copy(alpha = 0.45f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("quick_chooser_open_voice_btn")
                     ) {
-                        Icon(imageVector = Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text("Comando de Voz Inteligente", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = activeModuleAccentColor,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Mic,
+                                        contentDescription = null,
+                                        tint = onActiveModuleAccentColor,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Assistente & Voz Omni",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Pergunte seus dados ou crie falando",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
             },

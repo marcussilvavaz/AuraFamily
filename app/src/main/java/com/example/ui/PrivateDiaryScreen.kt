@@ -344,7 +344,7 @@ fun PrivateDiaryScreen(
     customizationRepo: com.example.data.CustomizationRepository? = null,
     diaryRepo: PrivateDiaryRepository,
     onShowBannerMessage: (String) -> Unit,
-    initialSubTab: Int = 0,
+    initialSubTab: Int = 1,
     initialMuralSubTab: Int = 0,
     householdMuralItems: List<com.example.data.FamilyMuralItem> = emptyList(),
     onAddMuralItem: (
@@ -392,6 +392,8 @@ fun PrivateDiaryScreen(
         targetAccount: BankAccount?
     ) -> Unit = { _, _, _, _, _, _ -> },
     externalSubTabTrigger: Int = 0,
+    requestNewDiaryEntryTrigger: Int = 0,
+    onConsumeNewDiaryEntryRequest: () -> Unit = {},
     onActiveSubTabChanged: (Int) -> Unit = {},
     firstVisitTipsRefreshTrigger: Int = 0,
     onOpenGuide: (com.example.data.OmniGuideCategory) -> Unit = {}
@@ -403,27 +405,68 @@ fun PrivateDiaryScreen(
     val scope = rememberCoroutineScope()
     val triggerFeedback = rememberOmniFeedback(onShowBannerMessage)
 
-    // Sub-tabs: 0 = Meu Diário (Com Bloqueio PIN/Biometria), 1 = Mural da Família (Compartilhado sem bloqueio)
+    val diaryAccentColor = Color(customizationConfig.diaryColorHex)
+    val todayDate = remember { LocalDate.now() }
+    val todayEpoch = remember(todayDate) { todayDate.toEpochDay() }
+    val initialDateObj = remember(initialEpochDay) { LocalDate.ofEpochDay(initialEpochDay) }
+
+    // Sub-tabs: 1 = Compras & Recados (Padrão, sem bloqueio PIN), 0 = Diário Privado (Com Bloqueio PIN/Biometria)
     var activeSubTab by rememberSaveable(initialSubTab) { mutableIntStateOf(initialSubTab) }
+
+    // When diaryBiometricLockEnabled is true, opening the "Diário" sub-tab starts locked
+    var isUnlockedInThisVisit by remember {
+        mutableStateOf(!customizationConfig.diaryBiometricLockEnabled)
+    }
+
+    // Full-screen editor & reader states (declared above lock gate so + -> Nota no Diário respects PIN)
+    var isEditorOpen by remember { mutableStateOf(false) }
+    var pendingOpenEditorAfterUnlock by rememberSaveable { mutableStateOf(false) }
+    var editorInitialEntry by remember { mutableStateOf<PrivateDiaryEntry?>(null) }
+    var editorInitialEpochDay by remember { mutableLongStateOf(todayEpoch) }
+    var editorStartVoice by remember { mutableStateOf(false) }
+    var readingEntry by remember { mutableStateOf<PrivateDiaryEntry?>(null) }
+    var deletingEntry by remember { mutableStateOf<PrivateDiaryEntry?>(null) }
 
     LaunchedEffect(externalSubTabTrigger) {
         if (externalSubTabTrigger > 0) {
             activeSubTab = initialSubTab
+            if (initialSubTab != 0) {
+                pendingOpenEditorAfterUnlock = false
+                isEditorOpen = false
+            }
         }
     }
+
+    LaunchedEffect(requestNewDiaryEntryTrigger) {
+        if (requestNewDiaryEntryTrigger > 0) {
+            activeSubTab = 0
+            editorInitialEntry = null
+            editorInitialEpochDay = todayEpoch
+            editorStartVoice = false
+            if (customizationConfig.diaryBiometricLockEnabled && !isUnlockedInThisVisit) {
+                pendingOpenEditorAfterUnlock = true
+                isEditorOpen = false
+            } else {
+                pendingOpenEditorAfterUnlock = false
+                isEditorOpen = true
+            }
+            onConsumeNewDiaryEntryRequest()
+        }
+    }
+
     LaunchedEffect(activeSubTab) {
+        if (activeSubTab != 0) {
+            pendingOpenEditorAfterUnlock = false
+            isEditorOpen = false
+        }
         onActiveSubTabChanged(activeSubTab)
     }
 
-    // When diaryBiometricLockEnabled is true, opening the "Meu Diário" sub-tab starts locked
-    var isUnlockedInThisVisit by remember {
-        mutableStateOf(!customizationConfig.diaryBiometricLockEnabled)
-    }
     var showSecurityConfigModal by remember { mutableStateOf(false) }
     var diaryCompactReadingMode by rememberSaveable { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Top Sub-tab Switcher: "Meu Diário" | "Mural da Família"
+        // Top Sub-tab Switcher in "Compras & Casa": "🛒 Compras & Recados" (1, default) | "🔒 Diário" (0, private)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -431,28 +474,11 @@ fun PrivateDiaryScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilterChip(
-                selected = activeSubTab == 0,
-                onClick = { activeSubTab = 0 },
-                label = {
-                    Text(
-                        text = "🔒 Meu Diário",
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                shape = organicButtonShape,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("diary_subtab_private")
-            )
-            FilterChip(
                 selected = activeSubTab == 1,
                 onClick = { activeSubTab = 1 },
                 label = {
                     Text(
-                        text = "📌 Mural da Família",
+                        text = "🛒 Compras & Recados",
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         softWrap = false,
@@ -464,12 +490,30 @@ fun PrivateDiaryScreen(
                     .weight(1f)
                     .testTag("diary_subtab_family_mural")
             )
+            FilterChip(
+                selected = activeSubTab == 0,
+                onClick = { activeSubTab = 0 },
+                label = {
+                    Text(
+                        text = "🔒 Diário",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                shape = organicButtonShape,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("diary_subtab_private")
+            )
         }
 
         if (activeSubTab == 1) {
             FamilyMuralSharedSubScreen(
                 customizationConfig = customizationConfig,
                 initialMuralSubTab = initialMuralSubTab,
+                externalSubTabTrigger = externalSubTabTrigger,
                 remoteMuralItems = householdMuralItems,
                 priceSearchCity = priceSearchCity,
                 priceHistory = priceHistory,
@@ -500,15 +544,17 @@ fun PrivateDiaryScreen(
                 onUnlocked = {
                     isUnlockedInThisVisit = true
                     triggerFeedback("🔓 Diário Privado desbloqueado!")
+                    if (pendingOpenEditorAfterUnlock) {
+                        pendingOpenEditorAfterUnlock = false
+                        editorInitialEntry = null
+                        editorInitialEpochDay = todayEpoch
+                        editorStartVoice = false
+                        isEditorOpen = true
+                    }
                 }
             )
             return@Column
         }
-
-    val diaryAccentColor = Color(customizationConfig.diaryColorHex)
-    val todayDate = remember { LocalDate.now() }
-    val todayEpoch = remember(todayDate) { todayDate.toEpochDay() }
-    val initialDateObj = remember(initialEpochDay) { LocalDate.ofEpochDay(initialEpochDay) }
 
     var selectedYearMonth by remember { mutableStateOf(YearMonth.from(initialDateObj)) }
     var selectedFilterDayEpoch by remember { mutableStateOf<Long?>(null) }
@@ -516,14 +562,6 @@ fun PrivateDiaryScreen(
 
     var isSearchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-
-    // Full-screen editor & reader states
-    var isEditorOpen by remember { mutableStateOf(false) }
-    var editorInitialEntry by remember { mutableStateOf<PrivateDiaryEntry?>(null) }
-    var editorInitialEpochDay by remember { mutableLongStateOf(todayEpoch) }
-    var editorStartVoice by remember { mutableStateOf(false) }
-    var readingEntry by remember { mutableStateOf<PrivateDiaryEntry?>(null) }
-    var deletingEntry by remember { mutableStateOf<PrivateDiaryEntry?>(null) }
 
     // Letters Hub sheet/dialog states (preserves AI Support Letter + Personal Diary Letters intact)
     var showLettersHubDialog by remember { mutableStateOf(false) }
@@ -1739,6 +1777,7 @@ private fun SupportLetterGeneratorCard(
 private fun FamilyMuralSharedSubScreen(
     customizationConfig: AppCustomizationConfig,
     initialMuralSubTab: Int = 0,
+    externalSubTabTrigger: Int = 0,
     remoteMuralItems: List<com.example.data.FamilyMuralItem>,
     priceSearchCity: String = "Rio de Janeiro - RJ",
     priceHistory: List<PriceHistoryEntry> = emptyList(),
@@ -1804,10 +1843,14 @@ private fun FamilyMuralSharedSubScreen(
         }
     }
 
-    // 2 separate, independent sub-tabs inside Mural:
-    // 0 = "Lista de Compras" (exclusively shopping items)
+    // 2 separate, independent sub-tabs inside Compras & Recados:
+    // 0 = "Lista de Compras" (exclusively shopping items, default!)
     // 1 = "Recados" (unified pinned + normal notes with Importance Level)
     var activeMuralTab by rememberSaveable(initialMuralSubTab) { mutableIntStateOf(initialMuralSubTab) }
+
+    LaunchedEffect(initialMuralSubTab, externalSubTabTrigger) {
+        activeMuralTab = initialMuralSubTab
+    }
 
     val shoppingOnlyItems = remember(allItems) {
         allItems.filter { !it.isNote && !it.category.equals("Recados", ignoreCase = true) }
@@ -1825,6 +1868,9 @@ private fun FamilyMuralSharedSubScreen(
     // Shopping list states (form moved to clean modal dialog)
     var selectedShoppingFilter by rememberSaveable { mutableStateOf("TODOS") }
     var showAddShoppingModal by remember { mutableStateOf(false) }
+    var pendingDuplicateShoppingCandidate by remember {
+        mutableStateOf<com.example.data.ShoppingDuplicateCandidate?>(null)
+    }
     var showAddNoteModal by remember { mutableStateOf(false) }
     var showBoughtSection by rememberSaveable { mutableStateOf(true) }
 
@@ -2942,27 +2988,68 @@ private fun FamilyMuralSharedSubScreen(
         }
     }
 
-    // Modal: Adicionar Item à Lista de Compras
+    // Modal: Adicionar Item à Lista de Compras (com detector de repetidos pendentes e no carrinho)
     if (showAddShoppingModal) {
         AddShoppingItemDialog(
             availableCategories = availableShoppingCategories,
             initialCategory = if (selectedShoppingFilter == "TODOS") ShoppingCategoryCatalog.MERCADO else selectedShoppingFilter,
             onDismiss = { showAddShoppingModal = false },
             onAdd = { title, qty, category ->
+                val existingDuplicate = com.example.data.ShoppingDuplicateDetector.findExistingMatch(
+                    candidateTitle = title,
+                    existingMuralItems = shoppingOnlyItems
+                )
+                if (existingDuplicate != null) {
+                    showAddShoppingModal = false
+                    pendingDuplicateShoppingCandidate = com.example.data.ShoppingDuplicateCandidate(
+                        title = title,
+                        quantity = qty,
+                        category = category,
+                        existingItem = existingDuplicate
+                    )
+                } else {
+                    onAddMuralItem(
+                        title,
+                        "",
+                        category,
+                        false,
+                        false,
+                        qty,
+                        com.example.data.MuralImportanceLevel.NORMAL,
+                        "",
+                        "",
+                        false
+                    )
+                    showAddShoppingModal = false
+                    localTick++
+                }
+            }
+        )
+    }
+
+    // Alerta de item repetido na Lista de Compras (pendente ou já marcado no carrinho)
+    pendingDuplicateShoppingCandidate?.let { dupCandidate ->
+        DuplicateShoppingItemConfirmDialog(
+            duplicateCandidates = listOf(dupCandidate),
+            onAddAnyway = {
                 onAddMuralItem(
-                    title,
+                    dupCandidate.title,
                     "",
-                    category,
+                    dupCandidate.category,
                     false,
                     false,
-                    qty,
+                    dupCandidate.quantity,
                     com.example.data.MuralImportanceLevel.NORMAL,
                     "",
                     "",
                     false
                 )
-                showAddShoppingModal = false
+                pendingDuplicateShoppingCandidate = null
                 localTick++
+            },
+            onSkip = {
+                pendingDuplicateShoppingCandidate = null
+                onShowBannerMessage("Mantido apenas o item já existente na Lista de Compras.")
             }
         )
     }

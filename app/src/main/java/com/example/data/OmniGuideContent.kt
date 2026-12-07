@@ -109,14 +109,14 @@ enum class OmniFirstVisitTipId(
     ),
     MURAL_SHOPPING(
         key = "mural_shopping",
-        title = "🛒 Compras & Recados da Família",
-        message = "Adicione compras pela barra '+' no topo, toque em qualquer item para revelar cotação e ações, e use '⋯' para Histórico de Preços e Cidade. Recados ficam na aba ao lado.",
+        title = "🛒 Compras & Casa (sem PIN!)",
+        message = "A aba Compras abre direto na Lista de Compras sem pedir PIN. Se você tentar adicionar um item que já está na lista (pendente ou marcado no carrinho), o Omni avisa antes de duplicar.",
         targetGuideCategory = OmniGuideCategory.MURAL_SHOPPING
     ),
     VOICE_COMMAND(
         key = "voice_command",
-        title = "🎙️ Dica do Comando de Voz",
-        message = "Fale compras pagas ('Gastei 30 na padaria') para debitar em Finanças, ou diga 'Ainda vou pagar' para agendar na Agenda sem mexer no saldo agora.",
+        title = "🎙️ Assistente Universal Omni",
+        message = "Pergunte sobre seus dados ('Quanto gastei hoje?', 'O que tem na agenda?') ou dê comandos de ação ('Gastei 30 na padaria e coloca leite na lista'). Você também pode ouvir a resposta em voz alta!",
         targetGuideCategory = OmniGuideCategory.AGENDA_VOICE
     )
 }
@@ -252,21 +252,21 @@ object OmniGuideCatalog {
             destination = OmniGuideDestination.HUB
         ),
 
-        // 2) AGENDA & COMANDO DE VOZ
+        // 2) AGENDA & ASSISTENTE UNIVERSAL POR VOZ
         OmniGuideTopic(
             id = "guide_voice_commands",
             category = OmniGuideCategory.AGENDA_VOICE,
             emoji = "🎙️",
-            title = "Comando de Voz + Chip 'Refinar com IA ✨'",
-            summary = "Transforma frases faladas em despesas, receitas, tarefas, itens do mercado ou notas no diário, com refinamento opcional por IA para frases longas.",
+            title = "Assistente Universal Omni (Perguntas, Ações & Voz)",
+            summary = "Entende automaticamente se você fez uma pergunta sobre seus dados do app ou pediu para criar uma ou mais ações, com leitura em voz alta (TTS) e desfazer rápido.",
             steps = listOf(
-                "Despesa já paga ('Gastei 35 reais na farmácia no Nubank'): lança direto em Finanças e abate do saldo do banco.",
-                "Conta futura ('Ainda vou pagar 180 de luz dia 15'): agenda com alarme na Agenda e só debita quando você concluir.",
-                "Se falar vários itens ou uma frase complexa, toque no chip 'Refinar com IA ✨' para separar tudo automaticamente."
+                "Perguntas ('Quanto gastei hoje?', 'Qual meu saldo livre?', 'O que falta comprar?'): responde em um card claro com botões Ouvir/Parar, velocidade 1.0x/1.25x e 'Falar outra'.",
+                "Ações simples ou múltiplas ('Gastei 35 na farmácia e coloca dipirona na lista'): separa cada item, avisa se algum produto já estiver na lista e oferece Desfazer rápido no topo.",
+                "Privacidade garantida: o Assistente nunca lê nem tem acesso ao seu Diário Privado."
             ),
-            quickTip = "Você também pode digitar ou testar os chips de exemplo dentro do painel de voz caso esteja em um lugar silencioso.",
-            keywords = listOf("voz", "microfone", "comando", "falar", "refinar", "ia", "ainda vou pagar", "despesa", "gastei", "agenda", "alarme"),
-            actionLabel = "Abrir Voz agora →",
+            quickTip = "Você pode usar os 4 chips rápidos (Gastos de hoje, Saldo livre, O que tem hoje?, Adicionar item) ou ativar a leitura automática em voz alta no card de resposta.",
+            keywords = listOf("voz", "microfone", "assistente", "comando", "pergunta", "ouvir", "tts", "falar", "refinar", "ia", "desfazer", "ainda vou pagar", "despesa", "gastei", "agenda", "alarme"),
+            actionLabel = "Abrir Assistente agora →",
             destination = OmniGuideDestination.VOICE_COMMAND
         ),
         OmniGuideTopic(
@@ -446,20 +446,20 @@ object OmniGuideCatalog {
             requiredModuleFlag = OmniGuideOptionalFlag.PAIN_FATIGUE
         ),
 
-        // 5) MURAL & LISTA DE COMPRAS INTELIGENTE
+        // 5) COMPRAS & CASA (LISTA DE COMPRAS + RECADOS)
         OmniGuideTopic(
             id = "guide_mural_shopping",
             category = OmniGuideCategory.MURAL_SHOPPING,
             emoji = "🛒",
-            title = "Lista de Compras Limpa, Preços, Cupom & Recados",
-            summary = "Checklist por corredor no topo da tela, adição rápida em janela modal, cotação IA, cupom fiscal e recados organizados.",
+            title = "Compras & Casa (Acesso Direto sem PIN + Alerta de Repetido)",
+            summary = "A aba Compras abre direto na Lista de Compras sem pedir PIN, avisa automaticamente se um produto já está na lista (pendente ou no carrinho) e reúne Recados da família.",
             steps = listOf(
-                "Toque em '+ Adicionar item à lista...' para cadastrar produto, quantidade e corredor (ou '+ Novo Recado' na aba Recados).",
-                "Toque em qualquer item da lista para revelar pesquisa gratuita, Memória de Preços, editar ou excluir.",
-                "Use 'Cotar IA' e 'Cupom' no topo para estimar ou importar notas fiscais, e o menu '⋯' para Histórico de Preços, Cidade e Limpar Comprados."
+                "Toque em Compras na barra inferior para ver sua Lista de Compras imediatamente, sem passar pelo bloqueio do Diário.",
+                "Ao adicionar um item manualmente ou por voz, o Omni compara nomes (ignorando acentos e maiúsculas) e avisa se já existe pendente ou marcado no carrinho para você escolher entre Adicionar mesmo assim ou Não adicionar.",
+                "Use 'Cotar IA' e 'Cupom' no topo para estimar ou importar notas fiscais, e alterne para 'Recados' para bilhetes e alarmes da família."
             ),
-            quickTip = "Em 'Recados', organize bilhetes da família por prioridade (Urgente, Importante, Normal), fixe no topo ou agende alarme.",
-            keywords = listOf("mural", "compras", "mercado", "corredor", "preco", "cupom", "nota fiscal", "google shopping", "recados", "prioridade"),
+            quickTip = "O menu '+' no topo agora tem grade rápida em 2 colunas para criar Tarefa, Gasto/Receita, Item na Lista, Recado, Nota no Diário ou abrir o Assistente de Voz.",
+            keywords = listOf("compras", "casa", "mural", "mercado", "repetido", "duplicado", "carrinho", "corredor", "preco", "cupom", "nota fiscal", "recados", "prioridade"),
             destination = OmniGuideDestination.MURAL_SHOPPING
         ),
 
@@ -468,14 +468,14 @@ object OmniGuideCatalog {
             id = "guide_private_diary",
             category = OmniGuideCategory.DIARY,
             emoji = "📔",
-            title = "Diário Privado (Caderno Editorial), Voz & Cartas IA",
-            summary = "Seu caderno pessoal 100% privado (nunca vai para a família) com editor em tela cheia, ditado por voz, calendário mensal e Cartas de Apoio IA.",
+            title = "Diário Privado (Bloqueio Isolado por PIN/Biometria)",
+            summary = "Fica na sub-aba '🔒 Diário' dentro de Compras & Casa — 100% privado (nunca vai para a família nem para o Assistente de Voz), com PIN/Biometria exclusivo.",
             steps = listOf(
-                "Toque na folha 'Hoje • Escreva sobre o seu dia...' (ou no microfone) para abrir o editor em página cheia com humor, tags e ditado por voz.",
+                "Toque na sub-aba '🔒 Diário' ou escolha 'Nota no Diário' no botão '+': se o PIN estiver ativo, o desbloqueio aparece primeiro antes de abrir o editor.",
                 "Na barra silenciosa do topo, toque no Mês/Ano para abrir o calendário de dias escritos, na lupa para buscar, no envelope ✉️ para Cartas de Apoio IA ou no cadeado 🔒 para PIN/Biometria.",
                 "Toque em qualquer entrada do seu caderno para abrir o modo leitura limpo, editar ou gerar uma Carta de Apoio sobre aquele dia."
             ),
-            quickTip = "Com o bloqueio ativo, toque no cadeado 🔒 no topo a qualquer momento para trancar o diário instantaneamente.",
+            quickTip = "O bloqueio por PIN/Biometria protege apenas o Diário Privado, sem nunca atrapalhar sua Lista de Compras ou Recados.",
             keywords = listOf("diario", "privado", "caderno", "pin", "biometria", "carta", "apoio", "humor", "sintomas", "voz", "calendario", "ia"),
             destination = OmniGuideDestination.DIARY
         ),

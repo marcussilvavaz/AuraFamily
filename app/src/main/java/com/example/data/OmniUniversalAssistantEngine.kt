@@ -1,0 +1,785 @@
+package com.example.data
+
+import android.content.Context
+import com.example.ui.RefinedVoiceCommandResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDate
+import java.util.Locale
+
+enum class OmniAssistantClassificationMode {
+    ACTION,
+    QUESTION
+}
+
+data class OmniAssistantTaskDraft(
+    val title: String,
+    val epochDay: Long,
+    val hour: Int = 10,
+    val minute: Int = 0,
+    val category: String = "Rotina",
+    val isEssential: Boolean = true
+)
+
+data class OmniAssistantSecondaryAction(
+    val shoppingItemsToAdd: List<String> = emptyList(),
+    val shoppingCategory: String = ShoppingCategoryCatalog.MERCADO,
+    val extraTasksToSave: List<OmniAssistantTaskDraft> = emptyList()
+) {
+    val hasAnySecondaryAction: Boolean
+        get() = shoppingItemsToAdd.isNotEmpty() || extraTasksToSave.isNotEmpty()
+}
+
+data class OmniAssistantEvaluation(
+    val mode: OmniAssistantClassificationMode,
+    val questionAnswerPt: String = "",
+    val modelUsed: String = "Local Instantâneo",
+    val primaryAction: RefinedVoiceCommandResult? = null,
+    val secondaryAction: OmniAssistantSecondaryAction = OmniAssistantSecondaryAction()
+)
+
+/**
+ * Snapshot enxuto e 100% seguro em memória para o Assistente Omni responder perguntas
+ * sobre Finanças, Agenda, Lista de Compras e Recados.
+ *
+ * TRAVA DE PRIVACIDADE: NUNCA inclui nem referencia qualquer conteúdo do Diário Privado.
+ */
+data class OmniAssistantDataSnapshot(
+    val referenceEpochDay: Long,
+    val todayDateBr: String,
+    val currentYearMonth: String,
+    val todayExpensesTotalBrl: Double,
+    val todayExpenseItems: List<String>,
+    val monthExpensesTotalBrl: Double,
+    val monthIncomeTotalBrl: Double,
+    val totalBankBalanceBrl: Double,
+    val freeMonthBalanceBrl: Double,
+    val openCreditInvoiceBrl: Double,
+    val expensesByCategoryBrl: Map<String, Double>,
+    val largestMonthExpenseTitle: String,
+    val largestMonthExpenseAmountBrl: Double,
+    val largestMonthExpenseCategory: String,
+    val upcomingBillsNextDays: List<String>,
+    val todayTasks: List<String>,
+    val tomorrowTasks: List<String>,
+    val pendingShoppingItems: List<String>,
+    val checkedShoppingItems: List<String>,
+    val importantFamilyNotes: List<String>
+) {
+    fun toCompactPromptContext(): String {
+        val todayExpList = if (todayExpenseItems.isEmpty()) "Nenhum gasto hoje" else todayExpenseItems.take(8).joinToString("; ")
+        val catBreakdown = if (expensesByCategoryBrl.isEmpty()) {
+            "Sem gastos categorizados no mês"
+        } else {
+            expensesByCategoryBrl.entries
+                .sortedByDescending { it.value }
+                .take(8)
+                .joinToString("; ") { "${it.key}: ${formatCurrencyBrl(it.value)}" }
+        }
+        val largestDesc = if (largestMonthExpenseAmountBrl > 0.0) {
+            "$largestMonthExpenseTitle (${formatCurrencyBrl(largestMonthExpenseAmountBrl)} em $largestMonthExpenseCategory)"
+        } else {
+            "Nenhuma despesa registrada no mês"
+        }
+        val billsText = if (upcomingBillsNextDays.isEmpty()) "Nenhuma conta vencendo nos próximos 7 dias" else upcomingBillsNextDays.take(8).joinToString("; ")
+        val todayTasksText = if (todayTasks.isEmpty()) "Nenhum compromisso pendente hoje" else todayTasks.take(8).joinToString("; ")
+        val tomorrowTasksText = if (tomorrowTasks.isEmpty()) "Nenhum compromisso para amanhã" else tomorrowTasks.take(8).joinToString("; ")
+        val shoppingText = if (pendingShoppingItems.isEmpty()) "Lista de compras sem itens pendentes" else pendingShoppingItems.take(15).joinToString(", ")
+        val notesText = if (importantFamilyNotes.isEmpty()) "Sem recados fixados" else importantFamilyNotes.take(5).joinToString("; ")
+
+        return """
+            [RESUMO ATUAL DO APP OMNI - DATA HOJE: $todayDateBr ($currentYearMonth)]
+            - Gastos de hoje ($todayDateBr): ${formatCurrencyBrl(todayExpensesTotalBrl)} ($todayExpList)
+            - Total de despesas no mês ($currentYearMonth): ${formatCurrencyBrl(monthExpensesTotalBrl)}
+            - Total de receitas no mês ($currentYearMonth): ${formatCurrencyBrl(monthIncomeTotalBrl)}
+            - Saldo livre do mês (Receitas - Despesas): ${formatCurrencyBrl(freeMonthBalanceBrl)}
+            - Saldo total atual em contas bancárias: ${formatCurrencyBrl(totalBankBalanceBrl)}
+            - Fatura de cartão aberta no mês: ${formatCurrencyBrl(openCreditInvoiceBrl)}
+            - Gastos por categoria no mês: $catBreakdown
+            - Maior despesa do mês: $largestDesc
+            - Contas/boletos vencendo nos próximos dias: $billsText
+            - Agenda de hoje: $todayTasksText
+            - Agenda de amanhã: $tomorrowTasksText
+            - O que falta na Lista de Compras (${pendingShoppingItems.size} pendentes): $shoppingText
+            - Itens já marcados no carrinho: ${checkedShoppingItems.size}
+            - Recados da família: $notesText
+        """.trimIndent()
+    }
+
+    companion object {
+        fun buildFromAppState(
+            referenceEpochDay: Long = DateCalendarUtils.todayEpochDay(),
+            transactions: List<FinanceTransaction> = emptyList(),
+            bankAccounts: List<BankAccount> = emptyList(),
+            subscriptions: List<SubscriptionBill> = emptyList(),
+            tasks: List<TaskItem> = emptyList(),
+            muralItems: List<FamilyMuralItem> = emptyList(),
+            householdBaseIncomeBrl: Double = 0.0
+        ): OmniAssistantDataSnapshot {
+            val todayBr = DateCalendarUtils.formatEpochDayPt(referenceEpochDay)
+            val currentYm = DateCalendarUtils.yearMonthFromEpochDay(referenceEpochDay)
+            val todayLocalDate = runCatching { LocalDate.ofEpochDay(referenceEpochDay) }.getOrElse { LocalDate.now() }
+            val currentDayOfMonth = todayLocalDate.dayOfMonth
+
+            val todayExpenseTxs = transactions.filter {
+                it.type == "EXPENSE" && it.dateEpochDay == referenceEpochDay
+            }
+            val todayExpensesTotal = todayExpenseTxs.sumOf { it.amountBrl }
+            val todayExpenseStrings = todayExpenseTxs.map {
+                "${it.title}: ${formatCurrencyBrl(it.amountBrl)} (${it.category})"
+            }
+
+            val monthExpenseTxs = transactions.filter {
+                it.type == "EXPENSE" && (it.yearMonth == currentYm || DateCalendarUtils.yearMonthFromEpochDay(it.dateEpochDay) == currentYm)
+            }
+            val monthIncomeTxs = transactions.filter {
+                it.type == "INCOME" && (it.yearMonth == currentYm || DateCalendarUtils.yearMonthFromEpochDay(it.dateEpochDay) == currentYm)
+            }
+
+            val monthExpensesTotal = monthExpenseTxs.sumOf { it.amountBrl }
+            val rawMonthIncome = monthIncomeTxs.sumOf { it.amountBrl }
+            val effectiveMonthIncome = if (rawMonthIncome > 0.0) rawMonthIncome else householdBaseIncomeBrl.coerceAtLeast(0.0)
+
+            val reconciledAccounts: List<BankAccount> = if (bankAccounts.isNotEmpty()) {
+                BankAccountCatalog.calculateCurrentBalances(bankAccounts, transactions, currentYm)
+            } else {
+                emptyList()
+            }
+            val totalBankBalance = reconciledAccounts.sumOf { it.currentBalanceBrl }
+            val openCreditInvoice = reconciledAccounts.sumOf { it.openInvoiceBrl }
+            val freeMonthBalance = if (effectiveMonthIncome > 0.0 || monthExpensesTotal > 0.0) {
+                effectiveMonthIncome - monthExpensesTotal
+            } else {
+                totalBankBalance
+            }
+
+            val categoryMap = monthExpenseTxs
+                .groupBy { it.category.ifBlank { "Outros" } }
+                .mapValues { (_, list) -> list.sumOf { it.amountBrl } }
+
+            val largestExpense = monthExpenseTxs.maxByOrNull { it.amountBrl }
+
+            // Contas fixas vencendo nos próximos 7 dias + tarefas financeiras/pendentes nos próximos 7 dias
+            val upcomingBills = mutableListOf<String>()
+            subscriptions
+                .filter { it.active && it.lastPostedYearMonth != currentYm }
+                .forEach { sub ->
+                    val dueDay = sub.dueDayOfMonth.toInt().coerceIn(1, 31)
+                    val diffDays = dueDay - currentDayOfMonth
+                    if (diffDays in -1..7) {
+                        val whenLabel = when (diffDays) {
+                            -1 -> "venceu ontem (dia $dueDay)"
+                            0 -> "vence hoje (dia $dueDay)"
+                            1 -> "vence amanhã (dia $dueDay)"
+                            else -> "vence dia $dueDay (em $diffDays dias)"
+                        }
+                        upcomingBills.add("${sub.title} (${formatCurrencyBrl(sub.amountBrl)}, $whenLabel)")
+                    }
+                }
+            tasks
+                .filter {
+                    !it.isCompletedOnDate(it.dateEpochDay) &&
+                        it.dateEpochDay in referenceEpochDay..(referenceEpochDay + 7L) &&
+                        (it.estimatedCostBrl > 0.0 || it.category.equals("Contas", ignoreCase = true) || it.category.equals("Finanças", ignoreCase = true))
+                }
+                .sortedBy { it.dateEpochDay }
+                .forEach { t ->
+                    val dateLabel = when (t.dateEpochDay) {
+                        referenceEpochDay -> "hoje"
+                        referenceEpochDay + 1L -> "amanhã"
+                        else -> DateCalendarUtils.formatEpochDayPt(t.dateEpochDay)
+                    }
+                    val costSuffix = if (t.estimatedCostBrl > 0.0) " - ${formatCurrencyBrl(t.estimatedCostBrl)}" else ""
+                    upcomingBills.add("${t.title}$costSuffix ($dateLabel)")
+                }
+
+            val todayTaskItems = tasks
+                .filter { it.occursOnEpochDay(referenceEpochDay) && !it.isCompletedOnDate(referenceEpochDay) }
+                .sortedWith(compareBy<TaskItem> { it.alarmHour }.thenBy { it.alarmMinute })
+                .map { t ->
+                    val timeStr = String.format(Locale.US, "%02d:%02d", t.alarmHour, t.alarmMinute)
+                    val locSuffix = t.location.trim().takeIf { it.isNotBlank() }?.let { " @ $it" }.orEmpty()
+                    "$timeStr - ${t.title}$locSuffix"
+                }
+
+            val tomorrowEpoch = referenceEpochDay + 1L
+            val tomorrowTaskItems = tasks
+                .filter { it.occursOnEpochDay(tomorrowEpoch) && !it.isCompletedOnDate(tomorrowEpoch) }
+                .sortedWith(compareBy<TaskItem> { it.alarmHour }.thenBy { it.alarmMinute })
+                .map { t ->
+                    val timeStr = String.format(Locale.US, "%02d:%02d", t.alarmHour, t.alarmMinute)
+                    val locSuffix = t.location.trim().takeIf { it.isNotBlank() }?.let { " @ $it" }.orEmpty()
+                    "$timeStr - ${t.title}$locSuffix"
+                }
+
+            val shoppingPending = muralItems
+                .filter { !it.isNote && !it.done && it.title.isNotBlank() }
+                .map { item ->
+                    val qty = item.quantity.trim().takeIf { it.isNotBlank() && it != "1 un" }?.let { " ($it)" }.orEmpty()
+                    "${item.title}$qty"
+                }
+
+            val shoppingChecked = muralItems
+                .filter { !it.isNote && it.done && it.title.isNotBlank() }
+                .map { it.title }
+
+            val familyNotes = muralItems
+                .filter { it.isNote && !it.done && it.title.isNotBlank() }
+                .sortedByDescending { it.pinned }
+                .map { it.title }
+
+            return OmniAssistantDataSnapshot(
+                referenceEpochDay = referenceEpochDay,
+                todayDateBr = todayBr,
+                currentYearMonth = currentYm,
+                todayExpensesTotalBrl = todayExpensesTotal,
+                todayExpenseItems = todayExpenseStrings,
+                monthExpensesTotalBrl = monthExpensesTotal,
+                monthIncomeTotalBrl = effectiveMonthIncome,
+                totalBankBalanceBrl = totalBankBalance,
+                freeMonthBalanceBrl = freeMonthBalance,
+                openCreditInvoiceBrl = openCreditInvoice,
+                expensesByCategoryBrl = categoryMap,
+                largestMonthExpenseTitle = largestExpense?.title.orEmpty(),
+                largestMonthExpenseAmountBrl = largestExpense?.amountBrl ?: 0.0,
+                largestMonthExpenseCategory = largestExpense?.category.orEmpty(),
+                upcomingBillsNextDays = upcomingBills.distinct(),
+                todayTasks = todayTaskItems,
+                tomorrowTasks = tomorrowTaskItems,
+                pendingShoppingItems = shoppingPending,
+                checkedShoppingItems = shoppingChecked,
+                importantFamilyNotes = familyNotes
+            )
+        }
+    }
+}
+
+/**
+ * Motor do Microfone Universal / Assistente Omni.
+ * Classifica automaticamente se a fala/texto do usuário é uma PERGUNTA sobre os dados do app
+ * ou uma AÇÃO (incluindo múltiplas ações na mesma frase), utilizando `GeminiTaskTier.FAST`
+ * (`gemini-4-hydrogen` + cascata com cooldown) e fallback determinístico offline.
+ */
+object OmniUniversalAssistantEngine {
+
+    fun isQuestionPhrase(rawTranscript: String): Boolean {
+        val trimmed = rawTranscript.trim()
+        if (trimmed.isEmpty()) return false
+        val nfd = java.text.Normalizer.normalize(trimmed, java.text.Normalizer.Form.NFD)
+        val norm = Regex("\\p{InCombiningDiacriticalMarks}+").replace(nfd, "").lowercase(Locale.ROOT)
+
+        // Se começa com verbo explícito de criação/ação sem ponto de interrogação, é AÇÃO
+        val explicitActionPrefixes = listOf(
+            "adicionar ", "adicione ", "coloca ", "colocar ", "incluir ", "inclui ",
+            "comprei ", "paguei ", "recebi ", "lembrar de ", "me lembra de ",
+            "criar tarefa", "cria tarefa", "agendar ", "anota ", "anotar "
+        )
+        if (!trimmed.endsWith("?") && explicitActionPrefixes.any { norm.startsWith(it) }) {
+            return false
+        }
+
+        if (trimmed.endsWith("?")) return true
+
+        val questionPhrases = listOf(
+            "quanto eu gastei",
+            "quanto gastei",
+            "quanto ja gastei",
+            "gastos de hoje",
+            "meus gastos",
+            "qual meu saldo",
+            "qual o meu saldo",
+            "qual e o meu saldo",
+            "saldo livre",
+            "quanto tenho de saldo",
+            "tenho conta vencendo",
+            "tem conta vencendo",
+            "contas vencendo",
+            "quais contas vencem",
+            "o que tem hoje",
+            "o que tem na agenda",
+            "o que tenho hoje",
+            "o que tem amanha",
+            "minha agenda de hoje",
+            "compromissos de hoje",
+            "o que falta na lista",
+            "o que falta comprar",
+            "o que tem na lista de compras",
+            "qual minha maior despesa",
+            "qual meu maior gasto",
+            "maior despesa do mes",
+            "maior gasto do mes",
+            "como estao minhas financas",
+            "resumo financeiro"
+        )
+        return questionPhrases.any { norm.contains(it) }
+    }
+
+    /**
+     * Responde perguntas sobre os dados do app em português natural e direto usando o snapshot,
+     * sem inventar valores que não existam.
+     */
+    fun answerQuestionFromSnapshotOffline(
+        question: String,
+        snapshot: OmniAssistantDataSnapshot
+    ): String {
+        val nfd = java.text.Normalizer.normalize(question.trim(), java.text.Normalizer.Form.NFD)
+        val norm = Regex("\\p{InCombiningDiacriticalMarks}+").replace(nfd, "").lowercase(Locale.ROOT)
+
+        // 1) Maior despesa do mês
+        if (norm.contains("maior despesa") || norm.contains("maior gasto")) {
+            return if (snapshot.largestMonthExpenseAmountBrl > 0.0) {
+                "Sua maior despesa deste mês foi ${snapshot.largestMonthExpenseTitle}, no valor de ${formatCurrencyBrl(snapshot.largestMonthExpenseAmountBrl)} na categoria ${snapshot.largestMonthExpenseCategory}. No total do mês, você acumula ${formatCurrencyBrl(snapshot.monthExpensesTotalBrl)} em gastos."
+            } else {
+                "Você ainda não tem despesas registradas neste mês (${snapshot.currentYearMonth})."
+            }
+        }
+
+        // 2) Quanto gastei com [categoria / item específico]
+        if ((norm.contains("quanto gastei com ") || norm.contains("quanto eu gastei com ") || norm.contains("gastos com ")) &&
+            !norm.contains("hoje")
+        ) {
+            val targetTerm = norm
+                .substringAfter("gastei com ", "")
+                .ifBlank { norm.substringAfter("gastos com ", "") }
+                .replace("?", "")
+                .replace("neste mes", "")
+                .replace("nesse mes", "")
+                .replace("no mes", "")
+                .trim()
+
+            if (targetTerm.isNotBlank()) {
+                val matchedEntry = snapshot.expensesByCategoryBrl.entries.firstOrNull { (cat, _) ->
+                    val catNorm = PriceHistoryCatalog.normalizeProductKey(cat)
+                    catNorm.contains(targetTerm) || targetTerm.contains(catNorm)
+                }
+                return if (matchedEntry != null && matchedEntry.value > 0.0) {
+                    "Neste mês, você gastou ${formatCurrencyBrl(matchedEntry.value)} na categoria ${matchedEntry.key}."
+                } else {
+                    "Não encontrei gastos registrados com \"$targetTerm\" neste mês. Seus gastos totais no mês somam ${formatCurrencyBrl(snapshot.monthExpensesTotalBrl)}."
+                }
+            }
+        }
+
+        // 3) Gastos de hoje
+        if (norm.contains("gastos de hoje") || (norm.contains("gastei") && norm.contains("hoje"))) {
+            return if (snapshot.todayExpensesTotalBrl > 0.0) {
+                val itemsSummary = snapshot.todayExpenseItems.take(4).joinToString(", ")
+                "Hoje (${snapshot.todayDateBr}) você gastou ${formatCurrencyBrl(snapshot.todayExpensesTotalBrl)}. Lançamentos de hoje: $itemsSummary."
+            } else {
+                "Hoje (${snapshot.todayDateBr}) você ainda não tem nenhum gasto registrado. No acumulado do mês, as despesas somam ${formatCurrencyBrl(snapshot.monthExpensesTotalBrl)}."
+            }
+        }
+
+        // 4) Saldo livre / Saldo em contas
+        if (norm.contains("saldo livre") || norm.contains("meu saldo") || norm.contains("quanto tenho")) {
+            val invoicePart = if (snapshot.openCreditInvoiceBrl > 0.0) {
+                " Sua fatura de cartão aberta está em ${formatCurrencyBrl(snapshot.openCreditInvoiceBrl)}."
+            } else ""
+            return "Seu saldo livre do mês está em ${formatCurrencyBrl(snapshot.freeMonthBalanceBrl)} (receitas de ${formatCurrencyBrl(snapshot.monthIncomeTotalBrl)} menos despesas de ${formatCurrencyBrl(snapshot.monthExpensesTotalBrl)}). O saldo total nas contas bancárias é de ${formatCurrencyBrl(snapshot.totalBankBalanceBrl)}.$invoicePart"
+        }
+
+        // 5) Contas vencendo nos próximos dias
+        if (norm.contains("conta") && (norm.contains("venc") || norm.contains("proximos dias") || norm.contains("pagar"))) {
+            return if (snapshot.upcomingBillsNextDays.isNotEmpty()) {
+                "Você tem ${snapshot.upcomingBillsNextDays.size} conta(s) nos próximos dias: ${snapshot.upcomingBillsNextDays.take(5).joinToString("; ")}."
+            } else {
+                "Você não tem nenhuma conta fixa ou boleto pendente vencendo nos próximos 7 dias."
+            }
+        }
+
+        // 6) Lista de compras ("O que falta na lista de compras?")
+        if (norm.contains("lista de compras") || norm.contains("falta comprar") || norm.contains("falta na lista") || norm.contains("mercado")) {
+            return if (snapshot.pendingShoppingItems.isNotEmpty()) {
+                val listPreview = snapshot.pendingShoppingItems.take(8).joinToString(", ")
+                val extraCount = (snapshot.pendingShoppingItems.size - 8).coerceAtLeast(0)
+                val extraSuffix = if (extraCount > 0) " e mais $extraCount item(ns)" else ""
+                "Faltam ${snapshot.pendingShoppingItems.size} item(ns) na sua Lista de Compras: $listPreview$extraSuffix."
+            } else if (snapshot.checkedShoppingItems.isNotEmpty()) {
+                "Não há itens pendentes para comprar! Todos os ${snapshot.checkedShoppingItems.size} item(ns) da lista já estão marcados no carrinho."
+            } else {
+                "Sua Lista de Compras está vazia no momento."
+            }
+        }
+
+        // 7) Agenda de hoje / amanhã ("O que tem hoje?", "O que tem na agenda hoje/amanhã?")
+        if (norm.contains("agenda") || norm.contains("o que tem hoje") || norm.contains("o que tenho hoje") || norm.contains("compromisso") || norm.contains("amanha")) {
+            val asksTomorrowOnly = norm.contains("amanha") && !norm.contains("hoje")
+            if (asksTomorrowOnly) {
+                return if (snapshot.tomorrowTasks.isNotEmpty()) {
+                    "Para amanhã você tem ${snapshot.tomorrowTasks.size} compromisso(s): ${snapshot.tomorrowTasks.take(5).joinToString("; ")}."
+                } else {
+                    "Você não tem compromissos agendados para amanhã."
+                }
+            }
+            val todayPart = if (snapshot.todayTasks.isNotEmpty()) {
+                "Hoje (${snapshot.todayDateBr}) você tem ${snapshot.todayTasks.size} tarefa(s) pendente(s): ${snapshot.todayTasks.take(5).joinToString("; ")}."
+            } else {
+                "Hoje (${snapshot.todayDateBr}) você está com a agenda livre, sem tarefas pendentes."
+            }
+            val tomorrowPart = if (snapshot.tomorrowTasks.isNotEmpty()) {
+                " Para amanhã há ${snapshot.tomorrowTasks.size} compromisso(s): ${snapshot.tomorrowTasks.take(3).joinToString("; ")}."
+            } else ""
+            return "$todayPart$tomorrowPart"
+        }
+
+        // 8) Quanto gastei neste mês / Resumo geral
+        if (norm.contains("gastei") || norm.contains("mes") || norm.contains("financas") || norm.contains("resumo")) {
+            val topCat = snapshot.expensesByCategoryBrl.entries.maxByOrNull { it.value }
+            val topCatSuffix = if (topCat != null && topCat.value > 0.0) {
+                " A categoria com maior gasto é ${topCat.key} (${formatCurrencyBrl(topCat.value)})."
+            } else ""
+            return "Neste mês (${snapshot.currentYearMonth}), você gastou ${formatCurrencyBrl(snapshot.monthExpensesTotalBrl)} e seu saldo livre está em ${formatCurrencyBrl(snapshot.freeMonthBalanceBrl)}.$topCatSuffix"
+        }
+
+        // Fallback honesto com resumo real do dia
+        return "Hoje (${snapshot.todayDateBr}) seus gastos somam ${formatCurrencyBrl(snapshot.todayExpensesTotalBrl)}, o saldo livre do mês é ${formatCurrencyBrl(snapshot.freeMonthBalanceBrl)}, há ${snapshot.todayTasks.size} tarefa(s) pendente(s) na agenda de hoje e ${snapshot.pendingShoppingItems.size} item(ns) na Lista de Compras."
+    }
+
+    /**
+     * Detecta ações secundárias quando o usuário combina múltiplas intenções diferentes na mesma fala
+     * (ex.: "Gastei 30 na padaria e coloca leite e café na lista de compras" ou
+     * "Coloca arroz e feijão na lista de compras e cria tarefa para ligar pro médico amanhã").
+     */
+    fun extractMultiActionSecondary(
+        rawTranscript: String,
+        primaryIsShopping: Boolean,
+        referenceEpochDay: Long
+    ): OmniAssistantSecondaryAction {
+        val clean = rawTranscript.trim()
+        if (clean.isBlank()) return OmniAssistantSecondaryAction()
+
+        var extraShopping = emptyList<String>()
+        var extraTasks = emptyList<OmniAssistantTaskDraft>()
+
+        // Caso 1: A ação principal NÃO é lista de compras, mas a frase contém "e coloca/adiciona X na lista de compras"
+        if (!primaryIsShopping) {
+            val shopRegex = Regex("(?i)\\b(?:e\\s+)?(?:coloca|colocar|adiciona|adicionar|inclui|incluir)\\s+(.+?)\\s+(?:na\\s+lista\\s+de\\s+compras|na\\s+lista\\s+do\\s+mercado|no\\s+mercado)\\b")
+            val match = shopRegex.find(clean)
+            if (match != null) {
+                val itemsRaw = match.groupValues[1]
+                extraShopping = itemsRaw
+                    .split(Regex("(?i)(,|\\s+e\\s+)"))
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+            }
+        }
+
+        // Caso 2: A frase tem lista de compras E também pede para criar tarefa / lembrar de algo
+        val taskRegex = Regex("(?i)\\b(?:e\\s+)?(?:cria(?:r)?\\s+tarefa\\s+(?:para\\s+)?|me\\s+lembra(?:r)?\\s+de\\s+|lembrar\\s+de\\s+)(.+)$")
+        val taskMatch = taskRegex.find(clean)
+        if (taskMatch != null && primaryIsShopping) {
+            val taskPhrase = taskMatch.groupValues[1].trim()
+            if (taskPhrase.isNotBlank()) {
+                val parsedTask = VoiceCommandInterpreter.parseTranscript("Lembrar de $taskPhrase", referenceEpochDay)
+                extraTasks = listOf(
+                    OmniAssistantTaskDraft(
+                        title = parsedTask.taskTitle.ifBlank { taskPhrase },
+                        epochDay = parsedTask.taskEpochDay,
+                        hour = parsedTask.taskHour,
+                        minute = parsedTask.taskMinute,
+                        category = parsedTask.taskCategory.ifBlank { "Rotina" },
+                        isEssential = parsedTask.taskIsEssential
+                    )
+                )
+            }
+        }
+
+        return OmniAssistantSecondaryAction(
+            shoppingItemsToAdd = extraShopping,
+            shoppingCategory = ShoppingCategoryCatalog.MERCADO,
+            extraTasksToSave = extraTasks
+        )
+    }
+
+    /**
+     * Avalia qualquer fala ou texto no Microfone Universal usando `GeminiTaskTier.FAST`
+     * (`gemini-4-hydrogen` + cascata com cooldown) quando houver chave Gemini configurada,
+     * ou responde/interpreta instantaneamente offline.
+     */
+    suspend fun evaluateUniversalInput(
+        context: Context,
+        transcript: String,
+        snapshot: OmniAssistantDataSnapshot,
+        availableAccounts: List<BankAccount>,
+        referenceEpochDay: Long = DateCalendarUtils.todayEpochDay(),
+        apiKeyOverride: String? = null
+    ): OmniAssistantEvaluation = withContext(Dispatchers.IO) {
+        val cleanTranscript = transcript.trim()
+        if (cleanTranscript.isEmpty()) {
+            return@withContext OmniAssistantEvaluation(
+                mode = OmniAssistantClassificationMode.QUESTION,
+                questionAnswerPt = "Fale ou digite uma pergunta (como \"Quanto gastei hoje?\") ou um comando (como \"Gastei 30 reais na padaria\")."
+            )
+        }
+
+        val apiKey = (apiKeyOverride ?: runCatching {
+            CustomizationRepository(context).getEffectiveGeminiApiKey()
+        }.getOrDefault("")).trim()
+
+        val localIsQuestion = isQuestionPhrase(cleanTranscript)
+
+        // Se não houver chave Gemini configurada, usa o motor determinístico instantâneo
+        if (GeminiResilientClient.isPlaceholderOrBlankKey(apiKey)) {
+            if (localIsQuestion) {
+                return@withContext OmniAssistantEvaluation(
+                    mode = OmniAssistantClassificationMode.QUESTION,
+                    questionAnswerPt = answerQuestionFromSnapshotOffline(cleanTranscript, snapshot),
+                    modelUsed = "Local Instantâneo"
+                )
+            } else {
+                val lower = cleanTranscript.lowercase(Locale.ROOT)
+                val isShopping = lower.contains("lista de compras") ||
+                    lower.contains("na lista do mercado") ||
+                    ((lower.startsWith("adicionar ") || lower.startsWith("coloca ") || lower.startsWith("colocar ")) &&
+                        (lower.contains("compras") || lower.contains("mercado") || lower.contains("lista")))
+                val secondary = extractMultiActionSecondary(cleanTranscript, isShopping, referenceEpochDay)
+                return@withContext OmniAssistantEvaluation(
+                    mode = OmniAssistantClassificationMode.ACTION,
+                    modelUsed = "Local Instantâneo",
+                    primaryAction = null,
+                    secondaryAction = secondary
+                )
+            }
+        }
+
+        // Com chave Gemini configurada: usa GeminiTaskTier.FAST (gemini-4-hydrogen + cascata)
+        runCatching {
+            val todayBr = DateCalendarUtils.formatEpochDayPt(referenceEpochDay)
+            val accountsList = availableAccounts.joinToString(", ") { "${it.name} (${it.institution})" }
+            val baseline = VoiceCommandInterpreter.parseTranscript(cleanTranscript, referenceEpochDay)
+
+            val prompt = """
+                Você é o Assistente Universal do aplicativo familiar Omni em português do Brasil (pt-BR).
+                Sua tarefa é classificar a frase do usuário em "QUESTION" (pergunta sobre os dados do usuário no app) ou "ACTION" (comando para registrar gasto, receita, item na lista de compras, tarefa/lembrete, recado ou nota, incluindo múltiplas ações na mesma frase).
+
+                ${snapshot.toCompactPromptContext()}
+
+                Contas bancárias cadastradas: [$accountsList].
+
+                Frase do usuário:
+                "$cleanTranscript"
+
+                REGRAS CRÍTICAS:
+                1. Se o usuário estiver PERGUNTANDO algo sobre os dados dele (ex: quanto gastou hoje/mês, saldo livre, contas vencendo, agenda de hoje/amanhã, o que falta na lista de compras, maior despesa do mês):
+                   - Defina "mode": "QUESTION".
+                   - Escreva em "answerPtBr" uma resposta direta, simpática e natural em português do Brasil (2 a 3 frases curtas, ideal para leitura rápida e para ser ouvida em voz alta via TTS).
+                   - Use APENAS os números e itens reais presentes no resumo acima. Se uma informação não estiver registrada no resumo, diga com honestidade que não há registros para aquilo — NUNCA invente valores.
+                2. Se o usuário estiver pedindo uma AÇÃO ou MÚLTIPLAS AÇÕES (ex: registrar compra/gasto, receita, adicionar itens na lista de compras, criar tarefa/lembrete):
+                   - Defina "mode": "ACTION".
+                   - Se falar de gasto JÁ REALIZADO ("Comprei", "Gastei", "Paguei"), classifique "intent": "EXPENSE" com "expenseIsPending": false.
+                   - Se houver múltiplos gastos na mesma frase, coloque todos em "expenseItems".
+                   - Se a frase pedir para adicionar itens na lista de compras, separe os produtos por vírgula em "shoppingItems" (ex: ["Arroz", "Feijão"]).
+                   - Se a frase combinar uma ação principal COM itens extras de compra ou uma tarefa extra na mesma frase, preencha também "additionalShoppingItems" e/ou "additionalTaskTitle".
+
+                Retorne EXCLUSIVAMENTE um objeto JSON válido (sem markdown):
+                {
+                  "mode": "QUESTION | ACTION",
+                  "answerPtBr": "Resposta clara em pt-BR se mode for QUESTION, ou vazio se ACTION",
+                  "intent": "EXPENSE | INCOME | TASK | DIARY",
+                  "sendToShoppingListOrMural": false,
+                  "privacyScope": "PERSONAL | FAMILY",
+                  "accountHint": "",
+                  "expenseIsPending": false,
+                  "expenseItems": [
+                    { "title": "Descrição", "amountBrl": 0.0, "category": "Alimentação" }
+                  ],
+                  "incomeTitle": "Salário",
+                  "incomeAmountBrl": 0.0,
+                  "incomeCategory": "Salário",
+                  "incomeIsRecurring": false,
+                  "taskTitle": "",
+                  "taskDateBr": "$todayBr",
+                  "taskHour": 10,
+                  "taskMinute": 0,
+                  "taskCategory": "Rotina",
+                  "taskIsEssential": true,
+                  "shoppingItems": [],
+                  "additionalShoppingItems": [],
+                  "additionalTaskTitle": "",
+                  "diaryMoodId": "FOCUSED",
+                  "diarySymptoms": ["Sem dores"],
+                  "diaryFreeText": ""
+                }
+            """.trimIndent()
+
+            val partsArray = JSONArray().put(JSONObject().put("text", prompt))
+            val contentsArray = JSONArray().put(JSONObject().put("parts", partsArray))
+            val generationConfig = JSONObject()
+                .put("temperature", 0.15)
+                .put("maxOutputTokens", GeminiResilientClient.MIN_OUTPUT_TOKENS)
+                .put("responseMimeType", "application/json")
+            val requestBody = JSONObject()
+                .put("contents", contentsArray)
+                .put("generationConfig", generationConfig)
+                .toString()
+
+            val httpResult = GeminiResilientClient.generateContent(
+                apiKey = apiKey,
+                requestJsonBody = requestBody,
+                tier = GeminiTaskTier.FAST
+            )
+            if (!httpResult.isSuccess) {
+                throw IllegalStateException(httpResult.userFriendlyErrorMessage)
+            }
+
+            val rawText = GeminiResilientClient.extractResponseText(httpResult.responseBody)
+            val cleanJson = rawText.replace("```json", "").replace("```", "").trim()
+            val firstBrace = cleanJson.indexOf('{')
+            val lastBrace = cleanJson.lastIndexOf('}')
+            if (firstBrace < 0 || lastBrace <= firstBrace) {
+                throw IllegalStateException("Resposta JSON incompleta da IA.")
+            }
+            val obj = JSONObject(cleanJson.substring(firstBrace, lastBrace + 1))
+            val modeStr = obj.optString("mode", if (localIsQuestion) "QUESTION" else "ACTION").uppercase(Locale.ROOT)
+
+            if (modeStr == "QUESTION") {
+                val aiAnswer = obj.optString("answerPtBr", "").trim()
+                    .ifBlank { answerQuestionFromSnapshotOffline(cleanTranscript, snapshot) }
+                return@runCatching OmniAssistantEvaluation(
+                    mode = OmniAssistantClassificationMode.QUESTION,
+                    questionAnswerPt = aiAnswer,
+                    modelUsed = httpResult.modelUsed
+                )
+            }
+
+            val intentStr = obj.optString("intent", baseline.detectedIntent.name).uppercase(Locale.ROOT)
+            val resolvedIntent = runCatching { VoiceIntentType.valueOf(intentStr) }
+                .getOrDefault(baseline.detectedIntent)
+
+            val accountHint = obj.optString("accountHint", baseline.detectedBankHint).trim()
+            val matchedAccId = if (accountHint.isNotBlank()) {
+                availableAccounts.firstOrNull { acc ->
+                    acc.name.contains(accountHint, ignoreCase = true) ||
+                        acc.institution.contains(accountHint, ignoreCase = true)
+                }?.id.orEmpty()
+            } else ""
+
+            val aiExpenseItems = buildList {
+                val arr = obj.optJSONArray("expenseItems") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val itemObj = arr.optJSONObject(i) ?: continue
+                    val title = itemObj.optString("title", "").trim()
+                    val amt = itemObj.optDouble("amountBrl", 0.0)
+                    val cat = itemObj.optString("category", "Outros").trim().ifBlank { "Outros" }
+                    if (title.isNotBlank() && amt > 0.0) {
+                        add(ParsedVoiceExpenseItem(title = title, amountBrl = amt, category = cat))
+                    }
+                }
+            }.ifEmpty { baseline.expenseItems }
+
+            val shoppingListFromAi = buildList {
+                val arr = obj.optJSONArray("shoppingItems") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val item = arr.optString(i, "").trim()
+                    if (item.isNotBlank()) add(item)
+                }
+            }
+            val additionalShoppingFromAi = buildList {
+                val arr = obj.optJSONArray("additionalShoppingItems") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val item = arr.optString(i, "").trim()
+                    if (item.isNotBlank()) add(item)
+                }
+            }
+
+            val sendToShopping = obj.optBoolean("sendToShoppingListOrMural", false) ||
+                (resolvedIntent == VoiceIntentType.TASK && shoppingListFromAi.isNotEmpty())
+            val resolvedTaskTitle = if (sendToShopping && shoppingListFromAi.isNotEmpty()) {
+                shoppingListFromAi.joinToString(", ")
+            } else {
+                obj.optString("taskTitle", baseline.taskTitle).trim().ifBlank { baseline.taskTitle }
+            }
+
+            val aiPending = obj.optBoolean("expenseIsPending", baseline.expenseIsPending)
+            val finalExpenseIsPending = baseline.expenseIsPending && aiPending
+            val taskDateBr = obj.optString("taskDateBr", "").trim()
+            val taskEpoch = DateCalendarUtils.parseIsoOrBrDateToEpochDay(taskDateBr) ?: baseline.taskEpochDay
+
+            val symptomsList = buildList {
+                val arr = obj.optJSONArray("diarySymptoms") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val s = arr.optString(i, "").trim()
+                    if (s.isNotBlank()) add(s)
+                }
+            }.ifEmpty { baseline.diarySymptoms }
+
+            val refinedAction = RefinedVoiceCommandResult(
+                detectedIntent = if (sendToShopping) VoiceIntentType.TASK else resolvedIntent,
+                sendToShoppingListOrMural = sendToShopping,
+                privacyScope = if (sendToShopping || obj.optString("privacyScope", "").equals("FAMILY", ignoreCase = true)) {
+                    PrivacyScope.FAMILY
+                } else {
+                    baseline.privacyScope
+                },
+                matchedAccountId = matchedAccId,
+                expenseItems = aiExpenseItems,
+                expenseIsPending = finalExpenseIsPending,
+                expensePendingEpochDay = baseline.expensePendingEpochDay,
+                expensePendingHour = baseline.expensePendingHour,
+                expensePendingMinute = baseline.expensePendingMinute,
+                incomeTitle = obj.optString("incomeTitle", baseline.incomeTitle).trim().ifBlank { baseline.incomeTitle },
+                incomeAmountBrl = obj.optDouble("incomeAmountBrl", baseline.incomeAmountBrl).takeIf { it > 0.0 } ?: baseline.incomeAmountBrl,
+                incomeCategory = obj.optString("incomeCategory", baseline.incomeCategory).trim().ifBlank { baseline.incomeCategory },
+                incomeIsRecurring = obj.optBoolean("incomeIsRecurring", baseline.incomeIsRecurring),
+                taskTitle = resolvedTaskTitle,
+                taskEpochDay = taskEpoch,
+                taskHour = obj.optInt("taskHour", baseline.taskHour).coerceIn(0, 23),
+                taskMinute = obj.optInt("taskMinute", baseline.taskMinute).coerceIn(0, 59),
+                taskCategory = if (sendToShopping) "Mercado" else obj.optString("taskCategory", baseline.taskCategory).trim().ifBlank { baseline.taskCategory },
+                taskIsEssential = obj.optBoolean("taskIsEssential", baseline.taskIsEssential),
+                diaryMoodId = obj.optString("diaryMoodId", baseline.diaryMoodId).trim().ifBlank { baseline.diaryMoodId },
+                diarySymptoms = symptomsList,
+                diaryFreeText = obj.optString("diaryFreeText", baseline.diaryFreeText).trim().ifBlank { baseline.diaryFreeText },
+                modelUsed = httpResult.modelUsed
+            )
+
+            val extraTaskTitle = obj.optString("additionalTaskTitle", "").trim()
+            val fallbackSecondary = extractMultiActionSecondary(cleanTranscript, sendToShopping, referenceEpochDay)
+            val combinedExtraShopping = (additionalShoppingFromAi +
+                (if (!sendToShopping) shoppingListFromAi else emptyList()) +
+                fallbackSecondary.shoppingItemsToAdd).distinct()
+            val combinedExtraTasks = if (extraTaskTitle.isNotBlank()) {
+                listOf(
+                    OmniAssistantTaskDraft(
+                        title = extraTaskTitle,
+                        epochDay = taskEpoch,
+                        hour = refinedAction.taskHour,
+                        minute = refinedAction.taskMinute
+                    )
+                )
+            } else {
+                fallbackSecondary.extraTasksToSave
+            }
+
+            OmniAssistantEvaluation(
+                mode = OmniAssistantClassificationMode.ACTION,
+                modelUsed = httpResult.modelUsed,
+                primaryAction = refinedAction,
+                secondaryAction = OmniAssistantSecondaryAction(
+                    shoppingItemsToAdd = combinedExtraShopping,
+                    shoppingCategory = ShoppingCategoryCatalog.MERCADO,
+                    extraTasksToSave = combinedExtraTasks
+                )
+            )
+        }.getOrElse {
+            if (localIsQuestion) {
+                OmniAssistantEvaluation(
+                    mode = OmniAssistantClassificationMode.QUESTION,
+                    questionAnswerPt = answerQuestionFromSnapshotOffline(cleanTranscript, snapshot),
+                    modelUsed = "Local Instantâneo"
+                )
+            } else {
+                val lower = cleanTranscript.lowercase(Locale.ROOT)
+                val isShopping = lower.contains("lista de compras") || lower.contains("na lista do mercado")
+                OmniAssistantEvaluation(
+                    mode = OmniAssistantClassificationMode.ACTION,
+                    modelUsed = "Local Instantâneo",
+                    primaryAction = null,
+                    secondaryAction = extractMultiActionSecondary(cleanTranscript, isShopping, referenceEpochDay)
+                )
+            }
+        }
+    }
+}

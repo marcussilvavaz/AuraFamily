@@ -16,8 +16,8 @@ android {
     applicationId = "com.auramanager.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 40
-    versionName = "1.14.9"
+    versionCode = 41
+    versionName = "1.14.10"
 
     buildConfigField(
       "String",

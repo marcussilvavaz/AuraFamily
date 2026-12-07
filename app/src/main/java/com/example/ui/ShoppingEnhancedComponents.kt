@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingBag
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -766,6 +767,150 @@ fun AddShoppingItemDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("Cancelar")
+            }
+        }
+    )
+}
+
+@Composable
+fun DuplicateShoppingItemConfirmDialog(
+    duplicateCandidates: List<com.example.data.ShoppingDuplicateCandidate>,
+    alreadySavedBatchTitles: List<String> = emptyList(),
+    onAddAnyway: () -> Unit,
+    onSkip: () -> Unit
+) {
+    if (duplicateCandidates.isEmpty()) return
+    val isSingle = duplicateCandidates.size == 1
+    val first = duplicateCandidates.first()
+
+    AlertDialog(
+        onDismissRequest = onSkip,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.WarningAmber,
+                    contentDescription = null,
+                    tint = Color(0xFFF59E0B)
+                )
+                Text(
+                    text = if (isSingle) "Item já está na lista" else "Itens repetidos na lista",
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("dialog_duplicate_shopping_item"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (alreadySavedBatchTitles.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = IncomeEmerald.copy(alpha = 0.14f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = IncomeEmerald,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Adicionado(s) normalmente: ${alreadySavedBatchTitles.joinToString(", ")}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = IncomeEmerald
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = if (isSingle) {
+                        "Encontramos \"${first.title}\" na sua Lista de Compras:"
+                    } else {
+                        "Os seguintes itens já estão cadastrados na sua Lista de Compras:"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                duplicateCandidates.forEach { dup ->
+                    val existing = dup.existingItem
+                    val isInCart = existing.done
+                    val statusBadgeColor = if (isInCart) IncomeEmerald else Color(0xFFF59E0B)
+                    val statusLabel = com.example.data.ShoppingDuplicateDetector.formatExistingStatusLabelPt(existing)
+                    val catNorm = ShoppingCategoryCatalog.normalizeCategory(existing.category)
+                    val qtySuffix = existing.quantity.trim().takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "${existing.title}$qtySuffix",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "${ShoppingCategoryCatalog.emojiFor(catNorm)} $catNorm",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = statusBadgeColor.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = statusLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = statusBadgeColor,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = "Deseja adicionar mesmo assim ou manter apenas o que já existe?",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onAddAnyway,
+                modifier = Modifier.testTag("btn_duplicate_shopping_add_anyway")
+            ) {
+                Text("Adicionar mesmo assim", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onSkip,
+                modifier = Modifier.testTag("btn_duplicate_shopping_skip")
+            ) {
+                Text("Não adicionar", fontWeight = FontWeight.SemiBold)
             }
         }
     )

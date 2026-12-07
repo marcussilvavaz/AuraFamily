@@ -1736,4 +1736,154 @@ object PriceHistoryCatalog {
     }
 }
 
+data class ShoppingDuplicateCandidate(
+    val title: String,
+    val quantity: String = "1 un",
+    val category: String = ShoppingCategoryCatalog.MERCADO,
+    val existingItem: FamilyMuralItem
+)
+
+data class ShoppingBatchPartition(
+    val nonDuplicateItems: List<Triple<String, String, String>>,
+    val duplicateCandidates: List<ShoppingDuplicateCandidate>
+)
+
+/**
+ * Detector inteligente de itens repetidos na Lista de Compras.
+ * Normaliza acentos, caixa e espaços, verificando TANTO itens pendentes (!done)
+ * QUANTO itens já marcados no carrinho (done), e separa lotes por voz para não
+ * engolir itens inéditos da mesma frase.
+ */
+object ShoppingDuplicateDetector {
+
+    fun normalizeProductName(rawName: String): String {
+        val trimmed = rawName.trim()
+        if (trimmed.isEmpty()) return ""
+        val nfd = java.text.Normalizer.normalize(trimmed, java.text.Normalizer.Form.NFD)
+        val withoutAccents = Regex("\\p{InCombiningDiacriticalMarks}+").replace(nfd, "")
+        val cleaned = withoutAccents
+            .lowercase(Locale.ROOT)
+            .replace(Regex("^[0-9]+(?:[.,][0-9]+)?\\s*(?:x|un|und|unidades?|kg|g|gr|ml|l|litros?|cx|caixas?|pct|pacotes?)\\b\\s*(?:de\\s+)?"), "")
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return cleaned.ifBlank {
+            withoutAccents
+                .lowercase(Locale.ROOT)
+                .replace(Regex("[^a-z0-9\\s]"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        }
+    }
+
+    /**
+     * Procura um item já existente na Lista de Compras (!isNote), considerando
+     * TANTO itens pendentes (!done) QUANTO itens já marcados como comprados (done).
+     */
+    fun findExistingMatch(
+        candidateTitle: String,
+        existingMuralItems: List<FamilyMuralItem>
+    ): FamilyMuralItem? {
+        val candidateNorm = normalizeProductName(candidateTitle)
+        if (candidateNorm.isBlank()) return null
+
+        val shoppingItems = existingMuralItems.filter { !it.isNote && it.title.isNotBlank() }
+        if (shoppingItems.isEmpty()) return null
+
+        // Prioriza match exato normalizado (pendente primeiro, depois marcado no carrinho)
+        val exactMatches = shoppingItems.filter { item ->
+            normalizeProductName(item.title) == candidateNorm
+        }
+        if (exactMatches.isNotEmpty()) {
+            return exactMatches.firstOrNull { !it.done } ?: exactMatches.first()
+        }
+
+        // Também verifica a chave pura sem remover quantidades no início
+        val rawNorm = PriceHistoryCatalog.normalizeProductKey(candidateTitle)
+        if (rawNorm.isNotBlank()) {
+            val rawMatches = shoppingItems.filter { item ->
+                PriceHistoryCatalog.normalizeProductKey(item.title) == rawNorm
+            }
+            if (rawMatches.isNotEmpty()) {
+                return rawMatches.firstOrNull { !it.done } ?: rawMatches.first()
+            }
+        }
+
+        return null
+    }
+
+    fun formatExistingStatusLabelPt(existingItem: FamilyMuralItem): String {
+        return if (existingItem.done) {
+            "Já marcado como comprado (no carrinho)"
+        } else {
+            "Pendente para comprar na lista"
+        }
+    }
+
+    fun formatExistingItemSummaryPt(existingItem: FamilyMuralItem): String {
+        val qtyPart = existingItem.quantity.trim().takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+        val catPart = ShoppingCategoryCatalog.normalizeCategory(existingItem.category)
+        val statusPart = formatExistingStatusLabelPt(existingItem)
+        return "\"${existingItem.title}\"$qtyPart • $catPart — $statusPart"
+    }
+
+    /**
+     * Separa uma lista de candidatos (título, quantidade, categoria) em:
+     * - nonDuplicateItems: itens inéditos que podem ser salvos imediatamente
+     * - duplicateCandidates: itens que já existem na lista (pendentes ou marcados no carrinho)
+     */
+    fun partitionCandidates(
+        candidates: List<Triple<String, String, String>>,
+        existingMuralItems: List<FamilyMuralItem>
+    ): ShoppingBatchPartition {
+        val nonDuplicates = mutableListOf<Triple<String, String, String>>()
+        val duplicates = mutableListOf<ShoppingDuplicateCandidate>()
+        val seenNewKeys = mutableSetOf<String>()
+
+        for ((rawTitle, rawQty, rawCat) in candidates) {
+            val cleanTitle = rawTitle.trim()
+            if (cleanTitle.isBlank()) continue
+            val normKey = normalizeProductName(cleanTitle)
+            if (normKey.isBlank()) continue
+
+            val existing = findExistingMatch(cleanTitle, existingMuralItems)
+            if (existing != null) {
+                duplicates.add(
+                    ShoppingDuplicateCandidate(
+                        title = cleanTitle,
+                        quantity = rawQty.ifBlank { "1 un" },
+                        category = ShoppingCategoryCatalog.normalizeCategory(rawCat),
+                        existingItem = existing
+                    )
+                )
+            } else if (seenNewKeys.add(normKey)) {
+                nonDuplicates.add(
+                    Triple(
+                        cleanTitle,
+                        rawQty.ifBlank { "1 un" },
+                        ShoppingCategoryCatalog.normalizeCategory(rawCat)
+                    )
+                )
+            }
+        }
+
+        return ShoppingBatchPartition(
+            nonDuplicateItems = nonDuplicates,
+            duplicateCandidates = duplicates
+        )
+    }
+
+    fun partitionTitles(
+        candidateTitles: List<String>,
+        existingMuralItems: List<FamilyMuralItem>,
+        defaultCategory: String = ShoppingCategoryCatalog.MERCADO
+    ): ShoppingBatchPartition {
+        return partitionCandidates(
+            candidates = candidateTitles.map { Triple(it, "1 un", defaultCategory) },
+            existingMuralItems = existingMuralItems
+        )
+    }
+}
+
+
 
