@@ -67,10 +67,11 @@ data class AppReleaseMetadata(
             "Atualização oficial OTA do aplicativo Omni (Organização Familiar & Finanças)."
 
         const val RELEASE_NOTES_SIMPLE =
-            "• Novo Assistente Universal Omni no botão de microfone: faz perguntas sobre seus gastos, saldo, agenda e compras ou executa uma ou várias ações na mesma fala, com resposta em voz alta (TTS em pt-BR, 1.0x/1.25x), desfazer rápido e privacidade total do Diário.\n" +
-            "• Aba \"Compras\" agora abre direto na Lista de Compras sem exigir PIN; o bloqueio por PIN/Biometria fica isolado exclusivamente na aba \"Diário\".\n" +
-            "• Detecção inteligente de itens repetidos na Lista de Compras (manual e por voz): avisa se o produto já está pendente ou marcado no carrinho, preservando os demais itens da mesma fala.\n" +
-            "• Novo menu \"+\" redesenhado em grade limpa de 2 colunas com atalhos diretos para Tarefa, Gasto/Receita, Item na Lista, Recado, Nota no Diário (respeitando PIN) e Assistente de Voz."
+            "• Módulo de Finanças no Hub agora é opcional: ative ou oculte o resumo financeiro do Hub em Perfil → Módulos & Meu Hub, mantendo a aba principal de Finanças intacta.\n" +
+            "• Novo ícone pequeno e discreto de caderno na barra superior para acessar o Diário Privado (exigindo PIN/Biometria apenas ao entrar no Diário, sem bloquear o restante do app).\n" +
+            "• Nova pílula \"Recado (0)\" no Hub com contagem dinâmica de recados ativos: toque para abrir uma telinha rápida (bottom sheet) para ver, concluir, remover e adicionar recados na hora.\n" +
+            "• Aba de Perfil/Conta ainda mais limpa, sem itens redundantes de Diário e Recados.\n" +
+            "• Guia \"Como Usar o Omni\" atualizado com as novidades do Hub, Diário e Recados."
 
         const val DEFAULT_RELEASE_NOTES = RELEASE_NOTES_SIMPLE
 

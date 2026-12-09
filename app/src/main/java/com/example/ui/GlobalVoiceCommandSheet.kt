@@ -105,10 +105,14 @@ import com.example.data.OmniUniversalAssistantEngine
 import com.example.data.ParsedVoiceExpenseItem
 import com.example.data.PrivacyScope
 import com.example.data.PrivateDiaryCatalog
+import com.example.data.ShoppingCategoryCatalog
 import com.example.data.ShoppingDuplicateDetector
 import com.example.data.VoiceCommandInterpreter
 import com.example.data.VoiceIntentType
+import com.example.data.VoiceSpeechToleranceHelper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -291,6 +295,12 @@ fun GlobalVoiceCommandBottomSheet(
 
     var isListening by remember { mutableStateOf(false) }
     var isManualTypingActive by remember { mutableStateOf(false) }
+    var keepListeningLoopActive by remember { mutableStateOf(false) }
+    var isSheetDisposed by remember { mutableStateOf(false) }
+    var voiceAccumulatedPrefix by remember { mutableStateOf("") }
+    var currentUtterancePartial by remember { mutableStateOf("") }
+    var consecutiveClientBusyErrors by remember { mutableIntStateOf(0) }
+    var speechRestartJob by remember { mutableStateOf<Job?>(null) }
     var isRefiningWithAi by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
     val hasConfiguredGeminiKey = remember(context) {
@@ -440,6 +450,7 @@ fun GlobalVoiceCommandBottomSheet(
     var taskCategory by remember { mutableStateOf("Contas") }
     var taskIsEssential by remember { mutableStateOf(true) }
     var sendTaskToFamilyMural by remember { mutableStateOf(false) }
+    var shoppingShortcutLocked by remember { mutableStateOf(false) }
 
     // Diary pre-filled states
     var diaryMoodId by remember { mutableStateOf("FOCUSED") }
@@ -524,14 +535,25 @@ fun GlobalVoiceCommandBottomSheet(
         }
 
         val lower = raw.lowercase(Locale.ROOT)
-        val isMuralShoppingCommand = lower.contains("lista de compras") ||
+        val parsed = VoiceCommandInterpreter.parseTranscript(raw, referenceEpochDay)
+        val hasNumericAmount = parsed.expenseAmountBrl > 0.0 ||
+            Regex("""(?:r\$\s*)?\d{1,7}(?:[.,]\d{1,2})?\s*(?:reais|real|conto|pila)""").containsMatchIn(lower)
+        val hasExplicitFinancialVerbWithAmount = hasNumericAmount &&
+            (lower.contains("gastei") || lower.contains("paguei") || lower.contains("recebi") ||
+                lower.contains("ganhei") || lower.contains("comprei por") || lower.contains("custou"))
+        val isMuralShoppingCommand = (shoppingShortcutLocked && !isQuestion && !hasExplicitFinancialVerbWithAmount) ||
+            lower.contains("lista de compras") ||
             lower.contains("mural da família") ||
             lower.contains("no mural") ||
             lower.contains("na lista do mercado") ||
-            ((lower.startsWith("adicionar ") || lower.startsWith("coloca ") || lower.startsWith("colocar ") || lower.startsWith("incluir ")) &&
-                (lower.contains("compras") || lower.contains("mercado") || lower.contains("lista")))
+            lower.contains("na lista") ||
+            ((lower.startsWith("adicionar ") || lower.startsWith("adicione ") ||
+                lower.startsWith("coloca ") || lower.startsWith("coloque ") || lower.startsWith("colocar ") ||
+                lower.startsWith("incluir ") || lower.startsWith("inclui ") ||
+                lower.startsWith("bota ") || lower.startsWith("botar ") ||
+                lower.startsWith("comprar ") || lower.startsWith("preciso comprar ")) &&
+                (!hasNumericAmount || lower.contains("compras") || lower.contains("mercado") || lower.contains("lista")))
 
-        val parsed = VoiceCommandInterpreter.parseTranscript(raw, referenceEpochDay)
         selectedIntent = if (isMuralShoppingCommand) VoiceIntentType.TASK else parsed.detectedIntent
         sendTaskToFamilyMural = isMuralShoppingCommand
         privacyScope = if (isMuralShoppingCommand) PrivacyScope.FAMILY else parsed.privacyScope
@@ -591,9 +613,7 @@ fun GlobalVoiceCommandBottomSheet(
         }
 
         taskTitle = if (isMuralShoppingCommand) {
-            raw.replace(Regex("(?i)\\b(?:e\\s+)?(?:cria(?:r)?\\s+tarefa\\s+(?:para\\s+)?|me\\s+lembra(?:r)?\\s+de\\s+|lembrar\\s+de\\s+).+$"), "")
-                .replace(Regex("(?i)(adicionar|adicione|coloca|colocar|inclui|incluir|na lista de compras|na lista do mercado|no mural da família|no mural|na lista)"), "")
-                .trim()
+            VoiceSpeechToleranceHelper.extractShoppingListItemsFromTranscript(raw)
                 .ifBlank { parsed.taskTitle }
         } else {
             parsed.taskTitle
@@ -601,7 +621,7 @@ fun GlobalVoiceCommandBottomSheet(
         taskEpochDay = parsed.taskEpochDay
         taskHour = parsed.taskHour
         taskMinute = parsed.taskMinute
-        taskCategory = if (isMuralShoppingCommand) "Mercado" else parsed.taskCategory
+        taskCategory = if (isMuralShoppingCommand) ShoppingCategoryCatalog.MERCADO else parsed.taskCategory
         taskIsEssential = parsed.taskIsEssential
 
         diaryMoodId = parsed.diaryMoodId
@@ -654,11 +674,25 @@ fun GlobalVoiceCommandBottomSheet(
     }
 
     fun stopSpeechListening(forManualTyping: Boolean = false) {
-        val wasListening = isListening
+        val wasListening = isListening || keepListeningLoopActive
+        speechRestartJob?.cancel()
+        speechRestartJob = null
+        keepListeningLoopActive = false
         if (forManualTyping) {
             isManualTypingActive = true
         }
         isListening = false
+        if (currentUtterancePartial.isNotBlank()) {
+            val merged = VoiceSpeechToleranceHelper.mergeSpeechSegment(
+                voiceAccumulatedPrefix,
+                currentUtterancePartial
+            )
+            voiceAccumulatedPrefix = merged
+            currentUtterancePartial = ""
+            if (merged.isNotBlank() && merged != transcriptText) {
+                applyParsedTranscript(merged, triggerFastAiEvaluation = false)
+            }
+        }
         runCatching {
             speechRecognizer?.stopListening()
             speechRecognizer?.cancel()
@@ -668,9 +702,38 @@ fun GlobalVoiceCommandBottomSheet(
         }
     }
 
-    fun startSpeechListening() {
+    fun launchRecognizerAttempt() {
+        if (isSheetDisposed || isManualTypingActive || !keepListeningLoopActive) {
+            isListening = false
+            return
+        }
+        val recognizer = speechRecognizer
+        if (recognizer == null) {
+            keepListeningLoopActive = false
+            isListening = false
+            recognizerStatusText = "Serviço de voz nativo indisponível neste dispositivo. Digite ou use as sugestões abaixo."
+            return
+        }
+
+        runCatching {
+            val intent = VoiceSpeechToleranceHelper.applyTolerantSpeechExtras(
+                intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH),
+                maxResults = 3
+            )
+            isListening = true
+            recognizer.startListening(intent)
+        }.onFailure {
+            keepListeningLoopActive = false
+            isListening = false
+            recognizerStatusText = "Não foi possível iniciar a captura de áudio. Use o campo abaixo."
+        }
+    }
+
+    fun startSpeechListening(resetAccumulatedText: Boolean = false) {
         // Sempre interrompe qualquer fala TTS ativa ao tocar no microfone novamente
         stopTtsSpeaking()
+        speechRestartJob?.cancel()
+        speechRestartJob = null
 
         val hasPerm = ContextCompat.checkSelfPermission(
             context,
@@ -678,48 +741,88 @@ fun GlobalVoiceCommandBottomSheet(
         ) == PackageManager.PERMISSION_GRANTED
 
         if (!hasPerm) {
+            keepListeningLoopActive = false
             recognizerStatusText = "Permissão de áudio pendente. Digite ou toque em uma sugestão abaixo."
             return
         }
 
-        val recognizer = speechRecognizer
-        if (recognizer == null) {
+        if (speechRecognizer == null) {
+            keepListeningLoopActive = false
             recognizerStatusText = "Serviço de voz nativo indisponível neste dispositivo. Digite ou use as sugestões abaixo."
             return
         }
 
-        isManualTypingActive = false
-        runCatching {
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                )
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "pt-BR")
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+        if (resetAccumulatedText ||
+            (classificationMode == OmniAssistantClassificationMode.QUESTION && transcriptText.isNotBlank())
+        ) {
+            voiceAccumulatedPrefix = ""
+            currentUtterancePartial = ""
+            if (resetAccumulatedText) {
+                applyParsedTranscript("")
             }
-            isListening = true
-            recognizerStatusText = "🎙️ Ouvindo... Pergunte algo ou diga o que deseja registrar."
-            recognizer.startListening(intent)
-        }.onFailure {
-            isListening = false
-            recognizerStatusText = "Não foi possível iniciar a captura de áudio. Use o campo abaixo."
+        } else if (voiceAccumulatedPrefix.isBlank() && transcriptText.isNotBlank()) {
+            voiceAccumulatedPrefix = transcriptText.trim()
+        }
+
+        consecutiveClientBusyErrors = 0
+        isManualTypingActive = false
+        keepListeningLoopActive = true
+        recognizerStatusText = if (voiceAccumulatedPrefix.isNotBlank()) {
+            "🎙️ Continuando escuta... pode falar o restante."
+        } else {
+            "🎙️ Ouvindo... Pergunte algo ou diga o que deseja registrar."
+        }
+        launchRecognizerAttempt()
+    }
+
+    fun activateShoppingListShortcut() {
+        stopSpeechListening(forManualTyping = true)
+        stopTtsSpeaking()
+        shoppingShortcutLocked = true
+        classificationMode = OmniAssistantClassificationMode.ACTION
+        selectedIntent = VoiceIntentType.TASK
+        sendTaskToFamilyMural = true
+        privacyScope = PrivacyScope.FAMILY
+        taskCategory = ShoppingCategoryCatalog.MERCADO
+        val existingLower = transcriptText.trim().lowercase(Locale.ROOT)
+        val wasQuestionOrGreeting = OmniUniversalAssistantEngine.isQuestionPhrase(transcriptText) ||
+            existingLower.startsWith("quanto ") || existingLower.startsWith("qual ")
+        val extracted = if (transcriptText.isNotBlank() && !wasQuestionOrGreeting) {
+            VoiceSpeechToleranceHelper.extractShoppingListItemsFromTranscript(transcriptText)
+        } else {
+            ""
+        }
+        if (wasQuestionOrGreeting) {
+            transcriptText = ""
+            voiceAccumulatedPrefix = ""
+            currentUtterancePartial = ""
+            questionAnswerText = ""
+        }
+        taskTitle = extracted
+        recognizerStatusText = if (extracted.isNotBlank()) {
+            "🛒 Lista de Compras pronta! Revise os itens ou toque em Confirmar e Salvar."
+        } else {
+            "🛒 Atalho Lista de Compras ativo! Digite os itens abaixo ou toque no microfone para ditar."
         }
     }
 
     DisposableEffect(speechRecognizer) {
         val listener = object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
-                if (isManualTypingActive) return
+                if (isManualTypingActive || isSheetDisposed || !keepListeningLoopActive) return
                 isListening = true
-                recognizerStatusText = "🎙️ Microfone pronto! Faça uma pergunta ou fale um comando..."
+                consecutiveClientBusyErrors = 0
+                recognizerStatusText = if (voiceAccumulatedPrefix.isNotBlank()) {
+                    "🎙️ Pode continuar falando... (mantendo o que já foi dito)"
+                } else {
+                    "🎙️ Microfone pronto! Fale no seu tempo ou faça uma pergunta..."
+                }
             }
 
             override fun onBeginningOfSpeech() {
-                if (isManualTypingActive) return
+                if (isManualTypingActive || isSheetDisposed || !keepListeningLoopActive) return
                 isListening = true
+                consecutiveClientBusyErrors = 0
                 recognizerStatusText = "🎙️ Capturando sua voz..."
             }
 
@@ -727,51 +830,107 @@ fun GlobalVoiceCommandBottomSheet(
             override fun onBufferReceived(buffer: ByteArray?) {}
 
             override fun onEndOfSpeech() {
-                if (isManualTypingActive) {
+                if (isManualTypingActive || isSheetDisposed) {
                     isListening = false
                     return
                 }
-                isListening = false
                 recognizerStatusText = "Interpretando sua fala..."
             }
 
             override fun onError(error: Int) {
-                isListening = false
-                if (!isManualTypingActive) {
-                    recognizerStatusText = "Microfone aguardando. Toque para falar novamente ou digite abaixo."
+                // Preserva qualquer texto parcial capturado antes de tratar erro ou reiniciar
+                if (currentUtterancePartial.isNotBlank()) {
+                    val mergedPartial = VoiceSpeechToleranceHelper.mergeSpeechSegment(
+                        voiceAccumulatedPrefix,
+                        currentUtterancePartial
+                    )
+                    voiceAccumulatedPrefix = mergedPartial
+                    currentUtterancePartial = ""
+                    if (mergedPartial.isNotBlank()) {
+                        applyParsedTranscript(mergedPartial, triggerFastAiEvaluation = false)
+                    }
+                }
+
+                val decision = VoiceSpeechToleranceHelper.decideOnSpeechError(
+                    errorCode = error,
+                    keepListeningLoopActive = keepListeningLoopActive,
+                    isManualTypingActive = isManualTypingActive,
+                    isDisposed = isSheetDisposed,
+                    consecutiveClientBusyErrors = consecutiveClientBusyErrors,
+                    capturedTextSoFar = voiceAccumulatedPrefix.ifBlank { transcriptText }
+                )
+                consecutiveClientBusyErrors = decision.newConsecutiveClientBusyCount
+                recognizerStatusText = decision.friendlyStatusPt
+
+                if (decision.shouldRetry) {
+                    isListening = true
+                    runCatching { speechRecognizer?.cancel() }
+                    speechRestartJob?.cancel()
+                    speechRestartJob = coroutineScope.launch {
+                        delay(decision.retryDelayMs)
+                        if (keepListeningLoopActive && !isManualTypingActive && !isSheetDisposed) {
+                            launchRecognizerAttempt()
+                        } else {
+                            isListening = false
+                        }
+                    }
+                } else {
+                    keepListeningLoopActive = false
+                    isListening = false
                 }
             }
 
             override fun onResults(results: Bundle?) {
-                if (isManualTypingActive) {
+                if (isManualTypingActive || isSheetDisposed) {
+                    keepListeningLoopActive = false
                     isListening = false
                     return
                 }
+                keepListeningLoopActive = false
                 isListening = false
+                consecutiveClientBusyErrors = 0
+
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val best = matches?.firstOrNull().orEmpty()
-                if (best.isNotBlank()) {
-                    applyParsedTranscript(best, triggerFastAiEvaluation = true)
+                val best = matches?.firstOrNull().orEmpty().trim()
+                val effectiveUtterance = best.ifBlank { currentUtterancePartial.trim() }
+                currentUtterancePartial = ""
+
+                if (effectiveUtterance.isNotBlank()) {
+                    val accumulated = VoiceSpeechToleranceHelper.mergeSpeechSegment(
+                        voiceAccumulatedPrefix,
+                        effectiveUtterance
+                    )
+                    voiceAccumulatedPrefix = accumulated
+                    applyParsedTranscript(accumulated, triggerFastAiEvaluation = true)
                     if (!hasConfiguredGeminiKey) {
                         recognizerStatusText = if (classificationMode == OmniAssistantClassificationMode.QUESTION) {
                             "💬 Pergunta respondida com os dados do app!"
                         } else {
-                            "✅ Comando interpretado! Revise e toque em Salvar."
+                            "✅ Comando interpretado! Revise e toque em Salvar (ou toque no microfone para acrescentar mais)."
                         }
                     }
+                } else if (voiceAccumulatedPrefix.isNotBlank()) {
+                    applyParsedTranscript(voiceAccumulatedPrefix, triggerFastAiEvaluation = true)
+                    recognizerStatusText = "✅ Mantive sua fala anterior. Revise e confirme ou toque para continuar."
                 } else {
                     recognizerStatusText = "Nenhuma fala detectada. Tente novamente ou digite no campo abaixo."
                 }
             }
 
             override fun onPartialResults(partialResults: Bundle?) {
-                if (isManualTypingActive || !isListening) return
+                if (isManualTypingActive || isSheetDisposed || !isListening) return
                 val partial = partialResults
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull()
                     .orEmpty()
+                    .trim()
                 if (partial.isNotBlank()) {
-                    applyParsedTranscript(partial, triggerFastAiEvaluation = false)
+                    currentUtterancePartial = partial
+                    val accumulatedPartial = VoiceSpeechToleranceHelper.mergeSpeechSegment(
+                        voiceAccumulatedPrefix,
+                        partial
+                    )
+                    applyParsedTranscript(accumulatedPartial, triggerFastAiEvaluation = false)
                 }
             }
 
@@ -780,10 +939,14 @@ fun GlobalVoiceCommandBottomSheet(
 
         speechRecognizer?.setRecognitionListener(listener)
         if (startListeningImmediately) {
-            startSpeechListening()
+            startSpeechListening(resetAccumulatedText = true)
         }
 
         onDispose {
+            isSheetDisposed = true
+            keepListeningLoopActive = false
+            speechRestartJob?.cancel()
+            speechRestartJob = null
             runCatching {
                 speechRecognizer?.cancel()
                 speechRecognizer?.destroy()
@@ -970,49 +1133,79 @@ fun GlobalVoiceCommandBottomSheet(
                 }
             }
 
-            // 4 Discrete Suggestion Chips when the input box is empty
-            AnimatedVisibility(visible = transcriptText.isBlank()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Sugestões rápidas (toque para perguntar ou criar):",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
+            // 4 Quick Shortcuts & Suggestions (always accessible at the top, including Lista de Compras)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Atalhos rápidos (toque para perguntar ou abrir):",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .testTag("voice_empty_suggestions_row"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val shoppingShortcutSelected = classificationMode == OmniAssistantClassificationMode.ACTION &&
+                        selectedIntent == VoiceIntentType.TASK &&
+                        sendTaskToFamilyMural
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (shoppingShortcutSelected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                        },
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .testTag("voice_empty_suggestions_row"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .clip(RoundedCornerShape(50))
+                            .clickable { activateShoppingListShortcut() }
+                            .testTag("voice_empty_chip_add_item")
                     ) {
-                        val emptySuggestions = listOf(
-                            Triple("Gastos de hoje", "Quanto eu gastei hoje?", "voice_empty_chip_today_expenses"),
-                            Triple("Saldo livre", "Qual meu saldo livre?", "voice_empty_chip_free_balance"),
-                            Triple("O que tem hoje?", "O que tem na agenda hoje?", "voice_empty_chip_today_agenda"),
-                            Triple("Adicionar item", "Adicionar leite e pão na lista de compras", "voice_empty_chip_add_item")
+                        Text(
+                            text = "🛒 Lista de compras",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (shoppingShortcutSelected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            },
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                .testTag("voice_shortcut_shopping_list_chip")
                         )
-                        emptySuggestions.forEachIndexed { idx, (chipLabel, phrase, tag) ->
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                    }
+
+                    val quickQuestionChips = listOf(
+                        Triple("Gastos de hoje", "Quanto eu gastei hoje?", "voice_empty_chip_today_expenses"),
+                        Triple("Saldo livre", "Qual meu saldo livre?", "voice_empty_chip_free_balance"),
+                        Triple("O que tem hoje?", "O que tem na agenda hoje?", "voice_empty_chip_today_agenda")
+                    )
+                    quickQuestionChips.forEachIndexed { idx, (chipLabel, phrase, tag) ->
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable {
+                                    stopSpeechListening(forManualTyping = true)
+                                    shoppingShortcutLocked = false
+                                    voiceAccumulatedPrefix = phrase
+                                    currentUtterancePartial = ""
+                                    applyParsedTranscript(phrase, triggerFastAiEvaluation = true)
+                                }
+                                .testTag(tag)
+                        ) {
+                            Text(
+                                text = chipLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable {
-                                        stopSpeechListening(forManualTyping = true)
-                                        applyParsedTranscript(phrase, triggerFastAiEvaluation = true)
-                                    }
-                                    .testTag(tag)
-                            ) {
-                                Text(
-                                    text = chipLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier
-                                        .padding(horizontal = 12.dp, vertical = 7.dp)
-                                        .testTag("voice_sample_chip_$idx")
-                                )
-                            }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                                    .testTag("voice_sample_chip_$idx")
+                            )
                         }
                     }
                 }
@@ -1022,6 +1215,8 @@ fun GlobalVoiceCommandBottomSheet(
             OutlinedTextField(
                 value = transcriptText,
                 onValueChange = {
+                    voiceAccumulatedPrefix = it
+                    currentUtterancePartial = ""
                     stopSpeechListening(forManualTyping = true)
                     applyParsedTranscript(it, triggerFastAiEvaluation = false)
                 },
@@ -1032,6 +1227,9 @@ fun GlobalVoiceCommandBottomSheet(
                         TextButton(
                             onClick = {
                                 stopTtsSpeaking()
+                                shoppingShortcutLocked = false
+                                voiceAccumulatedPrefix = ""
+                                currentUtterancePartial = ""
                                 applyParsedTranscript("")
                             },
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
@@ -1241,7 +1439,7 @@ fun GlobalVoiceCommandBottomSheet(
                             OutlinedButton(
                                 onClick = {
                                     stopTtsSpeaking()
-                                    startSpeechListening()
+                                    startSpeechListening(resetAccumulatedText = true)
                                 },
                                 shape = RoundedCornerShape(50),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -1342,7 +1540,12 @@ fun GlobalVoiceCommandBottomSheet(
                                     shape = RoundedCornerShape(14.dp)
                                 )
                                 .clip(RoundedCornerShape(14.dp))
-                                .clickable { selectedIntent = type }
+                                .clickable {
+                                    if (type != VoiceIntentType.TASK) {
+                                        shoppingShortcutLocked = false
+                                    }
+                                    selectedIntent = type
+                                }
                                 .testTag("voice_intent_chip_${type.name}")
                         ) {
                             Column(
@@ -1807,7 +2010,10 @@ fun GlobalVoiceCommandBottomSheet(
                                     )
                                     Switch(
                                         checked = sendTaskToFamilyMural,
-                                        onCheckedChange = { sendTaskToFamilyMural = it }
+                                        onCheckedChange = {
+                                            sendTaskToFamilyMural = it
+                                            shoppingShortcutLocked = it
+                                        }
                                     )
                                 }
                                 OutlinedTextField(
@@ -1817,12 +2023,16 @@ fun GlobalVoiceCommandBottomSheet(
                                         taskTitle = it
                                     },
                                     label = { Text(if (sendTaskToFamilyMural) "Itens (separe por 'e' ou vírgula)" else "Título da Tarefa") },
+                                    placeholder = if (sendTaskToFamilyMural) {
+                                        { Text("Ex.: Leite, pão e café") }
+                                    } else null,
                                     singleLine = true,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .onFocusChanged {
                                             if (it.isFocused) stopSpeechListening(forManualTyping = true)
                                         }
+                                        .testTag("voice_task_or_shopping_title_input")
                                 )
 
                                 // Inline duplicate preview when adding to Shopping List
@@ -2148,8 +2358,11 @@ fun GlobalVoiceCommandBottomSheet(
                                             .split(Regex("(?i)(,|\\s+e\\s+)"))
                                             .map { it.trim() }
                                             .filter { it.isNotEmpty() }
-                                            .ifEmpty { listOf(taskTitle.ifBlank { "Item de Compra" }) }
-                                        onSaveMuralItems(splitItems, taskCategory.ifBlank { "Mercado" })
+                                        if (splitItems.isEmpty()) {
+                                            recognizerStatusText = "Digite ou fale pelo menos um item para adicionar à Lista de Compras."
+                                            return@Button
+                                        }
+                                        onSaveMuralItems(splitItems, taskCategory.ifBlank { ShoppingCategoryCatalog.MERCADO })
                                         savedDescription = "Lista de Compras: ${splitItems.joinToString(", ")}"
                                     } else {
                                         val cleanTaskTitle = taskTitle.ifBlank { "Lembrete por Voz" }

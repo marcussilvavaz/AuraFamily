@@ -336,6 +336,12 @@ fun ShiftMotivationalQuoteCard(
     }
 }
 
+fun shouldRequireDiaryLockOnEntry(
+    diaryBiometricLockEnabled: Boolean,
+    isUnlockedInThisVisit: Boolean,
+    targetSubTab: Int = 0
+): Boolean = targetSubTab == 0 && diaryBiometricLockEnabled && !isUnlockedInThisVisit
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PrivateDiaryScreen(
@@ -414,7 +420,7 @@ fun PrivateDiaryScreen(
     var activeSubTab by rememberSaveable(initialSubTab) { mutableIntStateOf(initialSubTab) }
 
     // When diaryBiometricLockEnabled is true, opening the "Diário" sub-tab starts locked
-    var isUnlockedInThisVisit by remember {
+    var isUnlockedInThisVisit by remember(customizationConfig.diaryBiometricLockEnabled) {
         mutableStateOf(!customizationConfig.diaryBiometricLockEnabled)
     }
 
@@ -429,10 +435,16 @@ fun PrivateDiaryScreen(
 
     LaunchedEffect(externalSubTabTrigger) {
         if (externalSubTabTrigger > 0) {
+            val wasInDiary = activeSubTab == 0
             activeSubTab = initialSubTab
             if (initialSubTab != 0) {
                 pendingOpenEditorAfterUnlock = false
                 isEditorOpen = false
+                if (customizationConfig.diaryBiometricLockEnabled) {
+                    isUnlockedInThisVisit = false
+                }
+            } else if (!wasInDiary && customizationConfig.diaryBiometricLockEnabled) {
+                isUnlockedInThisVisit = false
             }
         }
     }
@@ -443,7 +455,12 @@ fun PrivateDiaryScreen(
             editorInitialEntry = null
             editorInitialEpochDay = todayEpoch
             editorStartVoice = false
-            if (customizationConfig.diaryBiometricLockEnabled && !isUnlockedInThisVisit) {
+            if (shouldRequireDiaryLockOnEntry(
+                    diaryBiometricLockEnabled = customizationConfig.diaryBiometricLockEnabled,
+                    isUnlockedInThisVisit = isUnlockedInThisVisit,
+                    targetSubTab = 0
+                )
+            ) {
                 pendingOpenEditorAfterUnlock = true
                 isEditorOpen = false
             } else {
@@ -458,6 +475,9 @@ fun PrivateDiaryScreen(
         if (activeSubTab != 0) {
             pendingOpenEditorAfterUnlock = false
             isEditorOpen = false
+            if (customizationConfig.diaryBiometricLockEnabled) {
+                isUnlockedInThisVisit = false
+            }
         }
         onActiveSubTabChanged(activeSubTab)
     }
@@ -537,7 +557,12 @@ fun PrivateDiaryScreen(
             return@Column
         }
 
-        if (customizationConfig.diaryBiometricLockEnabled && !isUnlockedInThisVisit) {
+        if (shouldRequireDiaryLockOnEntry(
+                diaryBiometricLockEnabled = customizationConfig.diaryBiometricLockEnabled,
+                isUnlockedInThisVisit = isUnlockedInThisVisit,
+                targetSubTab = activeSubTab
+            )
+        ) {
             PrivateDiaryBiometricLockGate(
                 backupPin = customizationConfig.diaryBackupPin.ifBlank { "1234" },
                 accentColor = Color(customizationConfig.diaryColorHex),

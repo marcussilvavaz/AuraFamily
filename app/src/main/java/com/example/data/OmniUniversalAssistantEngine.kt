@@ -1,6 +1,9 @@
 package com.example.data
 
 import android.content.Context
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import com.example.ui.RefinedVoiceCommandResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -783,3 +786,201 @@ object OmniUniversalAssistantEngine {
         }
     }
 }
+
+data class VoiceSpeechErrorDecision(
+    val shouldRetry: Boolean,
+    val retryDelayMs: Long,
+    val friendlyStatusPt: String,
+    val newConsecutiveClientBusyCount: Int,
+    val preserveCapturedText: Boolean = true
+)
+
+/**
+ * Política compartilhada e testável para tornar o SpeechRecognizer tolerante a pausas naturais
+ * de raciocínio/valores, acumular texto parcial/final sem cortes e aplicar backoff seguro em erros.
+ */
+object VoiceSpeechToleranceHelper {
+    const val COMPLETE_SILENCE_LENGTH_MS: Long = 2800L
+    const val POSSIBLY_COMPLETE_SILENCE_LENGTH_MS: Long = 2200L
+    const val MINIMUM_SPEECH_LENGTH_MS: Long = 1200L
+
+    const val SILENCE_TIMEOUT_RETRY_DELAY_MS: Long = 160L
+    const val CLIENT_OR_BUSY_RETRY_BACKOFF_MS: Long = 250L
+    const val MAX_CONSECUTIVE_CLIENT_BUSY_RETRIES: Int = 6
+
+    fun applyTolerantSpeechExtras(
+        intent: Intent,
+        maxResults: Int = 3
+    ): Intent {
+        return intent.apply {
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "pt-BR")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, maxResults)
+            putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
+                COMPLETE_SILENCE_LENGTH_MS
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                POSSIBLY_COMPLETE_SILENCE_LENGTH_MS
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
+                MINIMUM_SPEECH_LENGTH_MS
+            )
+        }
+    }
+
+    /**
+     * Acumula texto parcial ou final reconhecido preservando o trecho já capturado anteriormente
+     * e limpando espaços extras sem cortar nem duplicar sobreposições de palavras.
+     */
+    fun mergeSpeechSegment(
+        accumulatedPrefix: String,
+        incomingSegment: String
+    ): String {
+        val cleanPrefix = accumulatedPrefix.replace(Regex("\\s+"), " ").trim()
+        val cleanIncoming = incomingSegment.replace(Regex("\\s+"), " ").trim()
+
+        if (cleanIncoming.isEmpty()) return cleanPrefix
+        if (cleanPrefix.isEmpty()) return cleanIncoming
+
+        if (cleanIncoming.startsWith(cleanPrefix, ignoreCase = true)) {
+            return cleanIncoming
+        }
+        if (cleanPrefix.endsWith(cleanIncoming, ignoreCase = true)) {
+            return cleanPrefix
+        }
+
+        val prefixWords = cleanPrefix.split(" ")
+        val incomingWords = cleanIncoming.split(" ")
+        val maxOverlap = minOf(4, prefixWords.size, incomingWords.size)
+        for (k in maxOverlap downTo 1) {
+            val prefixTail = prefixWords.takeLast(k).joinToString(" ")
+            val incomingHead = incomingWords.take(k).joinToString(" ")
+            if (prefixTail.equals(incomingHead, ignoreCase = true)) {
+                val remainder = incomingWords.drop(k).joinToString(" ")
+                return if (remainder.isBlank()) cleanPrefix else "$cleanPrefix $remainder"
+            }
+        }
+
+        return "$cleanPrefix $cleanIncoming"
+    }
+
+    fun decideOnSpeechError(
+        errorCode: Int,
+        keepListeningLoopActive: Boolean,
+        isManualTypingActive: Boolean,
+        isDisposed: Boolean,
+        consecutiveClientBusyErrors: Int,
+        capturedTextSoFar: String
+    ): VoiceSpeechErrorDecision {
+        val hasCapturedText = capturedTextSoFar.trim().isNotEmpty()
+
+        if (!keepListeningLoopActive || isManualTypingActive || isDisposed) {
+            val pausedMsg = if (isManualTypingActive) {
+                "⌨️ Escuta pausada para digitação manual."
+            } else {
+                "Microfone aguardando. Toque para falar novamente ou digite abaixo."
+            }
+            return VoiceSpeechErrorDecision(
+                shouldRetry = false,
+                retryDelayMs = 0L,
+                friendlyStatusPt = pausedMsg,
+                newConsecutiveClientBusyCount = 0
+            )
+        }
+
+        return when (errorCode) {
+            SpeechRecognizer.ERROR_NO_MATCH,
+            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                val msg = if (hasCapturedText) {
+                    "🎙️ Mantive o que você já falou. Pode continuar ou toque no microfone para parar."
+                } else {
+                    "🎙️ Ainda estou ouvindo... fale no seu tempo ou toque no microfone para parar."
+                }
+                VoiceSpeechErrorDecision(
+                    shouldRetry = true,
+                    retryDelayMs = SILENCE_TIMEOUT_RETRY_DELAY_MS,
+                    friendlyStatusPt = msg,
+                    newConsecutiveClientBusyCount = 0
+                )
+            }
+
+            SpeechRecognizer.ERROR_CLIENT,
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                val nextCount = consecutiveClientBusyErrors + 1
+                if (nextCount <= MAX_CONSECUTIVE_CLIENT_BUSY_RETRIES) {
+                    VoiceSpeechErrorDecision(
+                        shouldRetry = true,
+                        retryDelayMs = CLIENT_OR_BUSY_RETRY_BACKOFF_MS,
+                        friendlyStatusPt = if (hasCapturedText) {
+                            "🎙️ Mantendo sua fala e reativando o microfone..."
+                        } else {
+                            "🎙️ Reativando microfone..."
+                        },
+                        newConsecutiveClientBusyCount = nextCount
+                    )
+                } else {
+                    VoiceSpeechErrorDecision(
+                        shouldRetry = false,
+                        retryDelayMs = 0L,
+                        friendlyStatusPt = "Microfone ocupado no momento. Toque para falar novamente ou digite abaixo.",
+                        newConsecutiveClientBusyCount = 0
+                    )
+                }
+            }
+
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                VoiceSpeechErrorDecision(
+                    shouldRetry = false,
+                    retryDelayMs = 0L,
+                    friendlyStatusPt = "Permissão de áudio necessária. Libere o microfone ou digite abaixo.",
+                    newConsecutiveClientBusyCount = 0
+                )
+            }
+
+            else -> {
+                val msg = if (hasCapturedText) {
+                    "Mantive o texto já capturado. Toque no microfone para continuar ou revise abaixo."
+                } else {
+                    "Microfone aguardando. Toque para falar novamente ou digite abaixo."
+                }
+                VoiceSpeechErrorDecision(
+                    shouldRetry = false,
+                    retryDelayMs = 0L,
+                    friendlyStatusPt = msg,
+                    newConsecutiveClientBusyCount = 0
+                )
+            }
+        }
+    }
+
+    fun extractShoppingListItemsFromTranscript(rawTranscript: String): String {
+        val clean = rawTranscript.replace(Regex("\\s+"), " ").trim()
+        if (clean.isBlank()) return ""
+        val withoutSecondaryTask = clean.replace(
+            Regex("(?i)\\b(?:e\\s+)?(?:cria(?:r)?\\s+tarefa\\s+(?:para\\s+)?|me\\s+lembra(?:r)?\\s+de\\s+|lembrar\\s+de\\s+).+$"),
+            ""
+        )
+        val stripped = withoutSecondaryTask
+            .replace(
+                Regex("(?i)^(?:preciso\\s+comprar|quero\\s+comprar|vamos\\s+comprar|comprar|adicionar|adicione|coloca|coloque|colocar|inclui|incluir|bota|botar|acrescenta|acrescentar)\\b\\s*"),
+                ""
+            )
+            .replace(
+                Regex("(?i)\\b(?:na\\s+lista\\s+de\\s+compras|na\\s+lista\\s+do\\s+mercado|no\\s+mural\\s+da\\s+fam[ií]lia|no\\s+mural|na\\s+lista|lista\\s+de\\s+compras|no\\s+mercado|na\\s+feira)\\b"),
+                ""
+            )
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .trim(',', '.', ';', '-', ':')
+        return stripped
+    }
+}
+

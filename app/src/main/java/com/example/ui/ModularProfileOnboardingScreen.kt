@@ -2017,26 +2017,37 @@ fun ModularProfileEditorContent(
         }
 
         // =====================================================================
-        // 2. DIÁRIO E ACOLHIMENTO (Humor por hora, Mensagem Diária, Carta IA)
+        // 2. FINANÇAS NO HUB & INVESTIMENTOS (OPCIONAL POR MEMBRO)
         // =====================================================================
         ModularBlockCard(
-            title = "Diário e Acolhimento",
-            subtitle = "Recursos de bem-estar emocional e mensagens de apoio",
+            title = "Finanças no Hub & Investimentos",
+            subtitle = "Escolha o que exibir no seu Hub sem alterar a aba principal Finanças",
             icon = Icons.Default.AutoAwesome,
-            accentColor = IncomeEmerald
+            accentColor = MaterialTheme.colorScheme.primary
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SimpleToggleRow(
-                    title = "Humor por hora",
-                    subtitle = "Registre como está se sentindo ao longo dos turnos do dia",
-                    checked = config.hourlyMoodEnabled,
-                    onCheckedChange = {
-                        customizationRepo.updateDiaryAndSupportModules(hourlyMoodEnabled = it)
+                    title = "Resumo de Finanças no Hub",
+                    subtitle = "Exibe ou oculta o card de Finanças no Hub (a aba principal Finanças continua intacta)",
+                    checked = config.isHubFinanceVisible(),
+                    onCheckedChange = { enabled ->
+                        customizationRepo.updateHubFinanceModule(enabled)
+                        onSyncMemberHealthSettingsToCloud(customizationRepo.currentMemberHealthSettingsMap())
                     },
-                    testTag = "switch_hourly_mood"
+                    testTag = "switch_hub_finance_module"
                 )
                 SimpleToggleRow(
-                    title = "Mensagem Diária",
+                    title = "Módulo de Investimentos",
+                    subtitle = "Destaca sua carteira, saldo da corretora, proventos e simulador Bola de Neve dentro de Finanças",
+                    checked = config.investmentsEnabled,
+                    onCheckedChange = { enabled ->
+                        customizationRepo.updateInvestmentsModule(enabled)
+                        onSyncMemberHealthSettingsToCloud(customizationRepo.currentMemberHealthSettingsMap())
+                    },
+                    testTag = "switch_investments_module"
+                )
+                SimpleToggleRow(
+                    title = "Mensagem Diária no Hub",
                     subtitle = "Frase inspiradora diária exibida no Hub da Família",
                     checked = config.threeShiftQuotesEnabled,
                     onCheckedChange = {
@@ -2045,217 +2056,7 @@ fun ModularProfileEditorContent(
                     },
                     testTag = "switch_three_shift_quotes"
                 )
-                SimpleToggleRow(
-                    title = "Carta de Apoio por IA",
-                    subtitle = "Receba uma carta personalizada de encorajamento em dias intensos",
-                    checked = config.aiSupportLetterEnabled,
-                    onCheckedChange = {
-                        customizationRepo.updateDiaryAndSupportModules(aiSupportLetterEnabled = it)
-                    },
-                    testTag = "switch_ai_support_letter"
-                )
-                SimpleToggleRow(
-                    title = "Proteger Diário Privado com Biometria / PIN",
-                    subtitle = "Exige impressão digital, rosto ou PIN sempre que abrir a aba Diário (desativado por padrão)",
-                    checked = config.diaryBiometricLockEnabled,
-                    onCheckedChange = {
-                        customizationRepo.updateDiaryBiometricLock(enabled = it)
-                    },
-                    testTag = "switch_diary_biometric_lock"
-                )
-                AnimatedVisibility(visible = config.diaryBiometricLockEnabled) {
-                    val savedPin = config.diaryBackupPin.ifBlank { "1234" }
-                    var isPinVerified by remember { mutableStateOf(false) }
-                    var showVerifyCurrentPinDialog by remember { mutableStateOf(false) }
-                    var currentPinAttempt by remember { mutableStateOf("") }
-                    var currentPinError by remember { mutableStateOf(false) }
-                    var newPinDraft by remember(savedPin) { mutableStateOf("") }
-
-                    if (showVerifyCurrentPinDialog) {
-                        androidx.compose.material3.AlertDialog(
-                            onDismissRequest = {
-                                showVerifyCurrentPinDialog = false
-                                currentPinAttempt = ""
-                                currentPinError = false
-                            },
-                            title = {
-                                Text("Confirmar PIN Atual", fontWeight = FontWeight.Bold)
-                            },
-                            text = {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        text = "Digite o PIN atual do Diário Privado para autorizar a visualização ou alteração do código:",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    OutlinedTextField(
-                                        value = currentPinAttempt,
-                                        onValueChange = { raw ->
-                                            currentPinAttempt = raw.filter { it.isDigit() }.take(6)
-                                            currentPinError = false
-                                        },
-                                        label = { Text("PIN Atual") },
-                                        singleLine = true,
-                                        visualTransformation = PasswordVisualTransformation(),
-                                        keyboardOptions = KeyboardOptions(
-                                            keyboardType = KeyboardType.NumberPassword
-                                        ),
-                                        isError = currentPinError,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("verify_current_diary_pin_input")
-                                    )
-                                    if (currentPinError) {
-                                        Text(
-                                            text = "PIN incorreto. Tente novamente.",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.error
-                                        )
-                                    }
-                                }
-                            },
-                            confirmButton = {
-                                Button(
-                                    onClick = {
-                                        if (currentPinAttempt == savedPin) {
-                                            isPinVerified = true
-                                            newPinDraft = ""
-                                            showVerifyCurrentPinDialog = false
-                                            currentPinAttempt = ""
-                                            currentPinError = false
-                                        } else {
-                                            currentPinError = true
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("confirm_verify_current_diary_pin_btn")
-                                ) {
-                                    Text("Validar PIN")
-                                }
-                            },
-                            dismissButton = {
-                                TextButton(
-                                    onClick = {
-                                        showVerifyCurrentPinDialog = false
-                                        currentPinAttempt = ""
-                                        currentPinError = false
-                                    }
-                                ) {
-                                    Text("Cancelar")
-                                }
-                            }
-                        )
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "🔒 Biometria do aparelho (digital / facial / bloqueio de tela) ativa. O PIN de segurança fica protegido e mascarado:",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-
-                            if (!isPinVerified) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column {
-                                        Text(
-                                            text = "PIN Configurado: ••••",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = "Valide o PIN atual para alterar",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    OutlinedButton(
-                                        onClick = {
-                                            currentPinAttempt = ""
-                                            currentPinError = false
-                                            showVerifyCurrentPinDialog = true
-                                        },
-                                        shape = RoundedCornerShape(50),
-                                        modifier = Modifier.testTag("btn_unlock_pin_change")
-                                    ) {
-                                        Text("Alterar PIN")
-                                    }
-                                }
-                            } else {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    OutlinedTextField(
-                                        value = newPinDraft,
-                                        onValueChange = { raw ->
-                                            newPinDraft = raw.filter { it.isDigit() }.take(6)
-                                        },
-                                        label = { Text("Novo PIN (4 a 6 dígitos)") },
-                                        singleLine = true,
-                                        visualTransformation = PasswordVisualTransformation(),
-                                        keyboardOptions = KeyboardOptions(
-                                            keyboardType = KeyboardType.NumberPassword
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("input_diary_backup_pin")
-                                    )
-                                    Button(
-                                        onClick = {
-                                            if (newPinDraft.length >= 4) {
-                                                customizationRepo.updateDiaryBiometricLock(
-                                                    enabled = true,
-                                                    backupPin = newPinDraft
-                                                )
-                                                isPinVerified = false
-                                                newPinDraft = ""
-                                            }
-                                        },
-                                        enabled = newPinDraft.length >= 4,
-                                        shape = RoundedCornerShape(50),
-                                        modifier = Modifier.testTag("save_new_diary_pin_btn")
-                                    ) {
-                                        Text("Salvar PIN")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
             }
-        }
-
-        // =====================================================================
-        // 2.5. FINANÇAS & INVESTIMENTOS (OPCIONAL POR MEMBRO)
-        // =====================================================================
-        ModularBlockCard(
-            title = "Investimentos & Patrimônio",
-            subtitle = "Módulo opcional dentro de Finanças para ações, FIIs, renda fixa e dividendos",
-            icon = Icons.Default.AutoAwesome,
-            accentColor = MaterialTheme.colorScheme.primary
-        ) {
-            SimpleToggleRow(
-                title = "Módulo de Investimentos",
-                subtitle = "Destaca sua carteira, saldo da corretora, proventos e simulador Bola de Neve",
-                checked = config.investmentsEnabled,
-                onCheckedChange = { enabled ->
-                    customizationRepo.updateInvestmentsModule(enabled)
-                    onSyncMemberHealthSettingsToCloud(customizationRepo.currentMemberHealthSettingsMap())
-                },
-                testTag = "switch_investments_module"
-            )
         }
 
         // =====================================================================

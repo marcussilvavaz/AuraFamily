@@ -625,7 +625,11 @@ internal fun ProfileModulesAndHubSubScreen(
                     orderedIds.forEachIndexed { index, widgetId ->
                         val spec = CustomizationCatalog.hubWidgets.firstOrNull { it.id == widgetId }
                         if (spec != null) {
-                            val isEnabled = widgetId in config.enabledHubWidgets
+                            val isEnabled = if (widgetId == com.example.data.HubWidgetIds.BALANCE_RING) {
+                                config.isHubFinanceVisible()
+                            } else {
+                                widgetId in config.enabledHubWidgets
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

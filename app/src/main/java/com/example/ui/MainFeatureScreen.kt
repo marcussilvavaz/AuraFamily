@@ -1049,7 +1049,7 @@ fun MainFeatureScreen(
 
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 // Discrete search toggle button on Hub
                                 if (currentTab == 0) {
@@ -1064,7 +1064,7 @@ fun MainFeatureScreen(
                                             BorderStroke(1.dp, activeModuleAccentColor.copy(alpha = 0.6f))
                                         } else null,
                                         modifier = Modifier
-                                            .size(34.dp)
+                                            .size(32.dp)
                                             .clip(CircleShape)
                                             .clickable { hubSearchVisible = !hubSearchVisible }
                                             .testTag("top_bar_hub_search_btn")
@@ -1074,9 +1074,43 @@ fun MainFeatureScreen(
                                                 imageVector = Icons.Default.Search,
                                                 contentDescription = "Buscar no Hub",
                                                 tint = if (hubSearchVisible) activeModuleAccentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp)
+                                                modifier = Modifier.size(16.dp)
                                             )
                                         }
+                                    }
+                                }
+
+                                // Discreet small notebook icon for Private Diary (requires PIN/Biometrics only when lock is enabled)
+                                val isDiaryActive = currentTab == 6 && currentActiveDiarySubTab == 0
+                                val diaryIconColor = Color(customizationConfig.diaryColorHex)
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (isDiaryActive) {
+                                        diaryIconColor.copy(alpha = 0.22f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
+                                    },
+                                    border = if (isDiaryActive) {
+                                        BorderStroke(1.dp, diaryIconColor.copy(alpha = 0.6f))
+                                    } else null,
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            diaryInitialSubTab = 0
+                                            diaryNewEntryTrigger = 0
+                                            diarySubTabTrigger++
+                                            currentTab = 6
+                                        }
+                                        .testTag("top_bar_open_diary_btn")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (isDiaryActive) Icons.Default.Book else Icons.Outlined.Book,
+                                            contentDescription = "Abrir Diário",
+                                            tint = if (isDiaryActive) diaryIconColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
                                     }
                                 }
 
@@ -1420,6 +1454,9 @@ fun MainFeatureScreen(
                                         checkedBy = customizationConfig.profileName.ifBlank { "Família" },
                                         checkedByColorHex = customizationConfig.profileColorHex
                                     )
+                                },
+                                onDeleteMuralItem = { itemId ->
+                                    viewModel.deleteMuralItem(context, itemId)
                                 },
                                 onAddQuickMuralItem = { title, category, quantity ->
                                     viewModel.addMuralItem(

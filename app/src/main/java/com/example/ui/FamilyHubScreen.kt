@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Medication
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
@@ -56,16 +57,20 @@ import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -132,7 +137,19 @@ private fun hubOrganicExitTransition(): ExitTransition =
         animationSpec = tween(durationMillis = 160, easing = FastOutLinearInEasing)
     )
 
-@OptIn(ExperimentalLayoutApi::class)
+fun formatHubRecadoPillLabel(activeNotesCount: Int): String =
+    "Recado (${activeNotesCount.coerceAtLeast(0)})"
+
+fun filterActiveHubRecados(muralItems: List<FamilyMuralItem>): List<FamilyMuralItem> =
+    muralItems
+        .filter { (it.isNote || it.category.equals("Recados", ignoreCase = true)) && !it.done }
+        .sortedWith(
+            compareByDescending<FamilyMuralItem> { it.pinned }
+                .thenByDescending { MuralImportanceLevel.rank(it.importanceLevel) }
+                .thenByDescending { it.createdAtEpochMs }
+        )
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun FamilyHubScreen(
     selectedYearMonth: String,
@@ -168,6 +185,7 @@ fun FamilyHubScreen(
     onOpenProfileSettings: () -> Unit,
     onToggleFinancePrivacy: () -> Unit = {},
     onToggleMuralItem: (String) -> Unit = {},
+    onDeleteMuralItem: (String) -> Unit = {},
     onAddQuickMuralItem: (title: String, category: String, quantity: String) -> Unit = { _, _, _ -> },
     onAddQuickMuralNote: (title: String, importanceLevel: String) -> Unit = { _, _ -> },
     customizationRepo: com.example.data.CustomizationRepository? = null,
@@ -184,6 +202,7 @@ fun FamilyHubScreen(
     var showHubGlucoseModal by remember { mutableStateOf(false) }
     var hubPreselectedSlot by remember { mutableStateOf(DiabetesSlotCatalog.JEJUM) }
     var showHubInsulinModal by remember { mutableStateOf(false) }
+    var showHubRecadosBottomSheet by remember { mutableStateOf(false) }
 
     fun isCardExpanded(cardKey: String): Boolean {
         return customizationConfig.isHubCardExpanded(cardKey, defaultExpanded = false)
@@ -428,7 +447,7 @@ fun FamilyHubScreen(
         muralItems.count { !it.isNote && !it.category.equals("Recados", ignoreCase = true) && !it.done }
     }
     val activeMuralNotes = remember(muralItems) {
-        muralItems.filter { (it.isNote || it.category.equals("Recados", ignoreCase = true)) && !it.done }
+        filterActiveHubRecados(muralItems)
     }
     val urgentNotesCount = remember(activeMuralNotes) {
         activeMuralNotes.count { it.importanceLevel == MuralImportanceLevel.MUITO_IMPORTANTE }
@@ -781,14 +800,14 @@ fun FamilyHubScreen(
                     )
                 }
 
-                // Pill 2: Recados (destaque discreto se houver Muito Importante)
+                // Pill 2: Recado (0) — abre bottom sheet rápido de recados na hora
                 item(key = "pill_notes") {
                     val hasUrgent = urgentNotesCount > 0
                     HubQuickStatusPill(
-                        text = if (hasUrgent) "📌 ${activeMuralNotes.size} Recados • $urgentNotesCount!" else "📌 ${activeMuralNotes.size} Recados",
+                        text = formatHubRecadoPillLabel(activeMuralNotes.size),
                         accentColor = if (hasUrgent) ExpenseCoral else hubAccentColor,
-                        highlighted = hasUrgent,
-                        onClick = onOpenFamilyMuralScreen,
+                        highlighted = hasUrgent || activeMuralNotes.isNotEmpty(),
+                        onClick = { showHubRecadosBottomSheet = true },
                         testTag = "hub_pill_notes"
                     )
                 }
@@ -854,9 +873,10 @@ fun FamilyHubScreen(
             }
         }
 
-        // 4. CARD RESUMO FINANCEIRO (1 card limpo em destaque, tnum, olho de privacidade, sem anel 60/20/20)
-        item(key = "hub_finance_hero_card") {
-            val nextBill = pendingSubscriptions.firstOrNull()
+        // 4. CARD RESUMO FINANCEIRO OPCIONAL NO HUB (1 card limpo em destaque, tnum, olho de privacidade)
+        if (customizationConfig.isHubFinanceVisible()) {
+            item(key = "hub_finance_hero_card") {
+                val nextBill = pendingSubscriptions.firstOrNull()
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1062,6 +1082,7 @@ fun FamilyHubScreen(
                         }
                     }
                 }
+            }
             }
         }
 
@@ -1504,6 +1525,254 @@ fun FamilyHubScreen(
                 triggerFeedback("Insulina ($insType ${doseUi} UI • $site) registrada!")
             }
         )
+    }
+
+    if (showHubRecadosBottomSheet) {
+        HubRecadosQuickBottomSheet(
+            activeNotes = activeMuralNotes,
+            accentColor = hubAccentColor,
+            onAddRecado = { title, importanceLevel ->
+                onAddQuickMuralNote(title, importanceLevel)
+                triggerFeedback("📌 Recado adicionado!")
+            },
+            onCompleteRecado = { noteId ->
+                onToggleMuralItem(noteId)
+                triggerFeedback("✅ Recado concluído!")
+            },
+            onDeleteRecado = { noteId ->
+                onDeleteMuralItem(noteId)
+                triggerFeedback("🗑️ Recado removido.")
+            },
+            onDismiss = { showHubRecadosBottomSheet = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HubRecadosQuickBottomSheet(
+    activeNotes: List<FamilyMuralItem>,
+    accentColor: Color,
+    onAddRecado: (title: String, importanceLevel: String) -> Unit,
+    onCompleteRecado: (String) -> Unit,
+    onDeleteRecado: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var newRecadoText by remember { mutableStateOf("") }
+    var selectedImportance by remember { mutableStateOf(MuralImportanceLevel.NORMAL) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .padding(bottom = 24.dp)
+                .testTag("hub_recados_bottom_sheet"),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "📌 Recados da Família (${activeNotes.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = "Visualize, conclua ou adicione um recado rápido na hora",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("hub_recados_sheet_close_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Fechar recados"
+                    )
+                }
+            }
+
+            // Formulário rápido de novo recado
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = newRecadoText,
+                    onValueChange = { newRecadoText = it },
+                    placeholder = { Text("Escreva um novo recado...") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("hub_recado_input")
+                )
+                Button(
+                    onClick = {
+                        val clean = newRecadoText.trim()
+                        if (clean.isNotBlank()) {
+                            onAddRecado(clean, selectedImportance)
+                            newRecadoText = ""
+                            selectedImportance = MuralImportanceLevel.NORMAL
+                        }
+                    },
+                    enabled = newRecadoText.trim().isNotBlank(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.testTag("hub_recado_add_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Adicionar", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            // Nível de importância rápido
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(
+                    MuralImportanceLevel.NORMAL to "Normal",
+                    MuralImportanceLevel.IMPORTANTE to "⚠️ Importante",
+                    MuralImportanceLevel.MUITO_IMPORTANTE to "🚨 Urgente"
+                ).forEach { (levelKey, label) ->
+                    FilterChip(
+                        selected = selectedImportance == levelKey,
+                        onClick = { selectedImportance = levelKey },
+                        label = {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (selectedImportance == levelKey) FontWeight.ExtraBold else FontWeight.Medium
+                            )
+                        },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.testTag("hub_recado_importance_$levelKey")
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+            if (activeNotes.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("hub_recados_empty_state")
+                ) {
+                    Text(
+                        text = "Nenhum recado ativo no momento. Digite acima para deixar um recado para a casa.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height((activeNotes.size * 72).coerceIn(110, 320).dp)
+                        .testTag("hub_recados_active_list"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(activeNotes, key = { it.id }) { note ->
+                        val isUrgent = note.importanceLevel == MuralImportanceLevel.MUITO_IMPORTANTE
+                        val isImportant = note.importanceLevel == MuralImportanceLevel.IMPORTANTE
+                        val noteAccent = when {
+                            isUrgent -> ExpenseCoral
+                            isImportant -> Color(0xFFD97706)
+                            else -> accentColor
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            border = BorderStroke(
+                                width = if (isUrgent) 1.dp else 0.5.dp,
+                                color = if (isUrgent) ExpenseCoral.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("hub_recado_item_${note.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { onCompleteRecado(note.id) },
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .testTag("hub_recado_complete_${note.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = "Concluir recado",
+                                        tint = IncomeEmerald,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = note.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    val metaParts = buildList {
+                                        if (isUrgent) add("🚨 Urgente")
+                                        else if (isImportant) add("⚠️ Importante")
+                                        if (note.addedBy.isNotBlank()) add("por ${note.addedBy}")
+                                    }
+                                    if (metaParts.isNotEmpty()) {
+                                        Text(
+                                            text = metaParts.joinToString(" • "),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = noteAccent
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { onDeleteRecado(note.id) },
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .testTag("hub_recado_delete_${note.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteOutline,
+                                        contentDescription = "Remover recado",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

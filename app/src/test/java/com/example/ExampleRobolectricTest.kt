@@ -1913,7 +1913,246 @@ class ExampleRobolectricTest {
         assertTrue(secondary.hasAnySecondaryAction)
         assertEquals(listOf("leite", "café"), secondary.shoppingItemsToAdd)
     }
+
+    @Test
+    fun voiceSpeechToleranceHelper_appliesTolerantSilenceExtrasAndMergesSegments() {
+        val intent = com.example.data.VoiceSpeechToleranceHelper.applyTolerantSpeechExtras(
+            intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH),
+            maxResults = 3
+        )
+        assertEquals("pt-BR", intent.getStringExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE))
+        assertTrue(intent.getBooleanExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, false))
+        assertEquals(
+            2800L,
+            intent.getLongExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, -1L)
+        )
+        assertEquals(
+            2200L,
+            intent.getLongExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, -1L)
+        )
+        assertEquals(
+            1200L,
+            intent.getLongExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, -1L)
+        )
+
+        // Segment merging across pauses and cumulative partial overlap
+        assertEquals(
+            "Gastei 35 reais na padaria",
+            com.example.data.VoiceSpeechToleranceHelper.mergeSpeechSegment("Gastei 35 reais", "na padaria")
+        )
+        assertEquals(
+            "Gastei 35 na farmácia",
+            com.example.data.VoiceSpeechToleranceHelper.mergeSpeechSegment("Gastei 35", "35 na farmácia")
+        )
+        assertEquals(
+            "Gastei 35 na farmácia hoje",
+            com.example.data.VoiceSpeechToleranceHelper.mergeSpeechSegment("Gastei 35", "Gastei 35 na farmácia hoje")
+        )
+        assertEquals(
+            "Mantido",
+            com.example.data.VoiceSpeechToleranceHelper.mergeSpeechSegment("Mantido", "   ")
+        )
+    }
+
+    @Test
+    fun voiceSpeechToleranceHelper_handlesErrorsAndShoppingExtraction() {
+        // Silence/no match keeps retrying while loop is active and preserves captured text
+        val timeoutDecision = com.example.data.VoiceSpeechToleranceHelper.decideOnSpeechError(
+            errorCode = android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+            keepListeningLoopActive = true,
+            isManualTypingActive = false,
+            isDisposed = false,
+            consecutiveClientBusyErrors = 0,
+            capturedTextSoFar = "Gastei 42"
+        )
+        assertTrue(timeoutDecision.shouldRetry)
+        assertTrue(timeoutDecision.preserveCapturedText)
+        assertTrue(timeoutDecision.friendlyStatusPt.contains("Mantive", ignoreCase = true))
+
+        // ERROR_CLIENT / ERROR_RECOGNIZER_BUSY apply ~250ms backoff up to retry limit
+        val busyDecision = com.example.data.VoiceSpeechToleranceHelper.decideOnSpeechError(
+            errorCode = android.speech.SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+            keepListeningLoopActive = true,
+            isManualTypingActive = false,
+            isDisposed = false,
+            consecutiveClientBusyErrors = 0,
+            capturedTextSoFar = ""
+        )
+        assertTrue(busyDecision.shouldRetry)
+        assertEquals(250L, busyDecision.retryDelayMs)
+        assertEquals(1, busyDecision.newConsecutiveClientBusyCount)
+
+        // Stop retrying if manual typing started or loop stopped
+        val manualStopDecision = com.example.data.VoiceSpeechToleranceHelper.decideOnSpeechError(
+            errorCode = android.speech.SpeechRecognizer.ERROR_NO_MATCH,
+            keepListeningLoopActive = true,
+            isManualTypingActive = true,
+            isDisposed = false,
+            consecutiveClientBusyErrors = 0,
+            capturedTextSoFar = "Arroz"
+        )
+        assertFalse(manualStopDecision.shouldRetry)
+
+        val userStopDecision = com.example.data.VoiceSpeechToleranceHelper.decideOnSpeechError(
+            errorCode = android.speech.SpeechRecognizer.ERROR_NO_MATCH,
+            keepListeningLoopActive = false,
+            isManualTypingActive = false,
+            isDisposed = false,
+            consecutiveClientBusyErrors = 0,
+            capturedTextSoFar = "Arroz"
+        )
+        assertFalse(userStopDecision.shouldRetry)
+
+        // Shopping list item extraction from spoken phrases
+        assertEquals(
+            "arroz e feijão",
+            com.example.data.VoiceSpeechToleranceHelper.extractShoppingListItemsFromTranscript(
+                "Adicionar arroz e feijão na lista de compras"
+            )
+        )
+        assertEquals(
+            "leite e café",
+            com.example.data.VoiceSpeechToleranceHelper.extractShoppingListItemsFromTranscript(
+                "Coloca leite e café na lista"
+            )
+        )
+        assertEquals(
+            "pão e manteiga",
+            com.example.data.VoiceSpeechToleranceHelper.extractShoppingListItemsFromTranscript(
+                "Comprar pão e manteiga"
+            )
+        )
+    }
+
+    @Test
+    fun hubRecadoPill_formatsDynamicCountAndFiltersActiveRecadosForBottomSheet() {
+        // 1. Pill label always follows "Recado (N)" format
+        assertEquals("Recado (0)", com.example.ui.formatHubRecadoPillLabel(0))
+        assertEquals("Recado (0)", com.example.ui.formatHubRecadoPillLabel(-3))
+        assertEquals("Recado (2)", com.example.ui.formatHubRecadoPillLabel(2))
+
+        // 2. Filtering active recados excludes shopping items and completed notes, and prioritizes urgent/pinned first
+        val allItems = listOf(
+            com.example.data.FamilyMuralItem(
+                id = "shop_1",
+                title = "Arroz",
+                isNote = false,
+                completed = false
+            ),
+            com.example.data.FamilyMuralItem(
+                id = "note_done",
+                title = "Recado já concluído",
+                isNote = true,
+                completed = true
+            ),
+            com.example.data.FamilyMuralItem(
+                id = "note_normal",
+                title = "Tirar o lixo às 20h",
+                isNote = true,
+                completed = false,
+                importanceLevel = com.example.data.MuralImportanceLevel.NORMAL,
+                createdAtEpochMs = 1000L
+            ),
+            com.example.data.FamilyMuralItem(
+                id = "note_urgent",
+                title = "Chave reserva com o porteiro",
+                isNote = true,
+                completed = false,
+                pinned = true,
+                importanceLevel = com.example.data.MuralImportanceLevel.MUITO_IMPORTANTE,
+                createdAtEpochMs = 500L
+            )
+        )
+
+        val activeRecados = com.example.ui.filterActiveHubRecados(allItems)
+        assertEquals(2, activeRecados.size)
+        assertEquals("Recado (2)", com.example.ui.formatHubRecadoPillLabel(activeRecados.size))
+        assertEquals("note_urgent", activeRecados.first().id)
+        assertEquals("note_normal", activeRecados.last().id)
+
+        // 3. Completing or removing recados dynamically updates the count back down to Recado (0)
+        val afterComplete = com.example.ui.filterActiveHubRecados(
+            allItems.map { if (it.id == "note_urgent") it.copy(completed = true) else it }
+        )
+        assertEquals(1, afterComplete.size)
+        assertEquals("Recado (1)", com.example.ui.formatHubRecadoPillLabel(afterComplete.size))
+
+        val afterRemoveAll = com.example.ui.filterActiveHubRecados(
+            allItems.filterNot { it.id == "note_urgent" || it.id == "note_normal" }
+        )
+        assertEquals(0, afterRemoveAll.size)
+        assertEquals("Recado (0)", com.example.ui.formatHubRecadoPillLabel(afterRemoveAll.size))
+    }
+
+    @Test
+    fun hubFinanceModuleToggle_hidesAndShowsHubCardWithoutAffectingMainFinanceTab() {
+        context.getSharedPreferences("aura_customization_prefs", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+
+        val repo = CustomizationRepository(context)
+        // Enabled by default on Hub
+        assertTrue(repo.configFlow.value.isHubFinanceVisible())
+        assertTrue(repo.configFlow.value.hubFinanceEnabled)
+
+        // Turning off hides Finance card on Hub and persists across repository reload
+        repo.updateHubFinanceModule(false)
+        assertFalse(repo.configFlow.value.isHubFinanceVisible())
+        assertFalse(repo.configFlow.value.hubFinanceEnabled)
+        assertFalse(com.example.data.HubWidgetIds.BALANCE_RING in repo.configFlow.value.enabledHubWidgets)
+
+        val reloadedOff = CustomizationRepository(context)
+        assertFalse(reloadedOff.configFlow.value.isHubFinanceVisible())
+        assertFalse(reloadedOff.configFlow.value.hubFinanceEnabled)
+
+        // Turning back on via widget toggle restores visibility
+        reloadedOff.toggleHubWidget(com.example.data.HubWidgetIds.BALANCE_RING, true)
+        assertTrue(reloadedOff.configFlow.value.isHubFinanceVisible())
+        assertTrue(reloadedOff.configFlow.value.hubFinanceEnabled)
+
+        // Confirm MURAL_NOTES is removed from Profile Hub Widget catalog
+        assertFalse(
+            com.example.data.CustomizationCatalog.hubWidgets.any {
+                it.id == com.example.data.HubWidgetIds.MURAL_NOTES
+            }
+        )
+    }
+
+    @Test
+    fun topNotebookDiaryAccess_requiresPinOnlyWhenLockEnabledAndNeverBlocksOtherTabs() {
+        // Lock disabled: entering Diary (subTab = 0) never requires PIN
+        assertFalse(
+            com.example.ui.shouldRequireDiaryLockOnEntry(
+                diaryBiometricLockEnabled = false,
+                isUnlockedInThisVisit = false,
+                targetSubTab = 0
+            )
+        )
+
+        // Lock enabled: entering Diary via top notebook icon (subTab = 0) requires PIN when not yet unlocked
+        assertTrue(
+            com.example.ui.shouldRequireDiaryLockOnEntry(
+                diaryBiometricLockEnabled = true,
+                isUnlockedInThisVisit = false,
+                targetSubTab = 0
+            )
+        )
+
+        // Lock enabled: after unlocking in current visit, Diary is accessible
+        assertFalse(
+            com.example.ui.shouldRequireDiaryLockOnEntry(
+                diaryBiometricLockEnabled = true,
+                isUnlockedInThisVisit = true,
+                targetSubTab = 0
+            )
+        )
+
+        // Lock enabled: Shopping/Mural tab (subTab = 1) is NEVER blocked by Diary PIN
+        assertFalse(
+            com.example.ui.shouldRequireDiaryLockOnEntry(
+                diaryBiometricLockEnabled = true,
+                isUnlockedInThisVisit = false,
+                targetSubTab = 1
+            )
+        )
+    }
 }
-
-
-

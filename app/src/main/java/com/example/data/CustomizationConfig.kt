@@ -264,6 +264,7 @@ data class AppCustomizationConfig(
     val enabledHubWidgets: Set<String> = HubWidgetIds.defaultOrder.toSet(),
     val hubExpandedCards: Set<String> = emptySet(),
     val hubBusyDayFocusMode: Boolean = false,
+    val hubFinanceEnabled: Boolean = true,
     // =========================================================================
     // PERFIL MODULAR, SAÚDE, ACOLHIMENTO & ESTADO DO DIA
     // =========================================================================
@@ -340,6 +341,9 @@ data class AppCustomizationConfig(
     fun isHubCardExpanded(cardKey: String, defaultExpanded: Boolean = false): Boolean =
         if (defaultExpanded && hubExpandedCards.isEmpty()) true else cardKey in hubExpandedCards
 
+    fun isHubFinanceVisible(): Boolean =
+        hubFinanceEnabled && (HubWidgetIds.BALANCE_RING in enabledHubWidgets)
+
     fun getEffectiveGeminiApiKey(): String =
         CustomizationRepository.resolveEffectiveGeminiApiKey(geminiApiKey)
 }
@@ -398,14 +402,9 @@ object CustomizationCatalog {
             subtitle = "Checklist recolhível com contagem de itens, marcação direta e itens recorrentes"
         ),
         HubWidgetCatalogItem(
-            id = HubWidgetIds.MURAL_NOTES,
-            title = "Mural / Notas da Família",
-            subtitle = "Resumo recolhível de notas priorizadas por nível de importância"
-        ),
-        HubWidgetCatalogItem(
             id = HubWidgetIds.BALANCE_RING,
-            title = "Saldo Disponível & Anel 60/20/20",
-            subtitle = "Mostrador circular de economia familiar e saldo livre"
+            title = "Resumo de Finanças no Hub",
+            subtitle = "Exibe ou oculta o card de Finanças no Hub (mantém a aba principal Finanças intacta)"
         ),
         HubWidgetCatalogItem(
             id = HubWidgetIds.BILLS_CURRENCY,
@@ -1133,6 +1132,7 @@ class CustomizationRepository(context: Context) {
             enabledHubWidgets = enabledSet,
             hubExpandedCards = expandedCardsSet,
             hubBusyDayFocusMode = prefs.getBoolean(KEY_HUB_BUSY_DAY_FOCUS, false),
+            hubFinanceEnabled = readMemberBool(KEY_HUB_FINANCE_ENABLED, HubWidgetIds.BALANCE_RING in enabledSet),
             hasCompletedModularOnboarding = readMemberBool(KEY_HAS_COMPLETED_ONBOARDING, false),
             routineRhythm = prefs.getString(KEY_ROUTINE_RHYTHM, RoutineRhythm.ELASTICA) ?: RoutineRhythm.ELASTICA,
             fixedWakeTime = prefs.getString(KEY_FIXED_WAKE_TIME, "07:00") ?: "07:00",
@@ -1276,6 +1276,7 @@ class CustomizationRepository(context: Context) {
             .putString(KEY_HUB_ENABLED_WIDGETS, updated.enabledHubWidgets.joinToString(","))
             .putString(KEY_HUB_EXPANDED_CARDS, updated.hubExpandedCards.joinToString(","))
             .putBoolean(KEY_HUB_BUSY_DAY_FOCUS, updated.hubBusyDayFocusMode)
+            .putBoolean(KEY_HUB_FINANCE_ENABLED, updated.hubFinanceEnabled)
             .putBoolean(KEY_HAS_COMPLETED_ONBOARDING, updated.hasCompletedModularOnboarding)
             .putString(KEY_ROUTINE_RHYTHM, updated.routineRhythm)
             .putString(KEY_FIXED_WAKE_TIME, updated.fixedWakeTime)
@@ -1330,6 +1331,7 @@ class CustomizationRepository(context: Context) {
                 .putString("${KEY_BP_REMINDER_TIME}_$activeUid", updated.bloodPressureReminderTime)
                 .putBoolean("${KEY_PAIN_FATIGUE_ENABLED}_$activeUid", updated.chronicPainFatigueEnabled)
                 .putBoolean("${KEY_INVESTMENTS_ENABLED}_$activeUid", updated.investmentsEnabled)
+                .putBoolean("${KEY_HUB_FINANCE_ENABLED}_$activeUid", updated.hubFinanceEnabled)
                 .putBoolean("${KEY_THREE_SHIFT_QUOTES_ENABLED}_$activeUid", updated.threeShiftQuotesEnabled)
         }
         editor.apply()
@@ -2022,8 +2024,26 @@ class CustomizationRepository(context: Context) {
             "bloodPressureReminderEnabled" to (c.bloodPressureEnabled && c.bloodPressureReminderEnabled),
             "chronicPainFatigueEnabled" to c.chronicPainFatigueEnabled,
             "investmentsEnabled" to c.investmentsEnabled,
+            "hubFinanceEnabled" to c.hubFinanceEnabled,
             "threeShiftQuotesEnabled" to c.threeShiftQuotesEnabled,
             "onboardingCompleted" to c.hasCompletedModularOnboarding
+        )
+    }
+
+    fun updateHubFinanceModule(enabled: Boolean) {
+        val current = _configFlow.value
+        val updatedWidgets = current.enabledHubWidgets.toMutableSet().apply {
+            if (enabled) {
+                add(HubWidgetIds.BALANCE_RING)
+            } else if (size > 1) {
+                remove(HubWidgetIds.BALANCE_RING)
+            }
+        }
+        saveAndEmit(
+            current.copy(
+                hubFinanceEnabled = enabled,
+                enabledHubWidgets = updatedWidgets
+            )
         )
     }
 
@@ -2341,7 +2361,17 @@ class CustomizationRepository(context: Context) {
         } else if (updatedSet.size > 1) {
             updatedSet.remove(widgetId)
         }
-        saveAndEmit(current.copy(enabledHubWidgets = updatedSet))
+        val nextHubFinanceEnabled = if (widgetId == HubWidgetIds.BALANCE_RING) {
+            enabled
+        } else {
+            current.hubFinanceEnabled
+        }
+        saveAndEmit(
+            current.copy(
+                enabledHubWidgets = updatedSet,
+                hubFinanceEnabled = nextHubFinanceEnabled
+            )
+        )
     }
 
     fun moveHubWidget(widgetId: String, direction: Int) {
@@ -2361,7 +2391,8 @@ class CustomizationRepository(context: Context) {
         saveAndEmit(
             current.copy(
                 hubWidgetOrder = HubWidgetIds.defaultOrder,
-                enabledHubWidgets = HubWidgetIds.defaultOrder.toSet()
+                enabledHubWidgets = HubWidgetIds.defaultOrder.toSet(),
+                hubFinanceEnabled = true
             )
         )
     }
@@ -2602,6 +2633,7 @@ class CustomizationRepository(context: Context) {
         private const val KEY_SHOPPING_ALWAYS_USE_FREE_ESTIMATE = "shopping_always_use_free_estimate"
         private const val KEY_WATER_GOAL_ENABLED = "water_goal_enabled"
         private const val KEY_INVESTMENTS_ENABLED = "investments_enabled"
+        private const val KEY_HUB_FINANCE_ENABLED = "hub_finance_enabled"
         private const val KEY_LEGACY_CLEANUP_V1142_DONE = "legacy_cleanup_v1142_done"
         private const val KEY_LEGACY_CLEANUP_V1144_DONE = "legacy_cleanup_v1144_bp_alarm_done"
 

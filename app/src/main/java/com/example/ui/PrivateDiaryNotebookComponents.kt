@@ -697,15 +697,12 @@ internal fun DiaryFullScreenEditorDialog(
                 voiceStatusHint = "Reconhecimento de voz indisponível neste aparelho."
             } else {
                 textBeforeListening = bodyText.trimEnd()
-                voiceStatusHint = "Ouvindo... fale naturalmente"
+                voiceStatusHint = "Ouvindo... fale no seu tempo"
                 isListening = true
-                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "pt-BR")
-                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                }
+                val intent = com.example.data.VoiceSpeechToleranceHelper.applyTolerantSpeechExtras(
+                    intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH),
+                    maxResults = 1
+                )
                 runCatching { sr.startListening(intent) }.onFailure {
                     isListening = false
                     voiceStatusHint = "Não foi possível iniciar o microfone."
@@ -755,7 +752,12 @@ internal fun DiaryFullScreenEditorDialog(
             }
             override fun onError(error: Int) {
                 isListening = false
-                voiceStatusHint = null
+                voiceStatusHint = when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH,
+                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                        "Pausa detectada — seu texto foi mantido. Toque no microfone para continuar."
+                    else -> null
+                }
             }
             override fun onResults(results: Bundle?) {
                 isListening = false

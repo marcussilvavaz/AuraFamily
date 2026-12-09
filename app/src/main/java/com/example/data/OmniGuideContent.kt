@@ -92,7 +92,7 @@ enum class OmniFirstVisitTipId(
     HUB(
         key = "hub",
         title = "💡 Bem-vindo ao seu Hub!",
-        message = "Use a fileira de pílulas no topo para ir direto a Compras, Recados ou Água, acompanhe Finanças e Agenda de Hoje de relance e ative 'Dia Corrido' quando quiser foco total.",
+        message = "Use as pílulas no topo para ir a Compras, abrir a pílula Recado (0) numa telinha rápida ou somar Água; o card de Finanças no Hub é opcional (ative/oculte em Perfil → Módulos & Meu Hub) e o ícone discreto de caderno no topo abre seu Diário.",
         targetGuideCategory = OmniGuideCategory.HUB
     ),
     FINANCES(
@@ -240,15 +240,15 @@ object OmniGuideCatalog {
             id = "guide_hub_basics",
             category = OmniGuideCategory.HUB,
             emoji = "🏠",
-            title = "Primeiros Passos & Hub Relâmpago",
-            summary = "Mostra o essencial de hoje em segundos: pílulas de status no topo, resumo financeiro em destaque, Agenda de Hoje com Google Maps e módulos de saúde ativos.",
+            title = "Primeiros Passos, Hub Relâmpago & Pílula Recado (0)",
+            summary = "Mostra o essencial de hoje: pílula Recado (0) com telinha instantânea, resumo financeiro opcional no Hub, Agenda de Hoje com Google Maps e módulos de saúde ativos.",
             steps = listOf(
-                "Toque nas pílulas no topo do Hub para ir direto a Compras, Recados ou registrar copos de Água em 1 toque.",
-                "Acompanhe seu Saldo, Livre do mês e gastos em destaque, e marque tarefas na Agenda de Hoje (com chip de Mapa quando houver endereço).",
-                "Use 'Dia Corrido' para foco imediato, o botão '+' para criar qualquer item e o Microfone para Comando de Voz."
+                "Toque na pílula 'Recado (0)' (com contagem dinâmica de recados ativos) para abrir a telinha rápida no próprio Hub, visualizar, concluir, remover ou adicionar novos recados na hora.",
+                "O card de Finanças no Hub agora é opcional: ative ou oculte em Perfil → Módulos & Meu Hub → 'Resumo de Finanças no Hub', mantendo a aba principal Finanças sempre intacta.",
+                "Use o ícone pequeno e discreto de caderno no topo para abrir seu Diário Privado, 'Dia Corrido' para foco imediato, '+' para criar itens e o Microfone para o Assistente Universal."
             ),
             quickTip = "Escolha quais módulos e widgets aparecem no seu Hub em Perfil → Módulos & Meu Hub.",
-            keywords = listOf("hub", "inicio", "pilulas", "dia corrido", "foco", "criar", "mais", "microfone", "mapa"),
+            keywords = listOf("hub", "inicio", "pilulas", "recado", "recados", "financas opcional", "caderno", "diario", "dia corrido", "foco", "criar", "mais", "microfone", "mapa"),
             destination = OmniGuideDestination.HUB
         ),
 
@@ -468,15 +468,15 @@ object OmniGuideCatalog {
             id = "guide_private_diary",
             category = OmniGuideCategory.DIARY,
             emoji = "📔",
-            title = "Diário Privado (Bloqueio Isolado por PIN/Biometria)",
-            summary = "Fica na sub-aba '🔒 Diário' dentro de Compras & Casa — 100% privado (nunca vai para a família nem para o Assistente de Voz), com PIN/Biometria exclusivo.",
+            title = "Diário Privado (Ícone de Caderno no Topo + PIN Isolado)",
+            summary = "Acesse pelo ícone pequeno e discreto de caderno na barra superior — 100% privado (nunca vai para a família nem para o Assistente de Voz), com PIN/Biometria exigido apenas ao abrir o Diário.",
             steps = listOf(
-                "Toque na sub-aba '🔒 Diário' ou escolha 'Nota no Diário' no botão '+': se o PIN estiver ativo, o desbloqueio aparece primeiro antes de abrir o editor.",
-                "Na barra silenciosa do topo, toque no Mês/Ano para abrir o calendário de dias escritos, na lupa para buscar, no envelope ✉️ para Cartas de Apoio IA ou no cadeado 🔒 para PIN/Biometria.",
+                "Toque no ícone discreto de caderno no topo de qualquer tela (ou escolha 'Nota no Diário' no botão '+'): se o bloqueio estiver ativo, o desbloqueio por PIN/Biometria aparece primeiro, sem bloquear o restante do app.",
+                "Na barra silenciosa do topo do Diário, toque no Mês/Ano para abrir o calendário de dias escritos, na lupa para buscar, no envelope ✉️ para Cartas de Apoio IA ou no cadeado 🔒 para ativar/alterar o PIN/Biometria.",
                 "Toque em qualquer entrada do seu caderno para abrir o modo leitura limpo, editar ou gerar uma Carta de Apoio sobre aquele dia."
             ),
-            quickTip = "O bloqueio por PIN/Biometria protege apenas o Diário Privado, sem nunca atrapalhar sua Lista de Compras ou Recados.",
-            keywords = listOf("diario", "privado", "caderno", "pin", "biometria", "carta", "apoio", "humor", "sintomas", "voz", "calendario", "ia"),
+            quickTip = "O bloqueio por PIN/Biometria protege exclusivamente o Diário Privado, sem interferir no Hub, Agenda, Finanças ou Lista de Compras.",
+            keywords = listOf("diario", "privado", "caderno", "icone", "topo", "pin", "biometria", "carta", "apoio", "humor", "sintomas", "voz", "calendario", "ia"),
             destination = OmniGuideDestination.DIARY
         ),
 
