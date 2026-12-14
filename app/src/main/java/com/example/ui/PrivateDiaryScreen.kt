@@ -336,12 +336,6 @@ fun ShiftMotivationalQuoteCard(
     }
 }
 
-fun shouldRequireDiaryLockOnEntry(
-    diaryBiometricLockEnabled: Boolean,
-    isUnlockedInThisVisit: Boolean,
-    targetSubTab: Int = 0
-): Boolean = targetSubTab == 0 && diaryBiometricLockEnabled && !isUnlockedInThisVisit
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PrivateDiaryScreen(
@@ -401,6 +395,7 @@ fun PrivateDiaryScreen(
     requestNewDiaryEntryTrigger: Int = 0,
     onConsumeNewDiaryEntryRequest: () -> Unit = {},
     onActiveSubTabChanged: (Int) -> Unit = {},
+    onBackFromDiary: () -> Unit = {},
     firstVisitTipsRefreshTrigger: Int = 0,
     onOpenGuide: (com.example.data.OmniGuideCategory) -> Unit = {}
 ) {
@@ -486,49 +481,6 @@ fun PrivateDiaryScreen(
     var diaryCompactReadingMode by rememberSaveable { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Top Sub-tab Switcher in "Compras & Casa": "🛒 Compras & Recados" (1, default) | "🔒 Diário" (0, private)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FilterChip(
-                selected = activeSubTab == 1,
-                onClick = { activeSubTab = 1 },
-                label = {
-                    Text(
-                        text = "🛒 Compras & Recados",
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                shape = organicButtonShape,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("diary_subtab_family_mural")
-            )
-            FilterChip(
-                selected = activeSubTab == 0,
-                onClick = { activeSubTab = 0 },
-                label = {
-                    Text(
-                        text = "🔒 Diário",
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                shape = organicButtonShape,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("diary_subtab_private")
-            )
-        }
-
         if (activeSubTab == 1) {
             FamilyMuralSharedSubScreen(
                 customizationConfig = customizationConfig,
@@ -557,6 +509,11 @@ fun PrivateDiaryScreen(
             return@Column
         }
 
+        // Dedicated Private Diary mode (accessed via discreet top notebook icon or + -> Nota no Diário)
+        BackHandler(enabled = !isEditorOpen && readingEntry == null) {
+            onBackFromDiary()
+        }
+
         if (shouldRequireDiaryLockOnEntry(
                 diaryBiometricLockEnabled = customizationConfig.diaryBiometricLockEnabled,
                 isUnlockedInThisVisit = isUnlockedInThisVisit,
@@ -576,7 +533,8 @@ fun PrivateDiaryScreen(
                         editorStartVoice = false
                         isEditorOpen = true
                     }
-                }
+                },
+                onBack = onBackFromDiary
             )
             return@Column
         }
@@ -633,141 +591,20 @@ fun PrivateDiaryScreen(
     }
 
     if (showSecurityConfigModal && customizationRepo != null) {
-        val savedPin = customizationConfig.diaryBackupPin.ifBlank { "1234" }
-        var lockEnabledDraft by remember(customizationConfig.diaryBiometricLockEnabled) {
-            mutableStateOf(customizationConfig.diaryBiometricLockEnabled)
-        }
-        var isCurrentPinVerified by remember(customizationConfig.diaryBiometricLockEnabled) {
-            mutableStateOf(!customizationConfig.diaryBiometricLockEnabled)
-        }
-        var currentPinInput by remember { mutableStateOf("") }
-        var currentPinError by remember { mutableStateOf(false) }
-        var newPinDraft by remember { mutableStateOf("") }
-
-        AlertDialog(
-            onDismissRequest = { showSecurityConfigModal = false },
-            title = {
-                Text(
-                    text = "🔒 Bloqueio do Diário (Biometria / PIN)",
-                    fontWeight = FontWeight.Bold
+        PrivateDiarySecurityConfigModal(
+            customizationConfig = customizationConfig,
+            customizationRepo = customizationRepo,
+            onSaved = { lockEnabledDraft ->
+                if (lockEnabledDraft) {
+                    isUnlockedInThisVisit = true
+                }
+                showSecurityConfigModal = false
+                triggerFeedback(
+                    if (lockEnabledDraft) "🔒 Bloqueio por Biometria / PIN salvo no Diário!"
+                    else "🔓 Bloqueio do Diário desativado."
                 )
             },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Exigir Biometria / PIN ao abrir",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Switch(
-                            checked = lockEnabledDraft,
-                            onCheckedChange = { lockEnabledDraft = it },
-                            modifier = Modifier.testTag("diary_modal_biometric_switch")
-                        )
-                    }
-                    AnimatedVisibility(visible = lockEnabledDraft) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = "PIN atual protegido: ••••",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            if (!isCurrentPinVerified) {
-                                OutlinedTextField(
-                                    value = currentPinInput,
-                                    onValueChange = { raw ->
-                                        currentPinInput = raw.filter { it.isDigit() }.take(6)
-                                        currentPinError = false
-                                    },
-                                    label = { Text("Confirmar PIN atual para alterar") },
-                                    singleLine = true,
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                                        keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
-                                    ),
-                                    isError = currentPinError,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("diary_modal_verify_current_pin_input")
-                                )
-                                if (currentPinError) {
-                                    Text(
-                                        text = "PIN atual incorreto.",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        if (currentPinInput == savedPin) {
-                                            isCurrentPinVerified = true
-                                            currentPinError = false
-                                        } else {
-                                            currentPinError = true
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(50),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("Validar PIN Atual")
-                                }
-                            } else {
-                                OutlinedTextField(
-                                    value = newPinDraft,
-                                    onValueChange = { raw ->
-                                        newPinDraft = raw.filter { it.isDigit() }.take(6)
-                                    },
-                                    label = { Text("Novo PIN numérico (4 a 6 dígitos)") },
-                                    placeholder = { Text("••••") },
-                                    singleLine = true,
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                                        keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("diary_modal_pin_input")
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val validPin = if (isCurrentPinVerified && newPinDraft.length >= 4) {
-                            newPinDraft
-                        } else {
-                            savedPin
-                        }
-                        customizationRepo.updateDiaryBiometricLock(
-                            enabled = lockEnabledDraft,
-                            backupPin = validPin
-                        )
-                        if (lockEnabledDraft) {
-                            isUnlockedInThisVisit = true
-                        }
-                        showSecurityConfigModal = false
-                        triggerFeedback(
-                            if (lockEnabledDraft) "🔒 Bloqueio por Biometria / PIN salvo no Diário!"
-                            else "🔓 Bloqueio do Diário desativado."
-                        )
-                    }
-                ) {
-                    Text("Salvar")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSecurityConfigModal = false }) {
-                    Text("Cancelar")
-                }
-            }
+            onDismiss = { showSecurityConfigModal = false }
         )
     }
 
@@ -778,7 +615,7 @@ fun PrivateDiaryScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. TOPO SILENCIOSO: Mês/Ano (calendário) | Busca | Cartas | Cadeado
+        // 1. TOPO SILENCIOSO: Voltar | Mês/Ano (calendário) | Busca | Cartas | Cadeado
         item(key = "diary_silent_top_bar") {
             DiarySilentTopBar(
                 selectedYearMonth = selectedYearMonth,
@@ -805,7 +642,8 @@ fun PrivateDiaryScreen(
                         showSecurityConfigModal = true
                     }
                 },
-                onOpenSecuritySettings = { showSecurityConfigModal = true }
+                onOpenSecuritySettings = { showSecurityConfigModal = true },
+                onBackFromDiary = onBackFromDiary
             )
         }
 
@@ -2438,44 +2276,37 @@ private fun FamilyMuralSharedSubScreen(
             )
         }
 
-        // Independent Sub-tab Switcher: "Lista de Compras" (0) vs "Recados" (1)
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterChip(
-                    selected = activeMuralTab == 0,
-                    onClick = { activeMuralTab = 0 },
-                    label = {
-                        Text(
-                            text = "🛒 Lista de Compras (${shoppingOnlyItems.count { !it.done }})",
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    shape = organicButtonShape,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("mural_subtab_shopping")
-                )
-                FilterChip(
-                    selected = activeMuralTab == 1,
-                    onClick = { activeMuralTab = 1 },
-                    label = {
-                        Text(
-                            text = "📌 Recados (${allNotesItems.count { !it.done }})",
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    },
-                    shape = organicButtonShape,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("mural_subtab_notes")
-                )
+        // Compras opens straight into Lista de Compras without redundant stacked sub-tabs.
+        // If opened in Recados mode (e.g. via "+" -> Recado), show a clean return chip to Compras.
+        if (activeMuralTab == 1) {
+            item(key = "mural_back_to_shopping_chip") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { activeMuralTab = 0 },
+                        label = {
+                            Text(
+                                text = "← Lista de Compras (${shoppingOnlyItems.count { !it.done }})",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        shape = organicButtonShape,
+                        modifier = Modifier.testTag("mural_subtab_shopping")
+                    )
+                    Text(
+                        text = "📌 Recados (${allNotesItems.count { !it.done }})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = accentColor,
+                        modifier = Modifier.testTag("mural_subtab_notes")
+                    )
+                }
             }
         }
 
@@ -3433,225 +3264,5 @@ private fun LocalGeminiApiKeyDialog(
             }
         }
     )
-}
-
-@Composable
-private fun PrivateDiaryBiometricLockGate(
-    backupPin: String,
-    accentColor: Color,
-    onUnlocked: () -> Unit
-) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val cardRadius = LocalOrganicCardRadius.current
-    var enteredPin by remember { mutableStateOf("") }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-
-    val deviceCredentialLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        contract = androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == android.app.Activity.RESULT_OK) {
-            onUnlocked()
-        }
-    }
-
-    val launchNativeBiometricOrCredential: () -> Unit = remember(context) {
-        {
-            var launchedBiometric = false
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                try {
-                    val promptBuilder = android.hardware.biometrics.BiometricPrompt.Builder(context)
-                        .setTitle("Desbloquear Diário Privado")
-                        .setSubtitle("Use sua biometria ou PIN do aparelho")
-                        .setDescription("Seus registros do Diário Privado estão protegidos.")
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                        promptBuilder.setAllowedAuthenticators(
-                            android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK or
-                                android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
-                        )
-                    } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                        @Suppress("DEPRECATION")
-                        promptBuilder.setDeviceCredentialAllowed(true)
-                    } else {
-                        promptBuilder.setNegativeButton(
-                            "Usar PIN",
-                            androidx.core.content.ContextCompat.getMainExecutor(context)
-                        ) { _, _ -> }
-                    }
-                    val prompt = promptBuilder.build()
-                    val cancellationSignal = android.os.CancellationSignal()
-                    prompt.authenticate(
-                        cancellationSignal,
-                        androidx.core.content.ContextCompat.getMainExecutor(context),
-                        object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
-                            override fun onAuthenticationSucceeded(
-                                result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?
-                            ) {
-                                onUnlocked()
-                            }
-
-                            override fun onAuthenticationError(
-                                errorCode: Int,
-                                errString: CharSequence?
-                            ) {
-                                // Fallback to KeyguardManager or PIN field if hardware biometric is unavailable
-                                try {
-                                    val km = context.getSystemService(android.content.Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
-                                    @Suppress("DEPRECATION")
-                                    val intent = km?.createConfirmDeviceCredentialIntent(
-                                        "Desbloquear Diário Privado",
-                                        "Confirme o bloqueio de tela do aparelho"
-                                    )
-                                    if (intent != null) {
-                                        deviceCredentialLauncher.launch(intent)
-                                    }
-                                } catch (_: Exception) {
-                                }
-                            }
-                        }
-                    )
-                    launchedBiometric = true
-                } catch (_: Exception) {
-                    launchedBiometric = false
-                }
-            }
-            if (!launchedBiometric) {
-                try {
-                    val km = context.getSystemService(android.content.Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
-                    @Suppress("DEPRECATION")
-                    val intent = km?.createConfirmDeviceCredentialIntent(
-                        "Desbloquear Diário Privado",
-                        "Confirme sua identidade para acessar o Diário"
-                    )
-                    if (intent != null) {
-                        deviceCredentialLauncher.launch(intent)
-                    }
-                } catch (_: Exception) {
-                }
-            }
-        }
-    }
-
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        launchNativeBiometricOrCredential()
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(20.dp)
-            .testTag("diary_biometric_lock_gate"),
-        contentAlignment = Alignment.Center
-    ) {
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(cardRadius),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(CircleShape)
-                        .background(accentColor.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Lock,
-                        contentDescription = "Diário Protegido",
-                        tint = accentColor,
-                        modifier = Modifier.size(32.dp)
-                    )
-                }
-
-                Text(
-                    text = "Diário Privado Protegido",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.ExtraBold
-                )
-
-                Text(
-                    text = "Use a Biometria / PIN do aparelho ou digite o seu PIN do Diário para acessar seus registros.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                )
-
-                Button(
-                    onClick = { launchNativeBiometricOrCredential() },
-                    shape = RoundedCornerShape(50),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("btn_unlock_diary_biometric")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Key,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Desbloquear com Biometria / PIN do Aparelho",
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-                OutlinedTextField(
-                    value = enteredPin,
-                    onValueChange = { raw ->
-                        val digits = raw.filter { it.isDigit() }.take(6)
-                        enteredPin = digits
-                        errorMessage = null
-                        if (digits == backupPin) {
-                            onUnlocked()
-                        }
-                    },
-                    label = { Text("Ou digite o PIN do Diário") },
-                    placeholder = { Text("PIN numérico") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("input_unlock_diary_pin")
-                )
-
-                if (errorMessage != null) {
-                    Text(
-                        text = errorMessage.orEmpty(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        if (enteredPin == backupPin) {
-                            onUnlocked()
-                        } else {
-                            errorMessage = "PIN incorreto. Tente novamente ou use a Biometria acima."
-                        }
-                    },
-                    shape = RoundedCornerShape(50),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("btn_unlock_diary_pin_confirm")
-                ) {
-                    Text("Entrar com PIN", fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-    }
 }
 

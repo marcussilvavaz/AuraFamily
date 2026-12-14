@@ -1497,6 +1497,9 @@ class CustomizationRepository(context: Context) {
             "bloodPressureReminderTime" to c.bloodPressureReminderTime,
             "chronicPainFatigueEnabled" to c.chronicPainFatigueEnabled,
             "threeShiftQuotesEnabled" to c.threeShiftQuotesEnabled,
+            "hubFinanceEnabled" to c.hubFinanceEnabled,
+            "enabledHubWidgets" to c.enabledHubWidgets.toList(),
+            "hubWidgetOrder" to c.hubWidgetOrder,
             "healthSettings" to currentMemberHealthSettingsMap(),
             "updatedAtEpochMs" to System.currentTimeMillis()
         )
@@ -1525,6 +1528,14 @@ class CustomizationRepository(context: Context) {
         val remoteBpReminderTime = (remoteData["bloodPressureReminderTime"] as? String)?.trim()
         val remotePain = remoteData["chronicPainFatigueEnabled"] as? Boolean
         val remoteQuotes = remoteData["threeShiftQuotesEnabled"] as? Boolean
+        val remoteHubFinance = remoteData["hubFinanceEnabled"] as? Boolean
+        val remoteEnabledWidgets = (remoteData["enabledHubWidgets"] as? List<*>)
+            ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotBlank() } }
+            ?.toSet()
+            ?.takeIf { it.isNotEmpty() }
+        val remoteWidgetOrder = (remoteData["hubWidgetOrder"] as? List<*>)
+            ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotBlank() } }
+            ?.takeIf { it.isNotEmpty() }
 
         val nextLight = remoteLight ?: current.lightProfile
         val nextDark = remoteDark ?: current.darkProfile
@@ -1532,9 +1543,21 @@ class CustomizationRepository(context: Context) {
         val nextMode = remoteMode ?: current.themeMode
         val nextOnboarding = if (remoteOnboarding == true) true else if (isSwitchingMember) false else current.hasCompletedModularOnboarding
         val nextWater = remoteWater ?: if (isSwitchingMember) false else current.waterGoalEnabled
-        val nextEnabledWidgets = current.enabledHubWidgets.toMutableSet().apply {
-            if (nextWater) add(HubWidgetIds.WATER_TRACKER) else if (size > 1) remove(HubWidgetIds.WATER_TRACKER)
+        val nextHubFinance = when {
+            remoteHubFinance != null -> remoteHubFinance
+            prefs.contains("${KEY_HUB_FINANCE_ENABLED}_$cleanUid") ->
+                prefs.getBoolean("${KEY_HUB_FINANCE_ENABLED}_$cleanUid", true)
+            isSwitchingMember -> true
+            else -> current.hubFinanceEnabled
         }
+        val baseEnabledWidgets = remoteEnabledWidgets ?: current.enabledHubWidgets
+        val nextEnabledWidgets = baseEnabledWidgets.toMutableSet().apply {
+            if (nextWater) add(HubWidgetIds.WATER_TRACKER) else if (size > 1) remove(HubWidgetIds.WATER_TRACKER)
+            if (nextHubFinance) add(HubWidgetIds.BALANCE_RING) else if (size > 1) remove(HubWidgetIds.BALANCE_RING)
+        }
+        val nextWidgetOrder = remoteWidgetOrder?.let { remoteOrder ->
+            (remoteOrder + HubWidgetIds.defaultOrder).distinct()
+        } ?: current.hubWidgetOrder
         val nextPregnancy = remotePregnancy ?: if (isSwitchingMember) false else current.pregnancyEnabled
         val nextDiabetes = remoteDiabetes ?: if (isSwitchingMember) false else current.diabetesEnabled
         val nextBp = remoteBp ?: when {
@@ -1570,7 +1593,9 @@ class CustomizationRepository(context: Context) {
             current.themeMode == nextMode &&
             current.hasCompletedModularOnboarding == nextOnboarding &&
             current.waterGoalEnabled == nextWater &&
+            current.hubFinanceEnabled == nextHubFinance &&
             current.enabledHubWidgets == nextEnabledWidgets &&
+            current.hubWidgetOrder == nextWidgetOrder &&
             current.pregnancyEnabled == nextPregnancy &&
             current.diabetesEnabled == nextDiabetes &&
             current.bloodPressureEnabled == nextBp &&
@@ -1594,7 +1619,9 @@ class CustomizationRepository(context: Context) {
                 amoledProfile = nextAmoled,
                 hasCompletedModularOnboarding = nextOnboarding,
                 waterGoalEnabled = nextWater,
+                hubFinanceEnabled = nextHubFinance,
                 enabledHubWidgets = nextEnabledWidgets,
+                hubWidgetOrder = nextWidgetOrder,
                 pregnancyEnabled = nextPregnancy,
                 diabetesEnabled = nextDiabetes,
                 bloodPressureEnabled = nextBp,
@@ -1943,6 +1970,14 @@ class CustomizationRepository(context: Context) {
                 prefs.getBoolean("${KEY_THREE_SHIFT_QUOTES_ENABLED}_$cleanUid", true)
             else -> current.threeShiftQuotesEnabled
         }
+        val nextHubFinance = when {
+            remoteMemberSettings != null && "hubFinanceEnabled" in remoteMemberSettings ->
+                remoteMemberSettings["hubFinanceEnabled"] == true
+            prefs.contains("${KEY_HUB_FINANCE_ENABLED}_$cleanUid") ->
+                prefs.getBoolean("${KEY_HUB_FINANCE_ENABLED}_$cleanUid", true)
+            isSwitchingMember -> true
+            else -> current.hubFinanceEnabled
+        }
         val nextOnboarding = when {
             remoteMemberSettings != null && remoteMemberSettings["onboardingCompleted"] == true -> true
             prefs.contains("${KEY_HAS_COMPLETED_ONBOARDING}_$cleanUid") ->
@@ -1955,6 +1990,7 @@ class CustomizationRepository(context: Context) {
 
         val nextEnabledWidgets = current.enabledHubWidgets.toMutableSet().apply {
             if (nextWater) add(HubWidgetIds.WATER_TRACKER) else if (size > 1) remove(HubWidgetIds.WATER_TRACKER)
+            if (nextHubFinance) add(HubWidgetIds.BALANCE_RING) else if (size > 1) remove(HubWidgetIds.BALANCE_RING)
         }
 
         val memberLight = readModeProfileFromPrefs(cleanUid, "LIGHT")
@@ -1968,6 +2004,7 @@ class CustomizationRepository(context: Context) {
 
         if (current.activeMemberUserId == cleanUid &&
             current.waterGoalEnabled == nextWater &&
+            current.hubFinanceEnabled == nextHubFinance &&
             current.enabledHubWidgets == nextEnabledWidgets &&
             current.pregnancyEnabled == nextPregnancy &&
             current.diabetesEnabled == nextDiabetes &&
@@ -1993,6 +2030,7 @@ class CustomizationRepository(context: Context) {
             current.copy(
                 activeMemberUserId = cleanUid,
                 waterGoalEnabled = nextWater,
+                hubFinanceEnabled = nextHubFinance,
                 enabledHubWidgets = nextEnabledWidgets,
                 pregnancyEnabled = nextPregnancy,
                 diabetesEnabled = nextDiabetes,

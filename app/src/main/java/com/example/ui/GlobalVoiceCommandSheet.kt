@@ -331,6 +331,30 @@ fun GlobalVoiceCommandBottomSheet(
     var lastSavedActionSummary by remember {
         mutableStateOf<String?>(null)
     }
+    val conversationHistory = remember {
+        mutableStateListOf<com.example.data.OmniAssistantConversationTurn>()
+    }
+
+    fun recordConversationTurn(userText: String, replyText: String) {
+        val cleanUser = userText.trim()
+        val cleanReply = replyText.trim()
+        if (cleanUser.isBlank() || cleanReply.isBlank()) return
+        val lastTurn = conversationHistory.lastOrNull()
+        if (lastTurn != null && lastTurn.userText.equals(cleanUser, ignoreCase = true)) {
+            conversationHistory[conversationHistory.lastIndex] = lastTurn.copy(assistantReply = cleanReply)
+        } else {
+            conversationHistory.add(
+                com.example.data.OmniAssistantConversationTurn(
+                    userText = cleanUser,
+                    assistantReply = cleanReply,
+                    mode = OmniAssistantClassificationMode.QUESTION
+                )
+            )
+            while (conversationHistory.size > 6) {
+                conversationHistory.removeAt(0)
+            }
+        }
+    }
 
     // Native Android TTS (pt-BR) state
     var ttsEngine by remember { mutableStateOf<TextToSpeech?>(null) }
@@ -520,13 +544,21 @@ fun GlobalVoiceCommandBottomSheet(
             return
         }
 
-        // 1) Instant local classification (Question vs Action)
-        val isQuestion = OmniUniversalAssistantEngine.isQuestionPhrase(raw)
+        // 1) Instant local classification (Question vs Action, respecting short-term follow-up memory)
+        val historySnapshot = conversationHistory.toList()
+        val isQuestion = OmniUniversalAssistantEngine.isQuestionPhrase(raw, historySnapshot)
         if (isQuestion) {
             classificationMode = OmniAssistantClassificationMode.QUESTION
-            val offlineAns = OmniUniversalAssistantEngine.answerQuestionFromSnapshotOffline(raw, assistantSnapshot)
+            val offlineAns = OmniUniversalAssistantEngine.answerQuestionFromSnapshotOffline(
+                question = raw,
+                snapshot = assistantSnapshot,
+                conversationHistory = historySnapshot
+            )
             questionAnswerText = offlineAns
             answerModelBadge = "Local Instantâneo"
+            if (triggerFastAiEvaluation && !hasConfiguredGeminiKey) {
+                recordConversationTurn(raw, offlineAns)
+            }
             if (autoReadAnswerAloud && !triggerFastAiEvaluation) {
                 speakAnswerAloud(offlineAns)
             }
@@ -639,13 +671,15 @@ fun GlobalVoiceCommandBottomSheet(
                     transcript = raw,
                     snapshot = assistantSnapshot,
                     availableAccounts = availableAccounts,
-                    referenceEpochDay = referenceEpochDay
+                    referenceEpochDay = referenceEpochDay,
+                    conversationHistory = historySnapshot
                 )
                 isRefiningWithAi = false
                 classificationMode = eval.mode
                 answerModelBadge = eval.modelUsed
                 if (eval.mode == OmniAssistantClassificationMode.QUESTION) {
                     questionAnswerText = eval.questionAnswerPt
+                    recordConversationTurn(raw, eval.questionAnswerPt)
                     recognizerStatusText = "💬 Resposta pronta (${eval.modelUsed})!"
                     if (autoReadAnswerAloud) {
                         speakAnswerAloud(eval.questionAnswerPt)
@@ -1323,8 +1357,9 @@ fun GlobalVoiceCommandBottomSheet(
             if (classificationMode == OmniAssistantClassificationMode.QUESTION) {
                 val displayedAnswer = questionAnswerText.ifBlank {
                     OmniUniversalAssistantEngine.answerQuestionFromSnapshotOffline(
-                        transcriptText.ifBlank { "Resumo de hoje" },
-                        assistantSnapshot
+                        question = transcriptText.ifBlank { "Resumo de hoje" },
+                        snapshot = assistantSnapshot,
+                        conversationHistory = conversationHistory.toList()
                     )
                 }
 
@@ -1376,6 +1411,34 @@ fun GlobalVoiceCommandBottomSheet(
                                 .fillMaxWidth()
                                 .testTag("omni_assistant_answer_text")
                         )
+
+                        if (conversationHistory.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "💬 Contexto ativo (${conversationHistory.size}) — pode continuar com \"E só em...?\"",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = { conversationHistory.clear() },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                    modifier = Modifier.testTag("btn_clear_assistant_context")
+                                ) {
+                                    Text(
+                                        text = "Nova conversa",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
 
                         // TTS Controls Row: Ouvir / Parar + Speed 1.0x/1.25x + Quick Microphone in sequence
                         Row(

@@ -2155,4 +2155,246 @@ class ExampleRobolectricTest {
             )
         )
     }
+
+    @Test
+    fun hubWidgetOrderingAndCloudSync_respectsCustomOrderVisibilityAndRestoresFromCloud() {
+        context.getSharedPreferences("aura_customization_prefs", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+
+        val repo = CustomizationRepository(context)
+        repo.bindActiveMemberAndSyncHealthSettings(userId = "member_marcus", remoteMemberSettings = null)
+
+        // 1. Default body block order follows HubWidgetIds.defaultOrder: TASKS_TODAY, HEALTH_SUMMARY, BALANCE_RING
+        val defaultBlocks = com.example.ui.resolveOrderedVisibleHubBlocks(repo.configFlow.value)
+        assertEquals(
+            listOf(
+                com.example.data.HubWidgetIds.TASKS_TODAY,
+                com.example.data.HubWidgetIds.HEALTH_SUMMARY,
+                com.example.data.HubWidgetIds.BALANCE_RING
+            ),
+            defaultBlocks
+        )
+
+        // 2. Reordering moves HEALTH_SUMMARY to the top and BALANCE_RING above TASKS_TODAY
+        repeat(6) {
+            repo.moveHubWidget(com.example.data.HubWidgetIds.BALANCE_RING, -1)
+        }
+        repeat(6) {
+            repo.moveHubWidget(com.example.data.HubWidgetIds.HEALTH_SUMMARY, -1)
+        }
+        val reorderedBlocks = com.example.ui.resolveOrderedVisibleHubBlocks(repo.configFlow.value)
+        assertEquals(
+            listOf(
+                com.example.data.HubWidgetIds.HEALTH_SUMMARY,
+                com.example.data.HubWidgetIds.BALANCE_RING,
+                com.example.data.HubWidgetIds.TASKS_TODAY
+            ),
+            reorderedBlocks
+        )
+
+        // 3. Disabling Finance on Hub hides BALANCE_RING while keeping HEALTH_SUMMARY and TASKS_TODAY ordered
+        repo.updateHubFinanceModule(false)
+        assertEquals(
+            listOf(
+                com.example.data.HubWidgetIds.HEALTH_SUMMARY,
+                com.example.data.HubWidgetIds.TASKS_TODAY
+            ),
+            com.example.ui.resolveOrderedVisibleHubBlocks(repo.configFlow.value)
+        )
+
+        // 4. Cloud payload exports hubFinanceEnabled, enabledHubWidgets, and hubWidgetOrder and restores cleanly
+        val cloudPayload = repo.currentMemberThemeProfilesPayload()
+        assertEquals(false, cloudPayload["hubFinanceEnabled"])
+
+        context.getSharedPreferences("aura_customization_prefs", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        val restoredRepo = CustomizationRepository(context)
+        restoredRepo.bindActiveMemberAndSyncHealthSettings(userId = "member_marcus", remoteMemberSettings = null)
+        restoredRepo.syncMemberThemeProfilesFromCloud(
+            userId = "member_marcus",
+            remoteData = cloudPayload
+        )
+
+        assertFalse(restoredRepo.configFlow.value.hubFinanceEnabled)
+        assertFalse(restoredRepo.configFlow.value.isHubFinanceVisible())
+        assertEquals(
+            listOf(
+                com.example.data.HubWidgetIds.HEALTH_SUMMARY,
+                com.example.data.HubWidgetIds.TASKS_TODAY
+            ),
+            com.example.ui.resolveOrderedVisibleHubBlocks(restoredRepo.configFlow.value)
+        )
+    }
+
+    @Test
+    fun universalAssistantEngine_resolvesContextualFollowUpsAndAnswersHealthQueriesSafely() {
+        val today = 20510L
+        val todayIso = com.example.data.DateCalendarUtils.formatIsoDate(today)
+        val ym = com.example.data.DateCalendarUtils.yearMonthFromEpochDay(today)
+        val txs = listOf(
+            com.example.data.FinanceTransaction(
+                id = "tx_food_1",
+                title = "Supermercado",
+                amountOriginal = 320.0,
+                amountBrl = 320.0,
+                type = "EXPENSE",
+                category = "Alimentação",
+                dateEpochDay = today - 1L,
+                yearMonth = ym
+            ),
+            com.example.data.FinanceTransaction(
+                id = "tx_home_1",
+                title = "Condomínio",
+                amountOriginal = 900.0,
+                amountBrl = 900.0,
+                type = "EXPENSE",
+                category = "Moradia",
+                dateEpochDay = today - 2L,
+                yearMonth = ym
+            )
+        )
+        val tasks = listOf(
+            com.example.data.TaskItem(
+                id = "t_today",
+                title = "Reunião Escolar",
+                dateEpochDay = today,
+                alarmHour = 14,
+                alarmMinute = 0
+            ),
+            com.example.data.TaskItem(
+                id = "t_tomorrow",
+                title = "Dentista",
+                dateEpochDay = today + 1L,
+                alarmHour = 10,
+                alarmMinute = 30
+            )
+        )
+        val healthState = com.example.data.HealthModuleState(
+            glucoseRecords = listOf(
+                com.example.data.GlucoseRecord(
+                    id = "g1",
+                    dateIso = todayIso,
+                    dateEpochDay = today,
+                    timeHHmm = "08:15",
+                    slot = "Jejum",
+                    valueMgDl = 94,
+                    notes = ""
+                )
+            ),
+            bloodPressureRecords = listOf(
+                com.example.data.BloodPressureRecord(
+                    id = "bp1",
+                    dateIso = todayIso,
+                    dateEpochDay = today,
+                    timeHHmm = "09:00",
+                    systolic = 118,
+                    diastolic = 76,
+                    pulseBpm = 68,
+                    notes = ""
+                )
+            ),
+            trackers = listOf(
+                com.example.data.DailyTrackerHabit(
+                    id = "water_1",
+                    title = "Água",
+                    emoji = "💧",
+                    unit = "copos",
+                    targetValue = 8
+                )
+            ),
+            trackerProgressByDate = mapOf(
+                todayIso to mapOf("water_1" to 5)
+            ),
+            babyVaccines = listOf(
+                com.example.data.BabyVaccineRecord(
+                    id = "v1",
+                    name = "Pentavalente",
+                    status = com.example.data.BabyVaccineStatus.PENDING
+                ),
+                com.example.data.BabyVaccineRecord(
+                    id = "v2",
+                    name = "BCG",
+                    status = com.example.data.BabyVaccineStatus.TAKEN
+                )
+            )
+        )
+
+        val snapshot = com.example.data.OmniAssistantDataSnapshot.buildFromAppState(
+            referenceEpochDay = today,
+            transactions = txs,
+            tasks = tasks,
+            muralItems = emptyList(),
+            healthState = healthState
+        )
+
+        // 1. Follow-up question after spending question ("E só em alimentação?")
+        val spendingHistory = listOf(
+            com.example.data.OmniAssistantConversationTurn(
+                userText = "Quanto gastei este mês?",
+                assistantReply = "Neste mês você gastou R$ 1.220,00."
+            )
+        )
+        assertTrue(
+            com.example.data.OmniUniversalAssistantEngine.isQuestionPhrase(
+                "E só em alimentação?",
+                spendingHistory
+            )
+        )
+        val resolvedFoodFollowUp = com.example.data.OmniUniversalAssistantEngine.resolveFollowUpQuestion(
+            "E só em alimentação?",
+            spendingHistory
+        )
+        assertTrue(resolvedFoodFollowUp.contains("alimentação", ignoreCase = true))
+        val foodAnswer = com.example.data.OmniUniversalAssistantEngine.answerQuestionFromSnapshotOffline(
+            question = "E só em alimentação?",
+            snapshot = snapshot,
+            conversationHistory = spendingHistory
+        )
+        assertTrue(foodAnswer.contains("320,00"))
+
+        // 2. Follow-up question after agenda question ("E amanhã?")
+        val agendaHistory = listOf(
+            com.example.data.OmniAssistantConversationTurn(
+                userText = "O que tem na agenda hoje?",
+                assistantReply = "Hoje você tem Reunião Escolar."
+            )
+        )
+        val tomorrowAnswer = com.example.data.OmniUniversalAssistantEngine.answerQuestionFromSnapshotOffline(
+            question = "E amanhã?",
+            snapshot = snapshot,
+            conversationHistory = agendaHistory
+        )
+        assertTrue(tomorrowAnswer.contains("Dentista"))
+
+        // 3. Health queries (glucose, blood pressure, water, vaccines)
+        assertTrue(
+            com.example.data.OmniUniversalAssistantEngine.answerQuestionFromSnapshotOffline(
+                question = "Qual minha última glicemia?",
+                snapshot = snapshot
+            ).contains("94 mg/dL")
+        )
+        assertTrue(
+            com.example.data.OmniUniversalAssistantEngine.answerQuestionFromSnapshotOffline(
+                question = "Como está minha pressão?",
+                snapshot = snapshot
+            ).contains("118/76")
+        )
+        assertTrue(
+            com.example.data.OmniUniversalAssistantEngine.answerQuestionFromSnapshotOffline(
+                question = "Quanta água bebi hoje?",
+                snapshot = snapshot
+            ).contains("5/8")
+        )
+        assertTrue(
+            com.example.data.OmniUniversalAssistantEngine.answerQuestionFromSnapshotOffline(
+                question = "Quantas vacinas pendentes?",
+                snapshot = snapshot
+            ).contains("1")
+        )
+
+        // 4. Privacy boundary: snapshot prompt context NEVER contains Private Diary references
+        val promptContext = snapshot.toCompactPromptContext()
+        assertFalse(promptContext.contains("diário", ignoreCase = true))
+        assertFalse(promptContext.contains("diary", ignoreCase = true))
+    }
 }

@@ -240,15 +240,15 @@ object OmniGuideCatalog {
             id = "guide_hub_basics",
             category = OmniGuideCategory.HUB,
             emoji = "🏠",
-            title = "Primeiros Passos, Hub Relâmpago & Pílula Recado (0)",
-            summary = "Mostra o essencial de hoje: pílula Recado (0) com telinha instantânea, resumo financeiro opcional no Hub, Agenda de Hoje com Google Maps e módulos de saúde ativos.",
+            title = "Primeiros Passos, Blocos do Hub & Pílula Recado (0)",
+            summary = "Mostra o essencial de hoje na ordem que você escolher (com sincronização em nuvem): pílula Recado (0) com edição, lembrete e Desfazer, resumo financeiro opcional, Agenda e Saúde.",
             steps = listOf(
-                "Toque na pílula 'Recado (0)' (com contagem dinâmica de recados ativos) para abrir a telinha rápida no próprio Hub, visualizar, concluir, remover ou adicionar novos recados na hora.",
-                "O card de Finanças no Hub agora é opcional: ative ou oculte em Perfil → Módulos & Meu Hub → 'Resumo de Finanças no Hub', mantendo a aba principal Finanças sempre intacta.",
-                "Use o ícone pequeno e discreto de caderno no topo para abrir seu Diário Privado, 'Dia Corrido' para foco imediato, '+' para criar itens e o Microfone para o Assistente Universal."
+                "Toque na pílula 'Recado (0)' para abrir a telinha rápida no próprio Hub: adicione recados com data/hora de lembrete opcional, edite recados na hora e desfaça exclusões ou conclusões com 1 toque.",
+                "Personalize quais blocos aparecem e em qual ordem em Perfil → Módulos & Meu Hub (incluindo exibir ou ocultar o Resumo de Finanças no Hub, mantendo a aba Finanças intacta) — suas preferências sincronizam na nuvem.",
+                "Use o ícone discreto de caderno no topo para abrir seu Diário Privado dedicado (com botão Voltar), 'Dia Corrido' para foco imediato, '+' para criar itens e o Microfone para o Assistente Universal."
             ),
-            quickTip = "Escolha quais módulos e widgets aparecem no seu Hub em Perfil → Módulos & Meu Hub.",
-            keywords = listOf("hub", "inicio", "pilulas", "recado", "recados", "financas opcional", "caderno", "diario", "dia corrido", "foco", "criar", "mais", "microfone", "mapa"),
+            quickTip = "A ordem e a visibilidade dos Blocos do Hub são salvas no seu perfil e acompanhadas na nuvem automaticamente.",
+            keywords = listOf("hub", "inicio", "blocos", "ordem", "pilulas", "recado", "recados", "editar", "desfazer", "financas opcional", "caderno", "diario", "dia corrido", "foco", "criar", "mais", "microfone", "mapa"),
             destination = OmniGuideDestination.HUB
         ),
 
@@ -257,15 +257,15 @@ object OmniGuideCatalog {
             id = "guide_voice_commands",
             category = OmniGuideCategory.AGENDA_VOICE,
             emoji = "🎙️",
-            title = "Assistente Universal Omni (Perguntas, Ações & Voz)",
-            summary = "Entende automaticamente se você fez uma pergunta sobre seus dados do app ou pediu para criar uma ou mais ações, com leitura em voz alta (TTS) e desfazer rápido.",
+            title = "Assistente Universal Omni (Perguntas, Contexto & Saúde)",
+            summary = "Entende perguntas sobre Finanças, Agenda, Compras, Contas a Vencer, Recados e Saúde, mantém memória curta para perguntas de continuação e executa ações simples ou múltiplas.",
             steps = listOf(
-                "Perguntas ('Quanto gastei hoje?', 'Qual meu saldo livre?', 'O que falta comprar?'): responde em um card claro com botões Ouvir/Parar, velocidade 1.0x/1.25x e 'Falar outra'.",
-                "Ações simples ou múltiplas ('Gastei 35 na farmácia e coloca dipirona na lista'): separa cada item, avisa se algum produto já estiver na lista e oferece Desfazer rápido no topo.",
-                "Privacidade garantida: o Assistente nunca lê nem tem acesso ao seu Diário Privado."
+                "Perguntas com continuação: pergunte 'Quanto gastei este mês?' e depois continue com 'E só em alimentação?' ou 'O que tem hoje?' seguido de 'E amanhã?'. Toque em 'Nova conversa' para limpar o contexto.",
+                "Consulte também sua Saúde ('Qual minha última glicemia?', 'Como está minha pressão?', 'Quanta água bebi hoje?', 'Quantas vacinas faltam?') e contas a vencer, com leitura em voz alta (TTS).",
+                "Ações simples ou múltiplas ('Gastei 35 na farmácia e coloca dipirona na lista') e atalho 'Lista de compras': separa cada item, avisa de duplicados e oferece Desfazer rápido. O Assistente nunca acessa seu Diário Privado."
             ),
-            quickTip = "Você pode usar os 4 chips rápidos (Gastos de hoje, Saldo livre, O que tem hoje?, Adicionar item) ou ativar a leitura automática em voz alta no card de resposta.",
-            keywords = listOf("voz", "microfone", "assistente", "comando", "pergunta", "ouvir", "tts", "falar", "refinar", "ia", "desfazer", "ainda vou pagar", "despesa", "gastei", "agenda", "alarme"),
+            quickTip = "Fale com calma: o microfone tolera pausas naturais sem cortar a frase no meio e mantém o texto capturado.",
+            keywords = listOf("voz", "microfone", "assistente", "comando", "pergunta", "contexto", "continuacao", "glicemia", "pressao", "agua", "vacinas", "saude", "ouvir", "tts", "falar", "refinar", "ia", "desfazer", "lista de compras", "despesa", "gastei", "agenda", "alarme"),
             actionLabel = "Abrir Assistente agora →",
             destination = OmniGuideDestination.VOICE_COMMAND
         ),
@@ -451,14 +451,14 @@ object OmniGuideCatalog {
             id = "guide_mural_shopping",
             category = OmniGuideCategory.MURAL_SHOPPING,
             emoji = "🛒",
-            title = "Compras & Casa (Acesso Direto sem PIN + Alerta de Repetido)",
-            summary = "A aba Compras abre direto na Lista de Compras sem pedir PIN, avisa automaticamente se um produto já está na lista (pendente ou no carrinho) e reúne Recados da família.",
+            title = "Lista de Compras Limpa (Sem PIN + Alerta de Repetido)",
+            summary = "A aba Compras abre direto na Lista de Compras com visual limpo (sem sub-abas empilhadas e sem pedir PIN), avisa se um produto já está na lista e facilita cotações e cupons.",
             steps = listOf(
-                "Toque em Compras na barra inferior para ver sua Lista de Compras imediatamente, sem passar pelo bloqueio do Diário.",
-                "Ao adicionar um item manualmente ou por voz, o Omni compara nomes (ignorando acentos e maiúsculas) e avisa se já existe pendente ou marcado no carrinho para você escolher entre Adicionar mesmo assim ou Não adicionar.",
-                "Use 'Cotar IA' e 'Cupom' no topo para estimar ou importar notas fiscais, e alterne para 'Recados' para bilhetes e alarmes da família."
+                "Toque em Compras na barra inferior para ver sua Lista de Compras imediatamente, sem barras extras no topo e sem passar pelo bloqueio do Diário.",
+                "Ao adicionar um item manualmente ou pelo atalho 'Lista de compras' do Microfone, o Omni compara nomes (ignorando acentos e maiúsculas) e avisa se já existe pendente ou no carrinho.",
+                "Use 'Cotar IA' e 'Cupom' no topo para estimar ou importar notas fiscais; os Recados da casa ficam sempre à mão na pílula 'Recado (0)' no Hub."
             ),
-            quickTip = "O menu '+' no topo agora tem grade rápida em 2 colunas para criar Tarefa, Gasto/Receita, Item na Lista, Recado, Nota no Diário ou abrir o Assistente de Voz.",
+            quickTip = "O menu '+' no topo tem grade rápida em 2 colunas para criar Tarefa, Gasto/Receita, Item na Lista, Recado, Nota no Diário ou abrir o Assistente de Voz.",
             keywords = listOf("compras", "casa", "mural", "mercado", "repetido", "duplicado", "carrinho", "corredor", "preco", "cupom", "nota fiscal", "recados", "prioridade"),
             destination = OmniGuideDestination.MURAL_SHOPPING
         ),
@@ -468,15 +468,15 @@ object OmniGuideCatalog {
             id = "guide_private_diary",
             category = OmniGuideCategory.DIARY,
             emoji = "📔",
-            title = "Diário Privado (Ícone de Caderno no Topo + PIN Isolado)",
-            summary = "Acesse pelo ícone pequeno e discreto de caderno na barra superior — 100% privado (nunca vai para a família nem para o Assistente de Voz), com PIN/Biometria exigido apenas ao abrir o Diário.",
+            title = "Diário Privado (Tela Dedicada + PIN Isolado)",
+            summary = "Acesse pelo ícone discreto de caderno na barra superior — tela dedicada com botão Voltar, 100% privada (nunca vai para a família nem para o Assistente de Voz) e PIN/Biometria isolado.",
             steps = listOf(
-                "Toque no ícone discreto de caderno no topo de qualquer tela (ou escolha 'Nota no Diário' no botão '+'): se o bloqueio estiver ativo, o desbloqueio por PIN/Biometria aparece primeiro, sem bloquear o restante do app.",
-                "Na barra silenciosa do topo do Diário, toque no Mês/Ano para abrir o calendário de dias escritos, na lupa para buscar, no envelope ✉️ para Cartas de Apoio IA ou no cadeado 🔒 para ativar/alterar o PIN/Biometria.",
+                "Toque no ícone discreto de caderno no topo de qualquer tela (ou escolha 'Nota no Diário' no botão '+'): se o bloqueio estiver ativo, o desbloqueio por PIN/Biometria aparece apenas para o Diário.",
+                "Na barra silenciosa do topo do Diário, use a seta Voltar para retornar exatamente à aba anterior, o Mês/Ano para o calendário, a lupa para buscar, o envelope ✉️ para Cartas de Apoio IA ou o cadeado 🔒 para o PIN/Biometria.",
                 "Toque em qualquer entrada do seu caderno para abrir o modo leitura limpo, editar ou gerar uma Carta de Apoio sobre aquele dia."
             ),
             quickTip = "O bloqueio por PIN/Biometria protege exclusivamente o Diário Privado, sem interferir no Hub, Agenda, Finanças ou Lista de Compras.",
-            keywords = listOf("diario", "privado", "caderno", "icone", "topo", "pin", "biometria", "carta", "apoio", "humor", "sintomas", "voz", "calendario", "ia"),
+            keywords = listOf("diario", "privado", "caderno", "icone", "topo", "voltar", "pin", "biometria", "carta", "apoio", "humor", "sintomas", "voz", "calendario", "ia"),
             destination = OmniGuideDestination.DIARY
         ),
 

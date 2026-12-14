@@ -67,11 +67,11 @@ data class AppReleaseMetadata(
             "Atualização oficial OTA do aplicativo Omni (Organização Familiar & Finanças)."
 
         const val RELEASE_NOTES_SIMPLE =
-            "• Módulo de Finanças no Hub agora é opcional: ative ou oculte o resumo financeiro do Hub em Perfil → Módulos & Meu Hub, mantendo a aba principal de Finanças intacta.\n" +
-            "• Novo ícone pequeno e discreto de caderno na barra superior para acessar o Diário Privado (exigindo PIN/Biometria apenas ao entrar no Diário, sem bloquear o restante do app).\n" +
-            "• Nova pílula \"Recado (0)\" no Hub com contagem dinâmica de recados ativos: toque para abrir uma telinha rápida (bottom sheet) para ver, concluir, remover e adicionar recados na hora.\n" +
-            "• Aba de Perfil/Conta ainda mais limpa, sem itens redundantes de Diário e Recados.\n" +
-            "• Guia \"Como Usar o Omni\" atualizado com as novidades do Hub, Diário e Recados."
+            "• Navegação mais limpa em Compras e Diário Privado: removemos as sub-abas redundantes no topo e transformamos o Diário em tela dedicada com botão Voltar (mantendo o PIN/Biometria isolado).\n" +
+            "• Blocos do Hub 100% funcionais e sincronizados na nuvem: agora a visibilidade e a ordem escolhidas em Perfil → Módulos & Meu Hub (incluindo o Finanças opcional no Hub) realmente reorganizam o Hub e acompanham seu perfil na nuvem.\n" +
+            "• Pílula \"Recado (0)\" turbinada: agora você pode editar recados na hora, agendar data e horário de lembrete opcional e usar o banner \"Desfazer\" em 1 toque ao concluir ou remover um recado.\n" +
+            "• Assistente Universal com memória curta e Saúde: faça perguntas de continuação (\"E só em alimentação?\", \"E amanhã?\") e consulte glicemia, pressão arterial, água de hoje, vacinas pendentes, contas a vencer e recados.\n" +
+            "• Modularização interna dos componentes do Hub, Diário e Saúde para manter o aplicativo rápido, estável e fácil de evoluir."
 
         const val DEFAULT_RELEASE_NOTES = RELEASE_NOTES_SIMPLE
 

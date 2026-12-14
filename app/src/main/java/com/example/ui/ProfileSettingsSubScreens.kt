@@ -580,6 +580,7 @@ internal fun ProfileModulesAndHubSubScreen(
     onSyncPregnancyConfigToCloud: (dppDate: String, comparisonMode: String) -> Unit,
     onSyncBabyIdentityToCloud: (babyName: String, babyGender: String) -> Unit,
     onSyncMemberHealthSettingsToCloud: (Map<String, Boolean>) -> Unit,
+    onSyncMemberThemeProfilesToCloud: () -> Unit = {},
     onSyncGeminiApiKeyToCloud: (String) -> Unit,
     onShowMessage: (String) -> Unit,
     onBack: () -> Unit
@@ -647,7 +648,10 @@ internal fun ProfileModulesAndHubSubScreen(
                                     )
                                 }
                                 IconButton(
-                                    onClick = { customizationRepo.moveHubWidget(widgetId, -1) },
+                                    onClick = {
+                                        customizationRepo.moveHubWidget(widgetId, -1)
+                                        onSyncMemberThemeProfilesToCloud()
+                                    },
                                     enabled = index > 0,
                                     modifier = Modifier
                                         .size(34.dp)
@@ -660,7 +664,10 @@ internal fun ProfileModulesAndHubSubScreen(
                                     )
                                 }
                                 IconButton(
-                                    onClick = { customizationRepo.moveHubWidget(widgetId, 1) },
+                                    onClick = {
+                                        customizationRepo.moveHubWidget(widgetId, 1)
+                                        onSyncMemberThemeProfilesToCloud()
+                                    },
                                     enabled = index < orderedIds.lastIndex,
                                     modifier = Modifier
                                         .size(34.dp)
@@ -676,6 +683,10 @@ internal fun ProfileModulesAndHubSubScreen(
                                     checked = isEnabled,
                                     onCheckedChange = { checked ->
                                         customizationRepo.toggleHubWidget(widgetId, checked)
+                                        onSyncMemberHealthSettingsToCloud(
+                                            customizationRepo.currentMemberHealthSettingsMap()
+                                        )
+                                        onSyncMemberThemeProfilesToCloud()
                                     },
                                     modifier = Modifier.testTag("toggle_widget_$widgetId")
                                 )
@@ -689,6 +700,10 @@ internal fun ProfileModulesAndHubSubScreen(
                     OutlinedButton(
                         onClick = {
                             customizationRepo.resetHubWidgetsToDefault()
+                            onSyncMemberHealthSettingsToCloud(
+                                customizationRepo.currentMemberHealthSettingsMap()
+                            )
+                            onSyncMemberThemeProfilesToCloud()
                             onShowMessage("Blocos do Hub restaurados para o padrão!")
                         },
                         shape = RoundedCornerShape(50),

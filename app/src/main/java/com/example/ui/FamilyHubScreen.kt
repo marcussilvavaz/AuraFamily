@@ -96,6 +96,7 @@ import com.example.data.FamilyMuralItem
 import com.example.data.FinanceScopeResolver
 import com.example.data.FinanceTransaction
 import com.example.data.Household
+import com.example.data.HubWidgetIds
 import com.example.data.LoanRecord
 import com.example.data.MuralImportanceLevel
 import com.example.data.PrivacyScope
@@ -137,18 +138,6 @@ private fun hubOrganicExitTransition(): ExitTransition =
         animationSpec = tween(durationMillis = 160, easing = FastOutLinearInEasing)
     )
 
-fun formatHubRecadoPillLabel(activeNotesCount: Int): String =
-    "Recado (${activeNotesCount.coerceAtLeast(0)})"
-
-fun filterActiveHubRecados(muralItems: List<FamilyMuralItem>): List<FamilyMuralItem> =
-    muralItems
-        .filter { (it.isNote || it.category.equals("Recados", ignoreCase = true)) && !it.done }
-        .sortedWith(
-            compareByDescending<FamilyMuralItem> { it.pinned }
-                .thenByDescending { MuralImportanceLevel.rank(it.importanceLevel) }
-                .thenByDescending { it.createdAtEpochMs }
-        )
-
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun FamilyHubScreen(
@@ -188,6 +177,21 @@ fun FamilyHubScreen(
     onDeleteMuralItem: (String) -> Unit = {},
     onAddQuickMuralItem: (title: String, category: String, quantity: String) -> Unit = { _, _, _ -> },
     onAddQuickMuralNote: (title: String, importanceLevel: String) -> Unit = { _, _ -> },
+    onAddQuickMuralNoteWithSchedule: ((
+        title: String,
+        importanceLevel: String,
+        dueDateBr: String,
+        dueTimeHHmm: String,
+        alarmEnabled: Boolean
+    ) -> Unit)? = null,
+    onUpdateMuralItem: ((
+        itemId: String,
+        title: String,
+        importanceLevel: String,
+        dueDateBr: String,
+        dueTimeHHmm: String,
+        alarmEnabled: Boolean
+    ) -> Unit)? = null,
     customizationRepo: com.example.data.CustomizationRepository? = null,
     onSyncPregnancyConfigToCloud: (dppDate: String, comparisonMode: String) -> Unit = { _, _ -> },
     onSyncBabyIdentityToCloud: (babyName: String, babyGender: String) -> Unit = { _, _ -> }
@@ -577,8 +581,8 @@ fun FamilyHubScreen(
                         }
                     }
 
-                    // Multi-member filter pills (hidden in Solo mode)
-                    if (isMultiMemberFamily) {
+                    // Multi-member filter pills (hidden in Solo mode or if FAMILY_COLORS widget disabled)
+                    if (isMultiMemberFamily && HubWidgetIds.FAMILY_COLORS in customizationConfig.enabledHubWidgets) {
                         item(key = "hub_member_filter_all") {
                             Surface(
                                 shape = organicButtonShape,
@@ -789,15 +793,17 @@ fun FamilyHubScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Pill 1: Compras
-                item(key = "pill_shopping") {
-                    HubQuickStatusPill(
-                        text = "🛒 $pendingShoppingCount Compras",
-                        accentColor = Color(customizationConfig.diaryColorHex.toInt()),
-                        highlighted = false,
-                        onClick = onOpenShoppingListScreen,
-                        testTag = "hub_pill_shopping"
-                    )
+                // Pill 1: Compras (respects SHOPPING_LIST Hub block toggle)
+                if (HubWidgetIds.SHOPPING_LIST in customizationConfig.enabledHubWidgets) {
+                    item(key = "pill_shopping") {
+                        HubQuickStatusPill(
+                            text = "🛒 $pendingShoppingCount Compras",
+                            accentColor = Color(customizationConfig.diaryColorHex.toInt()),
+                            highlighted = false,
+                            onClick = onOpenShoppingListScreen,
+                            testTag = "hub_pill_shopping"
+                        )
+                    }
                 }
 
                 // Pill 2: Recado (0) — abre bottom sheet rápido de recados na hora
@@ -873,567 +879,578 @@ fun FamilyHubScreen(
             }
         }
 
-        // 4. CARD RESUMO FINANCEIRO OPCIONAL NO HUB (1 card limpo em destaque, tnum, olho de privacidade)
-        if (customizationConfig.isHubFinanceVisible()) {
-            item(key = "hub_finance_hero_card") {
-                val nextBill = pendingSubscriptions.firstOrNull()
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onOpenFinanceScreen(0) }
-                    .testTag("smartwatch_widget_balance"),
-                shape = RoundedCornerShape(cardRadius),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(
-                    defaultElevation = com.example.ui.theme.omniOrganicCardElevationDp(defaultDp = 2.dp)
-                )
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "Saldo em Contas",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            IconButton(
-                                onClick = onToggleFinancePrivacy,
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .testTag("hub_toggle_finance_privacy_btn")
-                            ) {
-                                Icon(
-                                    imageVector = if (hideFinanceValues) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                    contentDescription = if (hideFinanceValues) "Mostrar valores financeiros" else "Ocultar valores financeiros",
-                                    tint = financeAccentColor,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+        // 4–6. BLOCOS PRINCIPAIS DO HUB (respeita ordem e visibilidade configuradas em "Blocos do Hub")
+        val orderedHubBlocks = resolveOrderedVisibleHubBlocks(customizationConfig)
+        orderedHubBlocks.forEach { blockId ->
+            when (blockId) {
+                HubWidgetIds.BALANCE_RING -> {
+                    item(key = "hub_finance_hero_card") {
+                        val nextBill = if (HubWidgetIds.BILLS_CURRENCY in customizationConfig.enabledHubWidgets) {
+                            pendingSubscriptions.firstOrNull()
+                        } else {
+                            null
                         }
-
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = financeAccentColor.copy(alpha = 0.14f),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable { onOpenNewTransactionDialog() }
-                                .testTag("hub_quick_add_transaction_btn")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = "Novo lançamento",
-                                    tint = financeAccentColor,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = "Lançar",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = financeAccentColor,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
-
-                    if (hasMixedFinanceScopes) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            listOf(
-                                "ALL" to "Tudo",
-                                PrivacyScope.FAMILY to "Família",
-                                PrivacyScope.PERSONAL to "Só Meu"
-                            ).forEach { (key, label) ->
-                                val selected = hubFinanceScope == key
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = if (selected) {
-                                        financeAccentColor.copy(alpha = 0.16f)
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                                    },
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .clickable { hubFinanceScope = key }
-                                        .testTag("hub_finance_scope_$key")
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) financeAccentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Text(
-                        text = formatCurrencyBrl(totalAccountsBalanceBrl, hideFinanceValues),
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontFeatureSettings = "tnum"
-                        ),
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (totalAccountsBalanceBrl >= 0) IncomeEmerald else ExpenseCoral,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Livre do mês",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = formatCurrencyBrl(realFreeMonthlyBalanceBrl, hideFinanceValues),
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (realFreeMonthlyBalanceBrl >= 0) IncomeEmerald else ExpenseCoral,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            horizontalAlignment = Alignment.End
-                        ) {
-                            Text(
-                                text = "Gastos do mês",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = formatCurrencyBrl(totalExpensesBrl, hideFinanceValues),
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    if (nextBill != null) {
-                        Row(
+                        Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onOpenFinanceScreen(2) }
-                                .padding(top = 2.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                                .clickable { onOpenFinanceScreen(0) }
+                                .testTag("smartwatch_widget_balance"),
+                            shape = RoundedCornerShape(cardRadius),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            elevation = CardDefaults.cardElevation(
+                                defaultElevation = com.example.ui.theme.omniOrganicCardElevationDp(defaultDp = 2.dp)
+                            )
                         ) {
-                            Text(
-                                text = "Próxima fixa: Dia ${nextBill.dueDayOfMonth} • ${nextBill.title}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = formatCurrencyBrl(nextBill.amountBrl, hideFinanceValues),
-                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                color = financeAccentColor,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
-            }
-            }
-        }
-
-        // 5. AGENDA DE HOJE / PRÓXIMOS COMPROMISSOS (lista limpa direto no fundo com divisores finos)
-        item(key = "hub_today_agenda_section") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("smartwatch_widget_tasks"),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = if (showingTodayHeader) "Agenda de Hoje" else "Próximos Compromissos",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        if (busyDayFocusMode) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = ExpenseCoral.copy(alpha = 0.16f)
-                            ) {
-                                Text(
-                                    text = "Foco",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = ExpenseCoral,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        TextButton(
-                            onClick = onOpenAgendaScreen,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            modifier = Modifier.testTag("hub_open_agenda_btn")
-                        ) {
-                            Text(
-                                text = "Ver Agenda",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = agendaAccentColor,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                            Spacer(modifier = Modifier.width(2.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = null,
-                                tint = agendaAccentColor,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = onOpenNewTaskDialog,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("quick_add_task_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = "Nova tarefa",
-                                tint = agendaAccentColor
-                            )
-                        }
-                    }
-                }
-
-                if (visibleHubTasks.isEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { onOpenNewTaskDialog() }
-                            .padding(vertical = 12.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = if (busyDayFocusMode) {
-                                "Sem pendências para hoje."
-                            } else {
-                                "Nenhum compromisso pendente."
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "+ Novo",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = agendaAccentColor
-                        )
-                    }
-                } else {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        visibleHubTasks.forEachIndexed { index, task ->
-                            val taskColor = if (task.assignedMemberColorHex != 0L) {
-                                Color(task.assignedMemberColorHex.toInt())
-                            } else {
-                                agendaAccentColor
-                            }
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onToggleTask(task) }
-                                    .padding(vertical = 10.dp, horizontal = 2.dp)
-                                    .testTag("hub_quick_task_${task.id}"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(
-                                    imageVector = if (task.completed) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                                    contentDescription = if (task.completed) "Reabrir tarefa" else "Concluir tarefa",
-                                    tint = if (task.completed) IncomeEmerald else taskColor,
-                                    modifier = Modifier.size(22.dp)
-                                )
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = task.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (task.completed) FontWeight.Normal else FontWeight.SemiBold,
-                                        color = if (task.completed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                                        textDecoration = if (task.completed) TextDecoration.LineThrough else TextDecoration.None,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    val timeStr = if (task.alarmEnabled || task.alarmHour > 0 || task.alarmMinute > 0) {
-                                        DateCalendarUtils.formatTime(task.alarmHour.toInt(), task.alarmMinute.toInt())
-                                    } else {
-                                        ""
-                                    }
-                                    val dateStr = if (task.dateEpochDay != todayEpoch) {
-                                        DateCalendarUtils.formatEpochDayPt(task.dateEpochDay)
-                                    } else {
-                                        ""
-                                    }
-                                    val metaParts = buildList {
-                                        if (timeStr.isNotBlank()) add(timeStr)
-                                        if (dateStr.isNotBlank()) add(dateStr)
-                                        if (isMultiMemberFamily && task.assignedMemberName.isNotBlank()) add(task.assignedMemberName)
-                                        if (task.location.isNotBlank()) add(task.location)
-                                    }
-                                    if (metaParts.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
                                         Text(
-                                            text = metaParts.joinToString(" • "),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            text = "Saldo em Contas",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                        IconButton(
+                                            onClick = onToggleFinancePrivacy,
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .testTag("hub_toggle_finance_privacy_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (hideFinanceValues) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                                contentDescription = if (hideFinanceValues) "Mostrar valores financeiros" else "Ocultar valores financeiros",
+                                                tint = financeAccentColor,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
-                                }
 
-                                if (task.location.isNotBlank()) {
                                     Surface(
                                         shape = RoundedCornerShape(50),
-                                        color = agendaAccentColor.copy(alpha = 0.12f),
+                                        color = financeAccentColor.copy(alpha = 0.14f),
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(50))
-                                            .clickable {
-                                                val mapQuery = task.location
-                                                runCatching {
-                                                    val mapUri = Uri.parse("geo:0,0?q=${Uri.encode(mapQuery)}")
-                                                    context.startActivity(
-                                                        Intent(Intent.ACTION_VIEW, mapUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                    )
-                                                }.onFailure {
-                                                    val webUri = Uri.parse("https://www.google.com/maps/search/?api=1&query=${Uri.encode(mapQuery)}")
-                                                    context.startActivity(
-                                                        Intent(Intent.ACTION_VIEW, webUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                    )
-                                                }
-                                            }
-                                            .testTag("hub_open_google_maps_btn")
+                                            .clickable { onOpenNewTransactionDialog() }
+                                            .testTag("hub_quick_add_transaction_btn")
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.Map,
-                                                contentDescription = "Abrir no Google Maps",
-                                                tint = agendaAccentColor,
-                                                modifier = Modifier.size(13.dp)
+                                                imageVector = Icons.Default.Add,
+                                                contentDescription = "Novo lançamento",
+                                                tint = financeAccentColor,
+                                                modifier = Modifier.size(14.dp)
                                             )
                                             Text(
-                                                text = "Mapa",
+                                                text = "Lançar",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
-                                                color = agendaAccentColor,
+                                                color = financeAccentColor,
                                                 maxLines = 1,
                                                 softWrap = false
                                             )
                                         }
                                     }
                                 }
-                            }
-                            if (index < visibleHubTasks.lastIndex) {
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f)
+
+                                if (hasMixedFinanceScopes) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        listOf(
+                                            "ALL" to "Tudo",
+                                            PrivacyScope.FAMILY to "Família",
+                                            PrivacyScope.PERSONAL to "Só Meu"
+                                        ).forEach { (key, label) ->
+                                            val selected = hubFinanceScope == key
+                                            Surface(
+                                                shape = RoundedCornerShape(50),
+                                                color = if (selected) {
+                                                    financeAccentColor.copy(alpha = 0.16f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                                },
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(50))
+                                                    .clickable { hubFinanceScope = key }
+                                                    .testTag("hub_finance_scope_$key")
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (selected) financeAccentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Text(
+                                    text = formatCurrencyBrl(totalAccountsBalanceBrl, hideFinanceValues),
+                                    style = MaterialTheme.typography.headlineMedium.copy(
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (totalAccountsBalanceBrl >= 0) IncomeEmerald else ExpenseCoral,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Livre do mês",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = formatCurrencyBrl(realFreeMonthlyBalanceBrl, hideFinanceValues),
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (realFreeMonthlyBalanceBrl >= 0) IncomeEmerald else ExpenseCoral,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        horizontalAlignment = Alignment.End
+                                    ) {
+                                        Text(
+                                            text = "Gastos do mês",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = formatCurrencyBrl(totalExpensesBrl, hideFinanceValues),
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                if (nextBill != null) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { onOpenFinanceScreen(2) }
+                                            .padding(top = 2.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Próxima fixa: Dia ${nextBill.dueDayOfMonth} • ${nextBill.title}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = formatCurrencyBrl(nextBill.amountBrl, hideFinanceValues),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            color = financeAccentColor,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            }
-        }
 
-        // 6. BLOCOS DE SAÚDE ATIVOS (OCULTOS 100% SE DESATIVADOS PELO MEMBRO)
-        if (customizationConfig.pregnancyEnabled) {
-            item(key = "hub_bento_pregnancy_dpp") {
-                val effectiveDppDate = household.pregnancyDppDate.ifBlank { customizationConfig.pregnancyDppDate }
-                val effectiveComparisonMode = household.pregnancyComparisonMode.ifBlank {
-                    customizationConfig.pregnancyComparisonMode.ifBlank { "Todos" }
-                }
-                val effectiveBabyName = customizationConfig.babyName.ifBlank { household.babyName }
-                val effectiveBabyGender = customizationConfig.babyGender.ifBlank { household.babyGender.ifBlank { "SURPRESA" } }
-                OmniPregnancyHeroCard(
-                    dppDateRaw = effectiveDppDate,
-                    comparisonMode = effectiveComparisonMode,
-                    accentColor = Color(0xFFD84B72),
-                    babyName = effectiveBabyName,
-                    babyGender = effectiveBabyGender,
-                    expandableInHub = true,
-                    initiallyExpanded = isCardExpanded("PREGNANCY_HERO"),
-                    onSelectComparisonMode = { newMode ->
-                        customizationRepo?.updatePregnancyComparisonMode(newMode)
-                        onSyncPregnancyConfigToCloud(effectiveDppDate, newMode)
-                    },
-                    onOpenEditDpp = { showEditPregnancyDppDialog = true }
-                )
-            }
-        }
-
-        if (customizationConfig.diabetesEnabled) {
-            item(key = "hub_compact_diabetes_strip") {
-                Surface(
-                    shape = RoundedCornerShape(cardRadius),
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 1.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenHealthScreen() }
-                        .testTag("smartwatch_widget_health")
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                HubWidgetIds.TASKS_TODAY -> {
+                    item(key = "hub_today_agenda_section") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("smartwatch_widget_tasks"),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = latestGlucose?.let {
-                                        "🩸 ${it.valueMgDl} mg/dL • ${it.slot} (${it.timeHHmm})"
-                                    } ?: "🩸 Glicemia & Insulina",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "💉 $latestInsulinBanner",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = if (showingTodayHeader) "Agenda de Hoje" else "Próximos Compromissos",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    if (busyDayFocusMode) {
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = ExpenseCoral.copy(alpha = 0.16f)
+                                        ) {
+                                            Text(
+                                                text = "Foco",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = ExpenseCoral,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    TextButton(
+                                        onClick = onOpenAgendaScreen,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier.testTag("hub_open_agenda_btn")
+                                    ) {
+                                        Text(
+                                            text = "Ver Agenda",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = agendaAccentColor,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                        Spacer(modifier = Modifier.width(2.dp))
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                            contentDescription = null,
+                                            tint = agendaAccentColor,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = onOpenNewTaskDialog,
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .testTag("quick_add_task_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Add,
+                                            contentDescription = "Nova tarefa",
+                                            tint = agendaAccentColor
+                                        )
+                                    }
+                                }
                             }
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = "Abrir Saúde",
-                                tint = healthAccentColor,
-                                modifier = Modifier.size(18.dp)
+
+                            if (visibleHubTasks.isEmpty()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onOpenNewTaskDialog() }
+                                        .padding(vertical = 12.dp, horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = if (busyDayFocusMode) {
+                                            "Sem pendências para hoje."
+                                        } else {
+                                            "Nenhum compromisso pendente."
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "+ Novo",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = agendaAccentColor
+                                    )
+                                }
+                            } else {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    visibleHubTasks.forEachIndexed { index, task ->
+                                        val taskColor = if (task.assignedMemberColorHex != 0L) {
+                                            Color(task.assignedMemberColorHex.toInt())
+                                        } else {
+                                            agendaAccentColor
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .minimumInteractiveComponentSize()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable { onToggleTask(task) }
+                                                .padding(vertical = 10.dp, horizontal = 2.dp)
+                                                .testTag("hub_quick_task_${task.id}"),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (task.completed) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                                contentDescription = if (task.completed) "Reabrir tarefa" else "Concluir tarefa",
+                                                tint = if (task.completed) IncomeEmerald else taskColor,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = task.title,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = if (task.completed) FontWeight.Normal else FontWeight.SemiBold,
+                                                    color = if (task.completed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                                    textDecoration = if (task.completed) TextDecoration.LineThrough else TextDecoration.None,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                val timeStr = if (task.alarmEnabled || task.alarmHour > 0 || task.alarmMinute > 0) {
+                                                    DateCalendarUtils.formatTime(task.alarmHour.toInt(), task.alarmMinute.toInt())
+                                                } else {
+                                                    ""
+                                                }
+                                                val dateStr = if (task.dateEpochDay != todayEpoch) {
+                                                    DateCalendarUtils.formatEpochDayPt(task.dateEpochDay)
+                                                } else {
+                                                    ""
+                                                }
+                                                val metaParts = buildList {
+                                                    if (timeStr.isNotBlank()) add(timeStr)
+                                                    if (dateStr.isNotBlank()) add(dateStr)
+                                                    if (isMultiMemberFamily && task.assignedMemberName.isNotBlank()) add(task.assignedMemberName)
+                                                    if (task.location.isNotBlank()) add(task.location)
+                                                }
+                                                if (metaParts.isNotEmpty()) {
+                                                    Text(
+                                                        text = metaParts.joinToString(" • "),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+
+                                            if (task.location.isNotBlank()) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(50),
+                                                    color = agendaAccentColor.copy(alpha = 0.12f),
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(50))
+                                                        .clickable {
+                                                            val mapQuery = task.location
+                                                            runCatching {
+                                                                val mapUri = Uri.parse("geo:0,0?q=${Uri.encode(mapQuery)}")
+                                                                context.startActivity(
+                                                                    Intent(Intent.ACTION_VIEW, mapUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                                )
+                                                            }.onFailure {
+                                                                val webUri = Uri.parse("https://www.google.com/maps/search/?api=1&query=${Uri.encode(mapQuery)}")
+                                                                context.startActivity(
+                                                                    Intent(Intent.ACTION_VIEW, webUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                                )
+                                                            }
+                                                        }
+                                                        .testTag("hub_open_google_maps_btn")
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Map,
+                                                            contentDescription = "Abrir no Google Maps",
+                                                            tint = agendaAccentColor,
+                                                            modifier = Modifier.size(13.dp)
+                                                        )
+                                                        Text(
+                                                            text = "Mapa",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = agendaAccentColor,
+                                                            maxLines = 1,
+                                                            softWrap = false
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (index < visibleHubTasks.lastIndex) {
+                                            HorizontalDivider(
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HubWidgetIds.HEALTH_SUMMARY -> {
+                    if (customizationConfig.pregnancyEnabled) {
+                        item(key = "hub_bento_pregnancy_dpp") {
+                            val effectiveDppDate = household.pregnancyDppDate.ifBlank { customizationConfig.pregnancyDppDate }
+                            val effectiveComparisonMode = household.pregnancyComparisonMode.ifBlank {
+                                customizationConfig.pregnancyComparisonMode.ifBlank { "Todos" }
+                            }
+                            val effectiveBabyName = customizationConfig.babyName.ifBlank { household.babyName }
+                            val effectiveBabyGender = customizationConfig.babyGender.ifBlank { household.babyGender.ifBlank { "SURPRESA" } }
+                            OmniPregnancyHeroCard(
+                                dppDateRaw = effectiveDppDate,
+                                comparisonMode = effectiveComparisonMode,
+                                accentColor = Color(0xFFD84B72),
+                                babyName = effectiveBabyName,
+                                babyGender = effectiveBabyGender,
+                                expandableInHub = true,
+                                initiallyExpanded = isCardExpanded("PREGNANCY_HERO"),
+                                onSelectComparisonMode = { newMode ->
+                                    customizationRepo?.updatePregnancyComparisonMode(newMode)
+                                    onSyncPregnancyConfigToCloud(effectiveDppDate, newMode)
+                                },
+                                onOpenEditDpp = { showEditPregnancyDppDialog = true }
                             )
                         }
+                    }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    hubPreselectedSlot = DiabetesSlotCatalog.JEJUM
-                                    showHubGlucoseModal = true
-                                },
-                                shape = RoundedCornerShape(50),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    if (customizationConfig.diabetesEnabled) {
+                        item(key = "hub_compact_diabetes_strip") {
+                            Surface(
+                                shape = RoundedCornerShape(cardRadius),
+                                color = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 1.dp,
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("hub_expanded_add_glucose_btn")
+                                    .fillMaxWidth()
+                                    .clickable { onOpenHealthScreen() }
+                                    .testTag("smartwatch_widget_health")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.WaterDrop,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = "+ Medir",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                            FilledTonalButton(
-                                onClick = { showHubInsulinModal = true },
-                                shape = RoundedCornerShape(50),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("hub_expanded_add_insulin_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Medication,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = "+ Insulina",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = latestGlucose?.let {
+                                                    "🩸 ${it.valueMgDl} mg/dL • ${it.slot} (${it.timeHHmm})"
+                                                } ?: "🩸 Glicemia & Insulina",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "💉 $latestInsulinBanner",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                            contentDescription = "Abrir Saúde",
+                                            tint = healthAccentColor,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                hubPreselectedSlot = DiabetesSlotCatalog.JEJUM
+                                                showHubGlucoseModal = true
+                                            },
+                                            shape = RoundedCornerShape(50),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("hub_expanded_add_glucose_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.WaterDrop,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text(
+                                                text = "+ Medir",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                        FilledTonalButton(
+                                            onClick = { showHubInsulinModal = true },
+                                            shape = RoundedCornerShape(50),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("hub_expanded_add_insulin_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Medication,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text(
+                                                text = "+ Insulina",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1535,9 +1552,21 @@ fun FamilyHubScreen(
                 onAddQuickMuralNote(title, importanceLevel)
                 triggerFeedback("📌 Recado adicionado!")
             },
+            onAddRecadoWithSchedule = onAddQuickMuralNoteWithSchedule?.let { handler ->
+                { title, importanceLevel, dueDateBr, dueTimeHHmm, alarmEnabled ->
+                    handler(title, importanceLevel, dueDateBr, dueTimeHHmm, alarmEnabled)
+                    triggerFeedback("📌 Recado salvo com lembrete!")
+                }
+            },
+            onUpdateRecado = onUpdateMuralItem?.let { handler ->
+                { itemId, title, importanceLevel, dueDateBr, dueTimeHHmm, alarmEnabled ->
+                    handler(itemId, title, importanceLevel, dueDateBr, dueTimeHHmm, alarmEnabled)
+                    triggerFeedback("✏️ Recado atualizado!")
+                }
+            },
             onCompleteRecado = { noteId ->
                 onToggleMuralItem(noteId)
-                triggerFeedback("✅ Recado concluído!")
+                triggerFeedback("✅ Recado atualizado!")
             },
             onDeleteRecado = { noteId ->
                 onDeleteMuralItem(noteId)
@@ -1548,263 +1577,3 @@ fun FamilyHubScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun HubRecadosQuickBottomSheet(
-    activeNotes: List<FamilyMuralItem>,
-    accentColor: Color,
-    onAddRecado: (title: String, importanceLevel: String) -> Unit,
-    onCompleteRecado: (String) -> Unit,
-    onDeleteRecado: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var newRecadoText by remember { mutableStateOf("") }
-    var selectedImportance by remember { mutableStateOf(MuralImportanceLevel.NORMAL) }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp)
-                .padding(bottom = 24.dp)
-                .testTag("hub_recados_bottom_sheet"),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "📌 Recados da Família (${activeNotes.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Text(
-                        text = "Visualize, conclua ou adicione um recado rápido na hora",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("hub_recados_sheet_close_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Fechar recados"
-                    )
-                }
-            }
-
-            // Formulário rápido de novo recado
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = newRecadoText,
-                    onValueChange = { newRecadoText = it },
-                    placeholder = { Text("Escreva um novo recado...") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("hub_recado_input")
-                )
-                Button(
-                    onClick = {
-                        val clean = newRecadoText.trim()
-                        if (clean.isNotBlank()) {
-                            onAddRecado(clean, selectedImportance)
-                            newRecadoText = ""
-                            selectedImportance = MuralImportanceLevel.NORMAL
-                        }
-                    },
-                    enabled = newRecadoText.trim().isNotBlank(),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.testTag("hub_recado_add_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Adicionar", fontWeight = FontWeight.Bold)
-                }
-            }
-
-            // Nível de importância rápido
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                listOf(
-                    MuralImportanceLevel.NORMAL to "Normal",
-                    MuralImportanceLevel.IMPORTANTE to "⚠️ Importante",
-                    MuralImportanceLevel.MUITO_IMPORTANTE to "🚨 Urgente"
-                ).forEach { (levelKey, label) ->
-                    FilterChip(
-                        selected = selectedImportance == levelKey,
-                        onClick = { selectedImportance = levelKey },
-                        label = {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (selectedImportance == levelKey) FontWeight.ExtraBold else FontWeight.Medium
-                            )
-                        },
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier.testTag("hub_recado_importance_$levelKey")
-                    )
-                }
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-            if (activeNotes.isEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("hub_recados_empty_state")
-                ) {
-                    Text(
-                        text = "Nenhum recado ativo no momento. Digite acima para deixar um recado para a casa.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(14.dp)
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height((activeNotes.size * 72).coerceIn(110, 320).dp)
-                        .testTag("hub_recados_active_list"),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(activeNotes, key = { it.id }) { note ->
-                        val isUrgent = note.importanceLevel == MuralImportanceLevel.MUITO_IMPORTANTE
-                        val isImportant = note.importanceLevel == MuralImportanceLevel.IMPORTANTE
-                        val noteAccent = when {
-                            isUrgent -> ExpenseCoral
-                            isImportant -> Color(0xFFD97706)
-                            else -> accentColor
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                            border = BorderStroke(
-                                width = if (isUrgent) 1.dp else 0.5.dp,
-                                color = if (isUrgent) ExpenseCoral.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("hub_recado_item_${note.id}")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                IconButton(
-                                    onClick = { onCompleteRecado(note.id) },
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .testTag("hub_recado_complete_${note.id}")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.CheckCircle,
-                                        contentDescription = "Concluir recado",
-                                        tint = IncomeEmerald,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = note.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    val metaParts = buildList {
-                                        if (isUrgent) add("🚨 Urgente")
-                                        else if (isImportant) add("⚠️ Importante")
-                                        if (note.addedBy.isNotBlank()) add("por ${note.addedBy}")
-                                    }
-                                    if (metaParts.isNotEmpty()) {
-                                        Text(
-                                            text = metaParts.joinToString(" • "),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = noteAccent
-                                        )
-                                    }
-                                }
-                                IconButton(
-                                    onClick = { onDeleteRecado(note.id) },
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .testTag("hub_recado_delete_${note.id}")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.DeleteOutline,
-                                        contentDescription = "Remover recado",
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HubQuickStatusPill(
-    text: String,
-    accentColor: Color,
-    highlighted: Boolean,
-    onClick: () -> Unit,
-    testTag: String
-) {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = if (highlighted) accentColor.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = if (highlighted) 1.dp else 0.75.dp,
-            color = if (highlighted) accentColor.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-        ),
-        tonalElevation = if (highlighted) 0.dp else 1.dp,
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .clickable(onClick = onClick)
-            .testTag(testTag)
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            color = if (highlighted) accentColor else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
-        )
-    }
-}

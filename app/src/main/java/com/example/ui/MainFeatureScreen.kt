@@ -189,6 +189,7 @@ fun MainFeatureScreen(
     var diarySubTabTrigger by rememberSaveable { mutableIntStateOf(0) }
     var diaryNewEntryTrigger by rememberSaveable { mutableIntStateOf(0) }
     var currentActiveDiarySubTab by rememberSaveable { mutableIntStateOf(1) }
+    var previousNonDiaryTab by rememberSaveable { mutableIntStateOf(0) }
     var profileExpandSectionIndex by remember { mutableIntStateOf(0) }
     var profileExpandSectionTrigger by rememberSaveable { mutableIntStateOf(0) }
 
@@ -576,6 +577,9 @@ fun MainFeatureScreen(
                     },
                     onSyncMemberHealthSettingsToCloud = { settingsMap ->
                         viewModel.syncMemberHealthSettingsToCloud(settingsMap)
+                        viewModel.syncMemberThemeProfilesToCloud(
+                            customizationRepo.currentMemberThemeProfilesPayload()
+                        )
                     },
                     onSavePriceSearchCity = { city ->
                         viewModel.updatePriceSearchCity(context, city, showConfirmationBanner = false)
@@ -1097,10 +1101,19 @@ fun MainFeatureScreen(
                                         .size(32.dp)
                                         .clip(CircleShape)
                                         .clickable {
-                                            diaryInitialSubTab = 0
-                                            diaryNewEntryTrigger = 0
-                                            diarySubTabTrigger++
-                                            currentTab = 6
+                                            if (isDiaryActive) {
+                                                currentTab = previousNonDiaryTab
+                                                diaryInitialSubTab = 1
+                                                diarySubTabTrigger++
+                                            } else {
+                                                if (currentTab != 6 || currentActiveDiarySubTab != 0) {
+                                                    previousNonDiaryTab = currentTab
+                                                }
+                                                diaryInitialSubTab = 0
+                                                diaryNewEntryTrigger = 0
+                                                diarySubTabTrigger++
+                                                currentTab = 6
+                                            }
                                         }
                                         .testTag("top_bar_open_diary_btn")
                                 ) {
@@ -1403,6 +1416,7 @@ fun MainFeatureScreen(
                                 onNextShiftQuote = { diaryRepo.refreshShiftQuote(forceNewQuote = true) },
                                 onOpenHealthScreen = { currentTab = 5 },
                                 onOpenDiaryScreen = {
+                                    previousNonDiaryTab = 0
                                     diaryInitialSubTab = 0
                                     diaryNewEntryTrigger = 0
                                     diarySubTabTrigger++
@@ -1480,6 +1494,50 @@ fun MainFeatureScreen(
                                         pinned = importanceLevel == com.example.data.MuralImportanceLevel.MUITO_IMPORTANTE,
                                         importanceLevel = importanceLevel
                                     )
+                                },
+                                onAddQuickMuralNoteWithSchedule = { title, importanceLevel, dueDateBr, dueTimeHHmm, alarmEnabled ->
+                                    viewModel.addMuralItem(
+                                        context = context,
+                                        title = title,
+                                        category = "Recados",
+                                        addedBy = customizationConfig.profileName.ifBlank { "Família" },
+                                        addedByColorHex = customizationConfig.profileColorHex,
+                                        isNote = true,
+                                        pinned = importanceLevel == com.example.data.MuralImportanceLevel.MUITO_IMPORTANTE,
+                                        importanceLevel = importanceLevel,
+                                        dueDateBr = dueDateBr,
+                                        dueTimeHHmm = dueTimeHHmm,
+                                        alarmEnabled = alarmEnabled
+                                    )
+                                },
+                                onUpdateMuralItem = { itemId, title, importanceLevel, dueDateBr, dueTimeHHmm, alarmEnabled ->
+                                    viewModel.updateMuralItem(
+                                        context = context,
+                                        itemId = itemId
+                                    ) { existing ->
+                                        existing.copy(
+                                            title = title,
+                                            importanceLevel = importanceLevel,
+                                            pinned = importanceLevel == com.example.data.MuralImportanceLevel.MUITO_IMPORTANTE || existing.pinned,
+                                            dueDateBr = dueDateBr,
+                                            dueTimeHHmm = dueTimeHHmm,
+                                            alarmEnabled = alarmEnabled,
+                                            updatedBy = customizationConfig.profileName.ifBlank { "Família" },
+                                            updatedAtEpochMs = System.currentTimeMillis()
+                                        )
+                                    }
+                                    if (alarmEnabled && dueDateBr.isNotBlank()) {
+                                        com.example.alarm.AlarmScheduler.scheduleMuralNoteAlarm(
+                                            context = context,
+                                            noteId = itemId,
+                                            title = title,
+                                            importanceLabel = com.example.data.MuralImportanceLevel.labelPt(importanceLevel),
+                                            dueDateBr = dueDateBr,
+                                            dueTimeHHmm = dueTimeHHmm
+                                        )
+                                    } else {
+                                        com.example.alarm.AlarmScheduler.cancelMuralNoteAlarm(context, itemId)
+                                    }
                                 },
                                 customizationRepo = customizationRepo,
                                 onSyncPregnancyConfigToCloud = { dpp, mode ->
@@ -2018,6 +2076,9 @@ fun MainFeatureScreen(
                                 },
                                 onSyncMemberHealthSettingsToCloud = { settingsMap ->
                                     viewModel.syncMemberHealthSettingsToCloud(settingsMap)
+                                    viewModel.syncMemberThemeProfilesToCloud(
+                                        customizationRepo.currentMemberThemeProfilesPayload()
+                                    )
                                 },
                                 onSyncGeminiApiKeyToCloud = { key ->
                                     viewModel.updateHouseholdGeminiApiKey(key)
@@ -2220,6 +2281,12 @@ fun MainFeatureScreen(
                                 requestNewDiaryEntryTrigger = diaryNewEntryTrigger,
                                 onConsumeNewDiaryEntryRequest = { diaryNewEntryTrigger = 0 },
                                 onActiveSubTabChanged = { currentActiveDiarySubTab = it },
+                                onBackFromDiary = {
+                                    diaryInitialSubTab = 1
+                                    muralInitialSubTab = 0
+                                    diarySubTabTrigger++
+                                    currentTab = previousNonDiaryTab
+                                },
                                 firstVisitTipsRefreshTrigger = firstVisitTipsRefreshVersion,
                                 onOpenGuide = openOmniGuide
                             )
@@ -2262,7 +2329,8 @@ fun MainFeatureScreen(
             subscriptions,
             tasks,
             household.muralItems,
-            household.monthlyIncomeBrl
+            household.monthlyIncomeBrl,
+            healthState
         ) {
             // PRIVACY GUARANTEE: NEVER includes PrivateDiaryRepository / diaryState entries
             com.example.data.OmniAssistantDataSnapshot.buildFromAppState(
@@ -2272,7 +2340,8 @@ fun MainFeatureScreen(
                 subscriptions = subscriptions,
                 tasks = tasks,
                 muralItems = household.muralItems,
-                householdBaseIncomeBrl = household.monthlyIncomeBrl
+                householdBaseIncomeBrl = household.monthlyIncomeBrl,
+                healthState = healthState
             )
         }
         GlobalVoiceCommandBottomSheet(
@@ -2637,6 +2706,9 @@ fun MainFeatureScreen(
                             testTagName = "quick_chooser_open_diary_btn",
                             onClick = {
                                 showQuickCreateChooserModal = false
+                                if (currentTab != 6 || currentActiveDiarySubTab != 0) {
+                                    previousNonDiaryTab = currentTab
+                                }
                                 diaryInitialSubTab = 0
                                 diarySubTabTrigger++
                                 diaryNewEntryTrigger++

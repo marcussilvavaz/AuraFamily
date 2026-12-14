@@ -157,7 +157,8 @@ internal fun DiarySilentTopBar(
     onToggleSearch: () -> Unit,
     onOpenLettersHub: () -> Unit,
     onLockOrConfigure: () -> Unit,
-    onOpenSecuritySettings: () -> Unit
+    onOpenSecuritySettings: () -> Unit,
+    onBackFromDiary: (() -> Unit)? = null
 ) {
     Row(
         modifier = Modifier
@@ -171,6 +172,21 @@ internal fun DiarySilentTopBar(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.weight(1f)
         ) {
+            if (onBackFromDiary != null) {
+                IconButton(
+                    onClick = onBackFromDiary,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .testTag("diary_top_back_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Voltar do Diário",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
             Surface(
                 shape = RoundedCornerShape(50),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),

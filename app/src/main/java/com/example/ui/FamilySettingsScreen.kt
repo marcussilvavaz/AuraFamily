@@ -481,6 +481,7 @@ fun FamilySettingsScreen(
                 onSyncPregnancyConfigToCloud = onSyncPregnancyConfigToCloud,
                 onSyncBabyIdentityToCloud = onSyncBabyIdentityToCloud,
                 onSyncMemberHealthSettingsToCloud = onSyncMemberHealthSettingsToCloud,
+                onSyncMemberThemeProfilesToCloud = onSyncMemberThemeProfilesToCloud,
                 onSyncGeminiApiKeyToCloud = onSyncGeminiApiKeyToCloud,
                 onShowMessage = onShowMessage,
                 onBack = { activeSubScreen = ProfileSubScreen.ROOT }

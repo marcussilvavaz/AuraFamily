@@ -35,6 +35,12 @@ data class OmniAssistantSecondaryAction(
         get() = shoppingItemsToAdd.isNotEmpty() || extraTasksToSave.isNotEmpty()
 }
 
+data class OmniAssistantConversationTurn(
+    val userText: String,
+    val assistantReply: String,
+    val mode: OmniAssistantClassificationMode = OmniAssistantClassificationMode.QUESTION
+)
+
 data class OmniAssistantEvaluation(
     val mode: OmniAssistantClassificationMode,
     val questionAnswerPt: String = "",
@@ -45,7 +51,7 @@ data class OmniAssistantEvaluation(
 
 /**
  * Snapshot enxuto e 100% seguro em memória para o Assistente Omni responder perguntas
- * sobre Finanças, Agenda, Lista de Compras e Recados.
+ * sobre Finanças, Agenda, Lista de Compras, Recados e Saúde.
  *
  * TRAVA DE PRIVACIDADE: NUNCA inclui nem referencia qualquer conteúdo do Diário Privado.
  */
@@ -69,7 +75,11 @@ data class OmniAssistantDataSnapshot(
     val tomorrowTasks: List<String>,
     val pendingShoppingItems: List<String>,
     val checkedShoppingItems: List<String>,
-    val importantFamilyNotes: List<String>
+    val importantFamilyNotes: List<String>,
+    val latestGlucoseSummary: String = "",
+    val latestBloodPressureSummary: String = "",
+    val todayWaterSummary: String = "",
+    val pendingVaccinesCount: Int = 0
 ) {
     fun toCompactPromptContext(): String {
         val todayExpList = if (todayExpenseItems.isEmpty()) "Nenhum gasto hoje" else todayExpenseItems.take(8).joinToString("; ")
@@ -91,6 +101,13 @@ data class OmniAssistantDataSnapshot(
         val tomorrowTasksText = if (tomorrowTasks.isEmpty()) "Nenhum compromisso para amanhã" else tomorrowTasks.take(8).joinToString("; ")
         val shoppingText = if (pendingShoppingItems.isEmpty()) "Lista de compras sem itens pendentes" else pendingShoppingItems.take(15).joinToString(", ")
         val notesText = if (importantFamilyNotes.isEmpty()) "Sem recados fixados" else importantFamilyNotes.take(5).joinToString("; ")
+        val healthLines = buildList {
+            if (latestGlucoseSummary.isNotBlank()) add("- Última glicemia registrada: $latestGlucoseSummary")
+            if (latestBloodPressureSummary.isNotBlank()) add("- Última pressão arterial registrada: $latestBloodPressureSummary")
+            if (todayWaterSummary.isNotBlank()) add("- Consumo de água hoje: $todayWaterSummary")
+            if (pendingVaccinesCount > 0) add("- Vacinas pendentes na caderneta: $pendingVaccinesCount")
+        }.joinToString("\n")
+        val healthSection = if (healthLines.isNotBlank()) "\n$healthLines" else ""
 
         return """
             [RESUMO ATUAL DO APP OMNI - DATA HOJE: $todayDateBr ($currentYearMonth)]
@@ -107,7 +124,7 @@ data class OmniAssistantDataSnapshot(
             - Agenda de amanhã: $tomorrowTasksText
             - O que falta na Lista de Compras (${pendingShoppingItems.size} pendentes): $shoppingText
             - Itens já marcados no carrinho: ${checkedShoppingItems.size}
-            - Recados da família: $notesText
+            - Recados da família: $notesText$healthSection
         """.trimIndent()
     }
 
@@ -119,7 +136,8 @@ data class OmniAssistantDataSnapshot(
             subscriptions: List<SubscriptionBill> = emptyList(),
             tasks: List<TaskItem> = emptyList(),
             muralItems: List<FamilyMuralItem> = emptyList(),
-            householdBaseIncomeBrl: Double = 0.0
+            householdBaseIncomeBrl: Double = 0.0,
+            healthState: HealthModuleState? = null
         ): OmniAssistantDataSnapshot {
             val todayBr = DateCalendarUtils.formatEpochDayPt(referenceEpochDay)
             val currentYm = DateCalendarUtils.yearMonthFromEpochDay(referenceEpochDay)
@@ -233,6 +251,36 @@ data class OmniAssistantDataSnapshot(
                 .sortedByDescending { it.pinned }
                 .map { it.title }
 
+            val todayIso = todayLocalDate.toString()
+            val latestGlucoseText = healthState?.glucoseRecords
+                ?.maxByOrNull { it.createdAtMillis }
+                ?.let { g ->
+                    val slotLabel = g.slot.ifBlank { "Medição" }
+                    val timeLabel = g.timeHHmm.takeIf { it.isNotBlank() }?.let { " às $it" }.orEmpty()
+                    "${g.valueMgDl} mg/dL ($slotLabel em ${g.dateIso}$timeLabel)"
+                }.orEmpty()
+
+            val latestBpText = healthState?.bloodPressureRecords
+                ?.maxByOrNull { it.createdAtMillis }
+                ?.let { bp ->
+                    val timeLabel = bp.timeHHmm.takeIf { it.isNotBlank() }?.let { " às $it" }.orEmpty()
+                    "${bp.formattedValue()} • Pulso ${bp.pulseBpm} bpm (${bp.statusLabel()} em ${bp.dateIso}$timeLabel)"
+                }.orEmpty()
+
+            val waterTracker = healthState?.trackers?.firstOrNull { tracker ->
+                tracker.id.contains("water", ignoreCase = true) ||
+                    tracker.title.contains("água", ignoreCase = true) ||
+                    tracker.title.contains("agua", ignoreCase = true)
+            }
+            val todayWaterText = if (waterTracker != null) {
+                val progress = healthState.progressForTracker(todayIso, waterTracker.id)
+                "$progress/${waterTracker.targetValue} ${waterTracker.unit}".trim()
+            } else ""
+
+            val pendingVaccines = healthState?.babyVaccines
+                ?.count { it.status == BabyVaccineStatus.PENDING }
+                ?: 0
+
             return OmniAssistantDataSnapshot(
                 referenceEpochDay = referenceEpochDay,
                 todayDateBr = todayBr,
@@ -253,7 +301,11 @@ data class OmniAssistantDataSnapshot(
                 tomorrowTasks = tomorrowTaskItems,
                 pendingShoppingItems = shoppingPending,
                 checkedShoppingItems = shoppingChecked,
-                importantFamilyNotes = familyNotes
+                importantFamilyNotes = familyNotes,
+                latestGlucoseSummary = latestGlucoseText,
+                latestBloodPressureSummary = latestBpText,
+                todayWaterSummary = todayWaterText,
+                pendingVaccinesCount = pendingVaccines
             )
         }
     }
@@ -267,11 +319,78 @@ data class OmniAssistantDataSnapshot(
  */
 object OmniUniversalAssistantEngine {
 
-    fun isQuestionPhrase(rawTranscript: String): Boolean {
+    private fun normalizePt(raw: String): String {
+        val nfd = java.text.Normalizer.normalize(raw.trim(), java.text.Normalizer.Form.NFD)
+        return Regex("\\p{InCombiningDiacriticalMarks}+").replace(nfd, "").lowercase(Locale.ROOT)
+    }
+
+    /**
+     * Expands short contextual follow-up questions (e.g., "E só em alimentação?", "E amanhã?",
+     * "E no mês?", "E contas vencendo?") using recent in-session conversation turns.
+     */
+    fun resolveFollowUpQuestion(
+        rawQuestion: String,
+        conversationHistory: List<OmniAssistantConversationTurn> = emptyList()
+    ): String {
+        val trimmed = rawQuestion.trim()
+        if (trimmed.isBlank() || conversationHistory.isEmpty()) return trimmed
+        val norm = normalizePt(trimmed)
+        val looksLikeShortFollowUp = norm.startsWith("e ") ||
+            norm.startsWith("mas e ") ||
+            norm.startsWith("so em ") ||
+            norm.startsWith("so com ") ||
+            norm == "amanha" ||
+            norm == "amanha?" ||
+            norm == "e amanha" ||
+            norm == "e amanha?"
+        if (!looksLikeShortFollowUp) return trimmed
+
+        val lastUserNorm = normalizePt(conversationHistory.last().userText)
+        val stripped = norm
+            .removePrefix("mas ")
+            .removePrefix("e ")
+            .replace("?", "")
+            .trim()
+
+        if (stripped == "amanha" || stripped == "para amanha" || stripped == "de amanha") {
+            return "O que tem na agenda amanhã?"
+        }
+        if (stripped == "no mes" || stripped == "neste mes" || stripped == "esse mes" || stripped == "do mes") {
+            return "Quanto eu gastei neste mês?"
+        }
+        if (stripped == "hoje" || stripped == "de hoje") {
+            return if (lastUserNorm.contains("agenda") || lastUserNorm.contains("compromisso") || lastUserNorm.contains("tarefa")) {
+                "O que tem na agenda hoje?"
+            } else {
+                "Quanto eu gastei hoje?"
+            }
+        }
+
+        val categoryMatch = Regex("""^(?:so\s+)?(?:em|com|na|no|de)\s+(.+)$""").find(stripped)
+        if (categoryMatch != null) {
+            val rawStripped = trimmed
+                .replace(Regex("""^(?:mas\s+)?e\s+""", RegexOption.IGNORE_CASE), "")
+                .replace("?", "")
+                .trim()
+            val rawCatMatch = Regex("""^(?:s[oó]\s+)?(?:em|com|na|no|de)\s+(.+)$""", RegexOption.IGNORE_CASE).find(rawStripped)
+            val catTerm = (rawCatMatch?.groupValues?.getOrNull(1) ?: categoryMatch.groupValues[1]).trim()
+            if (catTerm.isNotBlank() &&
+                (lastUserNorm.contains("gast") || lastUserNorm.contains("despes") || lastUserNorm.contains("saldo") || lastUserNorm.contains("financ"))
+            ) {
+                return "Quanto eu gastei com $catTerm?"
+            }
+        }
+
+        return trimmed
+    }
+
+    fun isQuestionPhrase(
+        rawTranscript: String,
+        conversationHistory: List<OmniAssistantConversationTurn> = emptyList()
+    ): Boolean {
         val trimmed = rawTranscript.trim()
         if (trimmed.isEmpty()) return false
-        val nfd = java.text.Normalizer.normalize(trimmed, java.text.Normalizer.Form.NFD)
-        val norm = Regex("\\p{InCombiningDiacriticalMarks}+").replace(nfd, "").lowercase(Locale.ROOT)
+        val norm = normalizePt(trimmed)
 
         // Se começa com verbo explícito de criação/ação sem ponto de interrogação, é AÇÃO
         val explicitActionPrefixes = listOf(
@@ -285,11 +404,19 @@ object OmniUniversalAssistantEngine {
 
         if (trimmed.endsWith("?")) return true
 
+        if (conversationHistory.isNotEmpty() &&
+            (norm.startsWith("e ") || norm.startsWith("mas e ") || norm.startsWith("so em ") || norm.startsWith("so com "))
+        ) {
+            return true
+        }
+
         val questionPhrases = listOf(
             "quanto eu gastei",
             "quanto gastei",
             "quanto ja gastei",
             "gastos de hoje",
+            "gastos em ",
+            "gastos com ",
             "meus gastos",
             "qual meu saldo",
             "qual o meu saldo",
@@ -299,7 +426,9 @@ object OmniUniversalAssistantEngine {
             "tenho conta vencendo",
             "tem conta vencendo",
             "contas vencendo",
+            "contas fixas",
             "quais contas vencem",
+            "boletos vencendo",
             "o que tem hoje",
             "o que tem na agenda",
             "o que tenho hoje",
@@ -314,21 +443,88 @@ object OmniUniversalAssistantEngine {
             "maior despesa do mes",
             "maior gasto do mes",
             "como estao minhas financas",
-            "resumo financeiro"
+            "resumo financeiro",
+            "minha glicemia",
+            "ultima glicemia",
+            "minha pressao",
+            "ultima pressao",
+            "quanta agua",
+            "quanto de agua",
+            "consumo de agua",
+            "vacinas pendentes",
+            "resumo de saude",
+            "como esta minha saude",
+            "quais recados",
+            "tem algum recado",
+            "recados da familia",
+            "recados ativos"
         )
         return questionPhrases.any { norm.contains(it) }
     }
 
     /**
      * Responde perguntas sobre os dados do app em português natural e direto usando o snapshot,
-     * sem inventar valores que não existam.
+     * sem inventar valores que não existam. Suporta acompanhamento de contexto de conversa.
      */
     fun answerQuestionFromSnapshotOffline(
         question: String,
-        snapshot: OmniAssistantDataSnapshot
+        snapshot: OmniAssistantDataSnapshot,
+        conversationHistory: List<OmniAssistantConversationTurn> = emptyList()
     ): String {
-        val nfd = java.text.Normalizer.normalize(question.trim(), java.text.Normalizer.Form.NFD)
-        val norm = Regex("\\p{InCombiningDiacriticalMarks}+").replace(nfd, "").lowercase(Locale.ROOT)
+        val resolvedQuestion = resolveFollowUpQuestion(question, conversationHistory)
+        val norm = normalizePt(resolvedQuestion)
+
+        // 0) Saúde: Glicemia, Pressão Arterial, Água, Vacinas ou Resumo de Saúde
+        if (norm.contains("glicemia") || norm.contains("insulina")) {
+            return if (snapshot.latestGlucoseSummary.isNotBlank()) {
+                "Sua última glicemia registrada foi ${snapshot.latestGlucoseSummary}."
+            } else {
+                "Ainda não há nenhuma medição de glicemia registrada no módulo de Saúde."
+            }
+        }
+        if (norm.contains("pressao") || norm.contains("pulso") || norm.contains("bpm")) {
+            return if (snapshot.latestBloodPressureSummary.isNotBlank()) {
+                "Sua última pressão arterial registrada foi ${snapshot.latestBloodPressureSummary}."
+            } else {
+                "Ainda não há nenhuma medição de pressão arterial registrada no módulo de Saúde."
+            }
+        }
+        if (norm.contains("agua") || norm.contains("hidratacao")) {
+            return if (snapshot.todayWaterSummary.isNotBlank()) {
+                "Hoje (${snapshot.todayDateBr}) seu progresso de água está em ${snapshot.todayWaterSummary}."
+            } else {
+                "O controle diário de água não está ativo ou ainda não tem registro hoje."
+            }
+        }
+        if (norm.contains("vacina")) {
+            return if (snapshot.pendingVaccinesCount > 0) {
+                "Há ${snapshot.pendingVaccinesCount} vacina(s) pendente(s) na caderneta do módulo de Saúde."
+            } else {
+                "Não há vacinas pendentes registradas na caderneta no momento."
+            }
+        }
+        if (norm.contains("saude")) {
+            val parts = buildList {
+                if (snapshot.latestGlucoseSummary.isNotBlank()) add("última glicemia em ${snapshot.latestGlucoseSummary}")
+                if (snapshot.latestBloodPressureSummary.isNotBlank()) add("pressão em ${snapshot.latestBloodPressureSummary}")
+                if (snapshot.todayWaterSummary.isNotBlank()) add("água hoje em ${snapshot.todayWaterSummary}")
+                if (snapshot.pendingVaccinesCount > 0) add("${snapshot.pendingVaccinesCount} vacina(s) pendente(s)")
+            }
+            return if (parts.isNotEmpty()) {
+                "Resumo de Saúde: ${parts.joinToString("; ")}."
+            } else {
+                "Ainda não há medições recentes registradas no módulo de Saúde."
+            }
+        }
+
+        // 0b) Recados da família
+        if (norm.contains("recado")) {
+            return if (snapshot.importantFamilyNotes.isNotEmpty()) {
+                "Você tem ${snapshot.importantFamilyNotes.size} recado(s) ativo(s): ${snapshot.importantFamilyNotes.take(5).joinToString("; ")}."
+            } else {
+                "Não há nenhum recado ativo no momento."
+            }
+        }
 
         // 1) Maior despesa do mês
         if (norm.contains("maior despesa") || norm.contains("maior gasto")) {
@@ -339,13 +535,17 @@ object OmniUniversalAssistantEngine {
             }
         }
 
-        // 2) Quanto gastei com [categoria / item específico]
-        if ((norm.contains("quanto gastei com ") || norm.contains("quanto eu gastei com ") || norm.contains("gastos com ")) &&
+        // 2) Quanto gastei com/em [categoria / item específico]
+        if ((norm.contains("quanto gastei com ") || norm.contains("quanto eu gastei com ") ||
+                norm.contains("quanto gastei em ") || norm.contains("quanto eu gastei em ") ||
+                norm.contains("gastos com ") || norm.contains("gastos em ")) &&
             !norm.contains("hoje")
         ) {
             val targetTerm = norm
                 .substringAfter("gastei com ", "")
+                .ifBlank { norm.substringAfter("gastei em ", "") }
                 .ifBlank { norm.substringAfter("gastos com ", "") }
+                .ifBlank { norm.substringAfter("gastos em ", "") }
                 .replace("?", "")
                 .replace("neste mes", "")
                 .replace("nesse mes", "")
@@ -384,7 +584,9 @@ object OmniUniversalAssistantEngine {
         }
 
         // 5) Contas vencendo nos próximos dias
-        if (norm.contains("conta") && (norm.contains("venc") || norm.contains("proximos dias") || norm.contains("pagar"))) {
+        if ((norm.contains("conta") || norm.contains("boleto") || norm.contains("fixa")) &&
+            (norm.contains("venc") || norm.contains("proximos dias") || norm.contains("pagar") || norm.contains("fixa"))
+        ) {
             return if (snapshot.upcomingBillsNextDays.isNotEmpty()) {
                 "Você tem ${snapshot.upcomingBillsNextDays.size} conta(s) nos próximos dias: ${snapshot.upcomingBillsNextDays.take(5).joinToString("; ")}."
             } else {
@@ -507,7 +709,8 @@ object OmniUniversalAssistantEngine {
         snapshot: OmniAssistantDataSnapshot,
         availableAccounts: List<BankAccount>,
         referenceEpochDay: Long = DateCalendarUtils.todayEpochDay(),
-        apiKeyOverride: String? = null
+        apiKeyOverride: String? = null,
+        conversationHistory: List<OmniAssistantConversationTurn> = emptyList()
     ): OmniAssistantEvaluation = withContext(Dispatchers.IO) {
         val cleanTranscript = transcript.trim()
         if (cleanTranscript.isEmpty()) {
@@ -521,14 +724,14 @@ object OmniUniversalAssistantEngine {
             CustomizationRepository(context).getEffectiveGeminiApiKey()
         }.getOrDefault("")).trim()
 
-        val localIsQuestion = isQuestionPhrase(cleanTranscript)
+        val localIsQuestion = isQuestionPhrase(cleanTranscript, conversationHistory)
 
         // Se não houver chave Gemini configurada, usa o motor determinístico instantâneo
         if (GeminiResilientClient.isPlaceholderOrBlankKey(apiKey)) {
             if (localIsQuestion) {
                 return@withContext OmniAssistantEvaluation(
                     mode = OmniAssistantClassificationMode.QUESTION,
-                    questionAnswerPt = answerQuestionFromSnapshotOffline(cleanTranscript, snapshot),
+                    questionAnswerPt = answerQuestionFromSnapshotOffline(cleanTranscript, snapshot, conversationHistory),
                     modelUsed = "Local Instantâneo"
                 )
             } else {
@@ -552,20 +755,25 @@ object OmniUniversalAssistantEngine {
             val todayBr = DateCalendarUtils.formatEpochDayPt(referenceEpochDay)
             val accountsList = availableAccounts.joinToString(", ") { "${it.name} (${it.institution})" }
             val baseline = VoiceCommandInterpreter.parseTranscript(cleanTranscript, referenceEpochDay)
+            val recentContextBlock = if (conversationHistory.isNotEmpty()) {
+                val turnsText = conversationHistory.takeLast(4).joinToString("\n") { turn ->
+                    "- Usuário: \"${turn.userText}\" -> Assistente: \"${turn.assistantReply}\""
+                }
+                "\n[HISTÓRICO RECENTE DESTA SESSÃO DE VOZ]\n$turnsText\n"
+            } else ""
 
             val prompt = """
                 Você é o Assistente Universal do aplicativo familiar Omni em português do Brasil (pt-BR).
-                Sua tarefa é classificar a frase do usuário em "QUESTION" (pergunta sobre os dados do usuário no app) ou "ACTION" (comando para registrar gasto, receita, item na lista de compras, tarefa/lembrete, recado ou nota, incluindo múltiplas ações na mesma frase).
+                Sua tarefa é classificar a frase do usuário em "QUESTION" (pergunta sobre os dados do usuário no app, incluindo perguntas curtas de continuação como "E só em alimentação?" ou "E amanhã?") ou "ACTION" (comando para registrar gasto, receita, item na lista de compras, tarefa/lembrete, recado ou nota, incluindo múltiplas ações na mesma frase).
 
-                ${snapshot.toCompactPromptContext()}
-
+                ${snapshot.toCompactPromptContext()}$recentContextBlock
                 Contas bancárias cadastradas: [$accountsList].
 
                 Frase do usuário:
                 "$cleanTranscript"
 
                 REGRAS CRÍTICAS:
-                1. Se o usuário estiver PERGUNTANDO algo sobre os dados dele (ex: quanto gastou hoje/mês, saldo livre, contas vencendo, agenda de hoje/amanhã, o que falta na lista de compras, maior despesa do mês):
+                1. Se o usuário estiver PERGUNTANDO algo sobre os dados dele (ex: quanto gastou hoje/mês/categoria, saldo livre, contas vencendo, agenda de hoje/amanhã, lista de compras, recados, saúde/glicemia/pressão/água/vacinas ou continuação da pergunta anterior):
                    - Defina "mode": "QUESTION".
                    - Escreva em "answerPtBr" uma resposta direta, simpática e natural em português do Brasil (2 a 3 frases curtas, ideal para leitura rápida e para ser ouvida em voz alta via TTS).
                    - Use APENAS os números e itens reais presentes no resumo acima. Se uma informação não estiver registrada no resumo, diga com honestidade que não há registros para aquilo — NUNCA invente valores.
@@ -639,7 +847,7 @@ object OmniUniversalAssistantEngine {
 
             if (modeStr == "QUESTION") {
                 val aiAnswer = obj.optString("answerPtBr", "").trim()
-                    .ifBlank { answerQuestionFromSnapshotOffline(cleanTranscript, snapshot) }
+                    .ifBlank { answerQuestionFromSnapshotOffline(cleanTranscript, snapshot, conversationHistory) }
                 return@runCatching OmniAssistantEvaluation(
                     mode = OmniAssistantClassificationMode.QUESTION,
                     questionAnswerPt = aiAnswer,
